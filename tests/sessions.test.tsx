@@ -47,6 +47,20 @@ const sessionsPlugin = {
     field('allow_operate', 'boolean', true),
     field('cross_agent', 'boolean', true),
   ],
+  tools: [
+    {
+      name: 'session_send',
+      displayName: '发消息给会话',
+      capability: 'session_operate',
+      riskLevel: 'moderate',
+    },
+  ],
+  capabilities: [
+    { name: 'session_read', riskLevel: 'safe' },
+    { name: 'session_operate', riskLevel: 'moderate' },
+  ],
+  dependsOn: [],
+  dynamicTools: false,
 };
 it('agent editor offers the session-operations switch and wake-up limit', async () => {
   const { host } = fixtureHost();
@@ -281,4 +295,114 @@ it('conversation info lists grants and revokes them', async () => {
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'revokeGrant', grantId: 'g1' }),
   );
+});
+it('the request queue hides handled requests', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot('a'),
+    meta: { ...snapshot('a').meta, status: 'running', capabilities: caps({ insert: true }) },
+    queue: [
+      { id: 'q1', order: 1, text: '已处理的插话', status: 'done' as const },
+      { id: 'q2', order: 2, text: '等待中的插话', status: 'accepted' as const },
+    ],
+  }));
+  await openA(host);
+  const queue = await screen.findByRole('region', { name: '请求队列' });
+  expect(within(queue).getByText('等待中的插话')).toBeTruthy();
+  expect(within(queue).queryByText('已处理的插话')).toBeNull();
+});
+it('queued messages: Enter queues while running, reorder by drag or arrows, steer, edit back, cancel', async () => {
+  const { host } = fixtureHost();
+  const item = (id: string, order: number) => ({
+    id,
+    order,
+    text: `排队${id}`,
+    status: 'pending' as const,
+    mode: 'queue' as const,
+  });
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot('a'),
+    meta: {
+      ...snapshot('a').meta,
+      status: 'running',
+      capabilities: caps({ insert: true, enqueue: true, priority: true, cancelRequest: true }),
+    },
+    queue: [
+      item('1', 1),
+      item('2', 2),
+      item('3', 3),
+      { ...item('4', 4), attachments: [{ id: 'f', name: 'a.txt', url: '/a', contentType: 'text/plain' }] },
+    ],
+  }));
+  await openA(host);
+  fireEvent.change(screen.getByLabelText('消息'), { target: { value: '下一轮再说' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: 'send', mode: 'enqueue', text: '下一轮再说' }),
+    ),
+  );
+  const list = screen.getByRole('list', { name: '排队消息' });
+  const rows = within(list).getAllByRole('listitem');
+  // Insertions are text only. / 插话只支持文本。
+  expect((within(list).getByRole('button', { name: '立即插话 排队4' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  fireEvent.dragStart(rows[2]);
+  fireEvent.dragOver(rows[0]);
+  fireEvent.drop(rows[0]);
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), {
+      type: 'reorderQueue',
+      ids: ['3', '1', '2', '4'],
+    }),
+  );
+  fireEvent.dragStart(rows[1]);
+  fireEvent.drop(rows[1]); // dropped on itself: no command / 拖回原处不发命令
+  fireEvent.dragEnd(rows[1]);
+  fireEvent.click(within(list).getByRole('button', { name: '下移 排队1' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), {
+      type: 'reorderQueue',
+      ids: ['2', '1', '3', '4'],
+    }),
+  );
+  fireEvent.click(within(list).getByRole('button', { name: '上移 排队3' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), {
+      type: 'reorderQueue',
+      ids: ['1', '3', '2', '4'],
+    }),
+  );
+  fireEvent.click(within(list).getByRole('button', { name: '立即插话 排队2' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'steerQueued', requestId: '2' }),
+  );
+  fireEvent.click(within(list).getByRole('button', { name: '编辑 排队1' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '1' }),
+  );
+  expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe('排队1');
+  fireEvent.click(within(list).getByRole('button', { name: '取消请求 排队3' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '3' }),
+  );
+});
+it('a paused queue offers sending the next message', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot('a'),
+    meta: {
+      ...snapshot('a').meta,
+      status: 'failed',
+      capabilities: caps({ send: true, sendQueued: true, cancelRequest: true }),
+    },
+    queue: [{ id: 'q', order: 1, text: '待发', status: 'pending' as const, mode: 'queue' as const }],
+  }));
+  await openA(host);
+  const panel = screen.getByRole('region', { name: '请求队列' });
+  expect(within(panel).queryByRole('button', { name: '立即插话 待发' })).toBeNull();
+  fireEvent.click(within(panel).getByRole('button', { name: '发送下一条' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'sendQueued' }));
 });

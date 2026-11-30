@@ -38,12 +38,19 @@ it('live insertion submits immediately without an optimistic duplicate or local 
     meta: {
       ...snapshot(r.id).meta,
       status: 'running',
-      capabilities: { ...snapshot().meta.capabilities, insert: true, stop: true, cancelRequest: true },
+      capabilities: {
+        ...snapshot().meta.capabilities,
+        insert: true,
+        enqueue: true,
+        stop: true,
+        cancelRequest: true,
+      },
     },
     messages: [message('1', '已有消息')],
-    queue: [{ id: 'q', order: 1, text: '请求一', status: 'accepted' as const }],
+    queue: [{ id: 'q', order: 1, text: '请求一', status: 'pending' as const, mode: 'queue' as const }],
   }));
   await open(host);
+  fireEvent.change(screen.getByLabelText('发送方式'), { target: { value: 'insert' } });
   fireEvent.change(screen.getByLabelText('消息'), { target: { value: '插话一' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() =>
@@ -282,4 +289,51 @@ it('enqueue and priority are host commands, and a pending fork cannot navigate a
     pending.resolve({ resource: { kind: 'conversation' as const, scope: { key: 'x' }, id: 'old-child' } }),
   );
   expect(screen.queryByRole('heading', { name: 'old-child' })).toBeNull();
+});
+
+it('sending by click restores the message input focus after the request completes', async () => {
+  const { host } = fixtureHost();
+  const pending = deferred<{}>();
+  host.command = vi.fn(() => pending.promise);
+  await open(host);
+  const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: '连续任务' } });
+  const send = screen.getByRole('button', { name: '发送' });
+  send.focus();
+  fireEvent.click(send);
+  await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
+  expect(document.activeElement).not.toBe(input);
+  await act(async () => pending.resolve({}));
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  expect(input.value).toBe('');
+});
+
+it('tool cards display the name returned by the plugin catalog', async () => {
+  const { host } = fixtureHost();
+  vi.mocked((host as any).plugins).mockResolvedValue([
+    {
+      name: 'custom',
+      tools: [{ name: 'custom_lookup', displayName: '声明提供的查询名称' }],
+    },
+  ]);
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot(),
+    messages: [
+      {
+        ...message(),
+        parts: [
+          {
+            id: 'custom-tool',
+            kind: 'tool' as const,
+            title: 'custom_lookup',
+            status: 'completed',
+            text: '查询完成',
+          },
+        ],
+      },
+    ],
+  }));
+  await open(host);
+  expect(await screen.findByText('声明提供的查询名称')).toBeTruthy();
+  expect((host as any).plugins).toHaveBeenCalled();
 });

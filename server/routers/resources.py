@@ -18,7 +18,7 @@ class CommandBody(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     type: Literal['send', 'stop', 'resume', 'fork', 'delete', 'archive', 'unarchive', 'start', 'pause', 'interview',
                   'generateReport', 'cancelRequest', 'respond', 'editPreview', 'editMessage', 'wake', 'listGrants',
-                  'revokeGrant']
+                  'revokeGrant', 'reorderQueue', 'steerQueued', 'sendQueued', 'setApprovalMode']
     requestId: str | None = None
     text: str | None = None
     attachments: list[dict] = Field(default_factory=list)
@@ -32,11 +32,14 @@ class CommandBody(BaseModel):
     choice: Literal['session', 'agent', 'deny'] | None = None
     messageId: str | None = None
     grantId: str | None = None
+    ids: list[str] | None = None
+    approvalMode: Literal['ask', 'auto', 'full'] | None = None
 
     def command(self):
         required = {'send': ['requestId', 'text'], 'interview': ['requestId', 'target', 'question'], 'fork': ['checkpointId'],
                     'cancelRequest': ['requestId'], 'respond': ['promptId'], 'editPreview': ['messageId'],
-                    'editMessage': ['requestId', 'messageId', 'text'], 'revokeGrant': ['grantId']}
+                    'editMessage': ['requestId', 'messageId', 'text'], 'revokeGrant': ['grantId'],
+                    'reorderQueue': ['ids'], 'steerQueued': ['requestId'], 'setApprovalMode': ['approvalMode']}
         value = self.model_dump(exclude_none=True)
         for key in required.get(self.type, []):
             if not value.get(key):
@@ -50,6 +53,12 @@ class CreateBody(BaseModel):
     agentId: str | None = None
     definition: Definition | None = None
     id: str | None = None
+
+
+class SummaryBody(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    model: str
+    prompt: str
 
 
 class ListFilter(BaseModel):
@@ -138,3 +147,12 @@ async def detail(request: Request, kind: Kind, ident: str, scope: str, events: b
 @router.post('/api/{kind}/{ident}')
 async def command(request: Request, kind: Kind, ident: str, scope: str, body: CommandBody):
     return await host_of(request).command(kind, ident, parse_scope(scope), body.command())
+
+
+@router.post('/api/conversation/{ident}/summary')
+async def summarize(request: Request, ident: str, scope: str, body: SummaryBody):
+    """Stream a summary of an archived conversation as plain text. / 以纯文本流式输出归档会话的摘要。"""
+    host = host_of(request)
+    messages = host.summary_messages(ident, parse_scope(scope), body.model, body.prompt)  # 400 before streaming
+    return StreamingResponse(host.summarize(ident, body.model, body.prompt, messages),
+                             media_type='text/plain; charset=utf-8', headers={'X-Accel-Buffering': 'no'})

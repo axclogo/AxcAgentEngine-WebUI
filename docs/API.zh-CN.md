@@ -25,6 +25,20 @@ SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自�
 
 GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry` 与各插件 `config_schema`。`managed=true` 的插件（skill、knowledge、graph）由资源绑定自动启用和配置，Agent 表单不直接编辑它们的路径类字段。`kind=strategy` 为 react/por。
 
+本地引擎 3.4.0 声明接入新增以下字段，内容直接取自引擎，WebUI 不维护工具名或能力清单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `displayName` | 引擎声明的插件显示名 |
+| `tools[]` | `{name, displayName, capability, riskLevel}`；工具卡片使用 `displayName` |
+| `capabilities[]` | `{name, riskLevel}`；风险为 `safe / moderate / dangerous` |
+| `dependsOn: string[]` | 引擎计算的完整前置插件闭包，已去重并排序 |
+| `dynamicTools: boolean` | 工具是否动态发现；MCP 为 true，静态空清单不表示无权限要求 |
+
+工具风险与能力风险分别来自引擎的两类声明，不能互相替代。MCP 由绑定启用，人工审批与会话操作由运行开关启用，它们也标记为 `managed=true`。
+
+开启缺少前置插件的插件时，界面显示“开启「X」需要同时开启：A、B。是否一起打开？”，确认“一起打开”后一起启用；关闭被依赖插件时显示“「Y」依赖「X」，是否一起关闭？”，确认后同时关闭依赖方。取消不改变开关或授权。插件行显示“前置：A”。内置插件目前没有前置依赖，交互用声明夹具验收。
+
 ## Agent `/api/agents`
 
 | 方法           | 路径                      | 说明                                                                               |
@@ -42,6 +56,19 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 - `bindings.knowledge` → 启用 knowledge 插件，`sources` 为所选知识库目录。
 - `bindings.graph` → 启用 graph 插件并挂载该图谱的持久化存储。
 - `AXC_MODEL_MODE=fixture` 时全部使用确定性夹具模型，忽略模型配置（用于测试与演示）。
+
+`AgentInput.capabilityGrants: Record<string, string[]>`（默认 `{}`）按插件名保存用户选择的能力，例如 `{"builtin_tools":["shell"]}`。保存和更新都会校验引擎声明；未声明能力或未知插件下的能力返回 HTTP 400，形如 `{"error":"插件 collaboration 没有声明能力：shell"}`、`{"error":"插件 nope 没有声明能力：x"}`；校验接口在 `errors[].path=capabilityGrants` 返回同样的原因。
+
+未知插件即使授权列表为空也被拒绝，错误为 `未知插件：nope`。
+
+- `safe`：插件启用即自动授予，不显示授权开关，也不要求写入 `capabilityGrants`。
+- `moderate`：编辑器在插件从关闭变为开启时默认勾选，用户可以取消；API 调用者需显式提供授权。
+- `dangerous`：默认不勾选，用户明确打开后写入 `capabilityGrants`。
+- 后端仅汇总实际启用插件的 safe 能力及用户授予的声明能力，写入引擎 `runtime.allowed_capabilities`。能力授权与会话审批模式是独立的控制。
+
+宿主为每个 Agent 配置绝对路径 `{AXC_DATA}/workspaces/{agentId}` 到引擎 `runtime.workspace`，在实例化时创建目录；导出/预览不创建目录。目录随 Agent 重载保留，删除 Agent 时一并清理。它是独立工作目录，不是操作系统级沙箱。`builtin_tools` 的工具加载仍由引擎插件配置控制：执行 shell 既需要加载该工具，也需要授予对应能力。
+
+启动迁移版本为 v7：旧 Agent 绑定图谱时保留 `graph_write / graph_delete`，开启 `runtime.sessionOperations` 时保留 `session_operate`，其余旧 Agent 初始化为空授权表。v5 清除排队消息里的 `attachments:null`，v6 补充 `approvalMode=auto` 与 `summary=null`；迁移由 `meta/schemaVersion` 控制，只执行一次。
 
 ## Skills `/api/skills`
 
@@ -127,6 +154,20 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 - 命令 `{type:'respond', promptId, approved?, answer?}`：approval 用 `approved`，question 用 `answer`。只能回答 `pending` 的提示，回答后 `status='answered'`、`answer` 为回答值。能力位 `capabilities.respond` 在存在待处理提示时为 true。
 - 运行结束（完成 / 停止 / 失败）或宿主重启时，未回答的提示变为 `expired`。
 
+## 运行中发送：排队与插话
+- 发送命令的 `mode`：`send`（空闲时）；运行中 `enqueue`（排队到下一轮，默认）、`priority`（排到队首）、`insert`（立即插话，模型下一步读到）。
+- 排队消息在快照 `queue` 中，`mode='queue'`、`status='pending'`，可带 `attachments`（无附件时不写该字段）。这一轮正常完成后，宿主用队首消息开启下一轮；失败或被停止时队列暂停，`capabilities.sendQueued` 为真。
+- 命令：`{type:'reorderQueue', ids}`（ids 为全部排队消息的新顺序）、`{type:'cancelRequest', requestId}`、`{type:'steerQueued', requestId}`（转为插话，仅文本）、`{type:'sendQueued'}`。能力位 `enqueue`、`priority` 运行中为真，`cancelRequest` 有排队消息时为真。归档、编辑重发会清除排队消息。
+- 插话以 `mode='insert'` 出现在 `queue` 中直到被处理；对话里插话移到模型读到它的位置，之后的回复另起一条消息。
+
+## 审批模式
+- `Meta.approvalMode`：`ask`（需要审批：中等及以上风险的工具调用都问你）、`auto`（自动审批，默认：只问危险及以上的调用）、`full`（完全访问：工具调用全部放行，会话授权不再弹窗；你对某个会话的明确拒绝仍然生效）。
+- 命令 `{type:'setApprovalMode', approvalMode}`，从下一次审批起生效。能力位 `capabilities.approvalMode` 在 Agent 打开人工审批或会话操作时为真。
+- 开启人工审批的 Agent 以 `risk_threshold: moderate` 启用引擎插件，由宿主按审批模式决定哪些审批交给用户。
+
+## 归档会话摘要
+- `POST /api/conversation/{id}/summary?scope=`，body `{model, prompt}`：只对已归档会话可用（`capabilities.summarize`），以 `text/plain` 流式返回摘要，完成后保存到 `Meta.summary {text, model, prompt, createdAt}`。会话未归档、提示词为空、模型不可用或没有可总结内容时返回 400，不开始流式输出。
+
 ## 编辑重发
 - `Message.runId`：消息所属的运行；`Message.startsRun`：该用户消息开启了这一轮；`Message.rewindable`：引擎能回退到这一轮之前（运行结束后由宿主按 `Agent.can_rewind` 标记）。三者都为真、且 `capabilities.editMessage` 为真时，前端在这条用户消息上显示「编辑」。
 - `capabilities.editMessage`：会话未归档、未运行、不是来源页受限的会话。
@@ -199,3 +240,22 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 - `EvalResult` 新增 `inputTokens/outputTokens/manualPassed/note`。任务的通过率按 `manualPassed ?? passed` 计算。
 - `PUT /api/evals/{id}/results/{caseId}`，body `EvalReview` → `EvalResult`。
 - `GET /api/evals/{id}/report` → `text/markdown` 附件：汇总（引擎 `generate_report`）、逐条结果、人工标注。
+
+## 新版工程任务（本地项目）
+
+工程任务独立于普通聊天，不把聊天完成、HTTP 200 或流结束当作验收通过。
+
+| 请求 | 语义 |
+| --- | --- |
+| `POST /api/tasks/session` | 可信本机 UI Origin 建立 HttpOnly 项目会话；凭证绑定服务端项目，在同项目 worker 间有效 |
+| `GET /api/tasks`、`GET /api/tasks/{id}` | 权威持久记录，含原始需求版本、最新版本、current、attempt/run/session、结果及验收 |
+| `POST /api/tasks` | 严格 root 契约输入：idempotency_key、agent_id、source_text、objective、output_schema、verifier_id、rule；可指定 collaborators、constraints、policy；新版交付用 requirement_task_id + requirement_revision 引用已发布需求，原文及约束必须一致、旧效果必须已结算；不接受 scope_id |
+| `GET /api/tasks/{id}/events?after_sequence=N` | 单任务顺序增量事件；重连/刷新只重读，不创建或执行任务 |
+| `POST /api/tasks/{id}/cancel` | `{expected_version,reason}`；返回真实状态，不能直接假定 cancelled |
+| `POST /api/tasks/{id}/revision` | 根任务发布 `{expected_revision,source_text,constraints?}`；传播失效并保留旧验收历史 |
+| `GET /api/tasks/{id}/artifacts/{artifact_id}` | 只下载该任务结果/验收记录中已授权引用的产物，附件传输并禁止 MIME 嗅探 |
+| `GET /api/tasks/health` | worker 运行情况；停止原因显式显示，失败任务不自动重试 |
+
+所有任务读取/事件/取消/版本/产物请求均经过本地项目会话校验。TaskError 返回非 2xx，保留 `code` 和 `retryable:false`；版本冲突后刷新并由用户决定后续操作。没有公开 resolve 或执行重试接口。
+
+`expected_result` 的规则为 `{expected: ...}`，独立比较业务结果。`python_function` 的规则为 `{function: "add", cases: [{args: [2,3], expected:5}]}`，要求一个 `text/x-python` 不可变产物，支持有界整数加减乘的单个纯函数。检查不是仅校验 JSON Schema。`policy.required_input_bytes` 以 UTF-8 字节计。

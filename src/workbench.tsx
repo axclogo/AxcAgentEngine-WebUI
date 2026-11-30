@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  useAui,
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
   ThreadPrimitive,
@@ -14,12 +15,11 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
+  Check,
   ArrowUp,
   Bot,
   Brain,
-  Check,
   ChevronRight,
-  Copy,
   GitBranch,
   Info,
   ListTree,
@@ -40,6 +40,13 @@ import {
   Users,
   ShieldAlert,
   MessageCircleQuestion,
+  GripVertical,
+  Hand,
+  ShieldCheck,
+  ShieldOff,
+  ArrowUpToLine,
+  ChevronUp,
+  ChevronDown,
   BellRing,
   ExternalLink,
   KeyRound,
@@ -54,6 +61,8 @@ import {
   type AccessChoice,
   type Grant,
   type EditPreview,
+  type QueueItem,
+  type ApprovalMode,
   resourceKey,
 } from './core';
 import { useResource, errorText } from './state';
@@ -63,7 +72,7 @@ import { statusLabel, partLabel, activityLabel } from './labels';
 import { StructuredResult } from './structured';
 import { useStudio } from './provider';
 import { cn } from './lib/utils';
-import { Badge, Button, NativeSelect, Textarea } from './ui/primitives';
+import { Badge, Button, CopyButton, NativeSelect, Textarea } from './ui/primitives';
 import {
   Combobox,
   Dialog,
@@ -80,7 +89,7 @@ import {
   Confirm,
 } from './ui/overlay';
 import { keys, formatTime, formatTokens } from './studio/page';
-import { AgentEditor, agentToInput, blankAgent } from './studio/agents';
+import { AgentEditor, agentToInput, blankAgent, usePlugins } from './studio/agents';
 import type { Agent } from './studio/schema';
 
 export interface WorkbenchProps {
@@ -539,7 +548,7 @@ function ConversationTree({
 }
 
 // ---------- Messages ----------
-const Presentation = React.createContext<{
+type PresentationValue = {
   messages: Message[];
   forkAt: Map<string, string>;
   fork: (checkpointId: string) => void;
@@ -553,17 +562,23 @@ const Presentation = React.createContext<{
   open: (id: string) => void;
   /** Live meta of conversations referenced by session tools. / 会话工具引用的会话的实时信息。 */
   sessionMeta: (id: string) => Meta | undefined;
-}>({
-  messages: [],
-  forkAt: new Map(),
-  fork: () => {},
-  canFork: false,
-  agentName: '',
-  edit: () => {},
-  canEdit: false,
-  open: () => {},
-  sessionMeta: () => undefined,
-});
+  /** Tool display names declared by the engine plugins. / 引擎插件声明的工具显示名。 */
+  tools: ToolNames;
+};
+/** Tool name -> display name, and the tools of the sessions plugin. / 工具显示名与会话插件的工具。 */
+type ToolNames = { label: (name: string) => string; sessions: Set<string> };
+function useToolNames(): ToolNames {
+  const plugins = usePlugins();
+  return React.useMemo(() => {
+    const names = new Map<string, string>();
+    for (const p of plugins.data ?? []) for (const t of p.tools) names.set(t.name, t.displayName);
+    const sessions = plugins.data?.find((p) => p.name === 'sessions')?.tools ?? [];
+    // Tools a plugin did not declare (MCP, custom) keep their own name. / 未声明的工具（MCP、自定义）保留原名。
+    return { label: (name) => names.get(name) ?? name, sessions: new Set(sessions.map((t) => t.name)) };
+  }, [plugins.data]);
+}
+// Always provided by Conversation. / 始终由 Conversation 提供。
+const Presentation = React.createContext<PresentationValue>(null as unknown as PresentationValue);
 
 function ChatMessage() {
   const messageId = useAuiState((s) => s.message.id);
@@ -638,25 +653,6 @@ function ChatMessage() {
         </div>
       )}
     </MessagePrimitive.Root>
-  );
-}
-function CopyButton({ text }: { text: string }) {
-  const [done, setDone] = React.useState(false);
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="复制"
-      className="text-muted-foreground"
-      onClick={() =>
-        void navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        })
-      }
-    >
-      {done ? <Check /> : <Copy />}
-    </Button>
   );
 }
 function AttachmentList({ items }: { items: NonNullable<Message['attachments']> }) {
@@ -736,15 +732,6 @@ function SessionStatus({ id }: { id: string }) {
   return meta ? <StatusBadge meta={meta} /> : null;
 }
 
-const SESSION_TOOL_LABEL: Record<string, string> = {
-  session_list: '列出会话',
-  session_read: '读取会话',
-  session_send: '发消息给会话',
-  session_stop: '停止会话',
-  session_create: '新建会话',
-  session_watch: '订阅会话',
-  session_wait: '等待通知',
-};
 function parseJson(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
@@ -787,7 +774,7 @@ function SessionToolCard({ part }: { part: MessagePart }) {
       className="my-2 flex items-center gap-2 rounded-lg border bg-card/60 px-3 py-2 text-sm"
     >
       <Users className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="text-muted-foreground">{SESSION_TOOL_LABEL[part.title ?? ''] ?? part.title}</span>
+      <span className="text-muted-foreground">{p.tools.label(part.title!)}</span>
       {target && (
         <span className="max-w-48 truncate text-[12.5px] font-medium">
           {meta?.title ?? String(data.title || target)}
@@ -818,8 +805,8 @@ function SessionToolCard({ part }: { part: MessagePart }) {
 
 function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean }) {
   const { Link } = useStudio();
-  if (part.kind === 'tool' && part.title?.startsWith('session_') && part.title in SESSION_TOOL_LABEL)
-    return <SessionToolCard part={part} />;
+  const { tools } = React.useContext(Presentation);
+  if (part.kind === 'tool' && tools.sessions.has(part.title!)) return <SessionToolCard part={part} />;
   const Icon = partIcon[part.kind];
   const running = part.status === 'running' || (streaming && part.kind === 'thinking' && !part.status);
   return (
@@ -833,9 +820,15 @@ function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">
           <span className="text-muted-foreground">{partLabel(part.kind)}</span>
-          {part.title && part.title !== partLabel(part.kind) && (
-            <span className="ml-1.5 font-mono text-[12px]">{part.title}</span>
-          )}
+          {part.title &&
+            part.title !== partLabel(part.kind) &&
+            (part.kind === 'tool' && tools.label(part.title) !== part.title ? (
+              <span className="ml-1.5" title={part.title}>
+                {tools.label(part.title)}
+              </span>
+            ) : (
+              <span className="ml-1.5 font-mono text-[12px]">{part.title}</span>
+            ))}
         </span>
         {running ? (
           <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
@@ -942,7 +935,9 @@ function Conversation({
   const blocked = !!s?.meta.source && !scope.shortcut;
   const c = s?.meta.capabilities;
   const running = s?.meta.status === 'running';
-  const selectedMode = running ? (mode === 'send' ? 'insert' : mode) : 'send';
+  // While running, Enter queues for the next turn by default; insertion is an explicit choice.
+  // 运行中回车默认排队到下一轮；插话需要明确选择。
+  const selectedMode = running ? (mode === 'send' ? 'enqueue' : mode) : 'send';
   const allowed = !blocked && !!c?.[selectedMode];
   canUpload.current = !!c?.upload && !blocked;
   const onNew = async (message: AppendMessage) => {
@@ -1000,22 +995,20 @@ function Conversation({
     setEditPreview(null);
     editReceipt.current = crypto.randomUUID();
   };
-  const previewEdit = () => {
-    if (!editing || !editText.trim()) return;
-    void command({ type: 'editPreview', messageId: editing.id })
+  const previewEdit = (m: Message) => {
+    void command({ type: 'editPreview', messageId: m.id })
       .then((r) => {
         if (mounted.current && r.preview) setEditPreview(r.preview);
       })
       .catch(() => {});
   };
-  const confirmEdit = async () => {
-    if (!editing) return;
+  const confirmEdit = async (m: Message) => {
     await command({
       type: 'editMessage',
-      messageId: editing.id,
+      messageId: m.id,
       requestId: editReceipt.current,
       text: editText.trim(),
-      attachments: editing.attachments ?? [],
+      attachments: m.attachments ?? [],
     });
     if (mounted.current) {
       setEditing(null);
@@ -1039,6 +1032,7 @@ function Conversation({
     enabled: referenced,
     refetchInterval: (q) => (q.state.data?.some((m) => m.status === 'running') ? 5000 : false),
   });
+  const tools = useToolNames();
   const sessionMeta = React.useCallback(
     (ref: string) => others.data?.find((m) => m.id === ref),
     [others.data],
@@ -1072,6 +1066,7 @@ function Conversation({
           canEdit: !!c?.editMessage && !busy && !blocked,
           open: onSelect,
           sessionMeta,
+          tools,
         }}
       >
         <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
@@ -1180,7 +1175,7 @@ function Conversation({
                           <Badge variant="outline" className="font-normal">
                             {activityLabel(a.kind)}
                           </Badge>
-                          <span className="min-w-0 flex-1 truncate">{a.title}</span>
+                          <span className="min-w-0 flex-1 truncate">{tools.label(a.title)}</span>
                           <span className="text-xs text-muted-foreground">{statusLabel(a.status)}</span>
                         </CollapsibleTrigger>
                         <CollapsibleContent className="px-2 pb-2">
@@ -1238,33 +1233,13 @@ function Conversation({
                       onRespond={(r) => act({ type: 'respond', promptId: p.id, ...r })}
                     />
                   ))}
-                {s.queue.length > 0 && (
-                  <ul
-                    className="mb-2 flex max-h-32 flex-col gap-1 overflow-auto rounded-lg border bg-card p-1.5 text-sm"
-                    aria-label="请求队列"
-                  >
-                    {s.queue.map((q) => (
-                      <li key={q.id} className="flex items-center gap-2 px-1.5">
-                        <span className="min-w-0 flex-1 truncate">{q.text}</span>
-                        <Badge variant="secondary" className="font-normal">
-                          {statusLabel(q.status)}
-                        </Badge>
-                        {q.error && <span className="text-xs text-destructive">{q.error}</span>}
-                        {c?.cancelRequest && ['pending', 'accepted'].includes(q.status) && (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            disabled={busy}
-                            aria-label={`取消请求 ${q.text}`}
-                            onClick={() => act({ type: 'cancelRequest', requestId: q.id })}
-                          >
-                            取消
-                          </Button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <QueuePanel
+                  queue={s.queue}
+                  running={running}
+                  busy={busy}
+                  can={{ cancel: !!c?.cancelRequest, next: !!c?.sendQueued }}
+                  act={act}
+                />
                 <Composer
                   blocked={blocked}
                   running={running}
@@ -1273,6 +1248,15 @@ function Conversation({
                   setMode={setMode}
                   modes={{ insert: !!c?.insert, enqueue: !!c?.enqueue, priority: !!c?.priority }}
                   disabled={!allowed || sending}
+                  sending={sending}
+                  approval={
+                    c?.approvalMode && s.meta.approvalMode
+                      ? {
+                          mode: s.meta.approvalMode,
+                          set: (mode) => act({ type: 'setApprovalMode', approvalMode: mode }),
+                        }
+                      : undefined
+                  }
                 />
               </div>
             </ThreadPrimitive.ViewportFooter>
@@ -1341,7 +1325,7 @@ function Conversation({
                 className="flex flex-col gap-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  previewEdit();
+                  previewEdit(editing);
                 }}
               >
                 <Textarea
@@ -1372,7 +1356,7 @@ function Conversation({
               : ''
           }
           confirmText="确认发送"
-          onConfirm={confirmEdit}
+          onConfirm={() => confirmEdit(editing!)}
         />
         <Confirm
           open={confirmDelete}
@@ -1395,7 +1379,10 @@ function Composer({
   setMode,
   modes,
   disabled,
+  approval,
+  sending,
 }: {
+  sending: boolean;
   blocked: boolean;
   running: boolean;
   upload: boolean;
@@ -1403,7 +1390,21 @@ function Composer({
   setMode: (m: 'send' | 'insert' | 'enqueue' | 'priority') => void;
   modes: { insert: boolean; enqueue: boolean; priority: boolean };
   disabled: boolean;
+  /** Shown when the agent asks the user. / Agent 会向用户发起审批时显示。 */
+  approval?: { mode: ApprovalMode; set: (mode: ApprovalMode) => void };
 }) {
+  const inputRef = React.useRef<HTMLTextAreaElement>(null);
+  const wasSending = React.useRef(false);
+  const inputDisabled = useAuiState((s) => s.thread.isDisabled || s.composer.dictation?.inputDisabled);
+  // Wait for the runtime to re-enable the DOM input before restoring focus after submission.
+  // 等运行时解除输入框禁用后再恢复焦点，避免父组件先完成发送而聚焦无效。
+  React.useEffect(() => {
+    if (sending) wasSending.current = true;
+    else if (wasSending.current && !inputDisabled) {
+      inputRef.current?.focus();
+      wasSending.current = false;
+    }
+  }, [sending, inputDisabled]);
   return (
     <ComposerPrimitive.Root className="rounded-2xl border border-input bg-card shadow-sm transition-colors focus-within:border-ring/70 focus-within:ring-3 focus-within:ring-ring/10">
       <ComposerPrimitive.AttachmentDropzone className="relative rounded-2xl data-[dragging=true]:bg-accent/40">
@@ -1426,6 +1427,7 @@ function Composer({
           </ComposerPrimitive.Attachments>
         </div>
         <ComposerPrimitive.Input
+          ref={inputRef}
           aria-label="消息"
           rows={1}
           placeholder={
@@ -1448,6 +1450,7 @@ function Composer({
               </ComposerPrimitive.AddAttachment>
             </Tip>
           )}
+          {approval && <ApprovalMenu mode={approval.mode} set={approval.set} />}
           <span className="flex-1" />
           {running && !blocked && (
             <NativeSelect
@@ -1456,9 +1459,9 @@ function Composer({
               value={mode}
               onChange={(e) => setMode(e.target.value as 'insert')}
             >
-              {modes.insert && <option value="insert">运行中插话</option>}
-              {modes.enqueue && <option value="enqueue">排队</option>}
-              {modes.priority && <option value="priority">优先发送</option>}
+              {modes.enqueue && <option value="enqueue">排队到下一轮</option>}
+              {modes.priority && <option value="priority">排到队首</option>}
+              {modes.insert && <option value="insert">立即插话</option>}
             </NativeSelect>
           )}
           <UploadCancel />
@@ -1717,5 +1720,194 @@ function GrantList({ command }: { command: (c: Command) => Promise<{ grants?: Gr
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * Requests waiting above the composer. Queued messages start the next turns in order: drag the grip or use the
+ * arrows to reorder, pull one back into the composer to edit it, send it into the running turn now, or cancel it.
+ * Insertions show until the running turn has read them.
+ * 输入框上方的等待请求：排队消息按顺序开启后续轮次，可拖动或用箭头调整顺序、取回编辑、立即插话或取消；插话在被读取前显示。
+ */
+function QueuePanel({
+  queue,
+  running,
+  busy,
+  can,
+  act,
+}: {
+  queue: QueueItem[];
+  running: boolean;
+  busy: boolean;
+  can: { cancel: boolean; next: boolean };
+  act: (c: Command) => void;
+}) {
+  const aui = useAui();
+  const [dragging, setDragging] = React.useState<string | null>(null);
+  const queued = queue.filter((q) => q.mode === 'queue' && q.status === 'pending');
+  const inserted = queue.filter((q) => q.mode !== 'queue' && ['pending', 'accepted'].includes(q.status));
+  if (!queued.length && !inserted.length) return null;
+  const move = (id: string, to: number) => {
+    const ids = queued.map((q) => q.id).filter((x) => x !== id);
+    ids.splice(Math.max(0, Math.min(to, ids.length)), 0, id);
+    act({ type: 'reorderQueue', ids });
+  };
+  return (
+    <section aria-label="请求队列" className="mb-2 rounded-lg border bg-card p-1.5 text-sm">
+      {inserted.map((q) => (
+        <div key={q.id} className="flex items-center gap-2 px-1.5 py-0.5">
+          <span className="min-w-0 flex-1 truncate">{q.text}</span>
+          <Badge variant="secondary" className="font-normal">
+            插话 · {statusLabel(q.status)}
+          </Badge>
+        </div>
+      ))}
+      {queued.length > 0 && (
+        <ol aria-label="排队消息" className="flex max-h-40 flex-col gap-0.5 overflow-auto">
+          {queued.map((q, i) => (
+            <li
+              key={q.id}
+              draggable={!busy}
+              onDragStart={() => setDragging(q.id)}
+              onDragEnd={() => setDragging(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragging && dragging !== q.id) move(dragging, i);
+                setDragging(null);
+              }}
+              className={cn(
+                'flex items-center gap-1.5 rounded-md px-1 py-0.5',
+                dragging === q.id && 'opacity-50',
+              )}
+            >
+              <GripVertical className="size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden />
+              <span className="w-5 shrink-0 text-center text-[11px] text-muted-foreground tabular-nums">
+                {i + 1}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{q.text}</span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`上移 ${q.text}`}
+                disabled={busy || i === 0}
+                onClick={() => move(q.id, i - 1)}
+              >
+                <ChevronUp />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`下移 ${q.text}`}
+                disabled={busy || i === queued.length - 1}
+                onClick={() => move(q.id, i + 1)}
+              >
+                <ChevronDown />
+              </Button>
+              {running && (
+                <Tip content="现在送进当前这一轮，模型下一步就会读到">
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`立即插话 ${q.text}`}
+                    disabled={busy || !!q.attachments?.length}
+                    onClick={() => act({ type: 'steerQueued', requestId: q.id })}
+                  >
+                    <ArrowUpToLine />
+                  </Button>
+                </Tip>
+              )}
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label={`编辑 ${q.text}`}
+                disabled={busy || !can.cancel}
+                onClick={() => {
+                  aui.thread().composer().setText(q.text);
+                  act({ type: 'cancelRequest', requestId: q.id });
+                }}
+              >
+                编辑
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label={`取消请求 ${q.text}`}
+                disabled={busy || !can.cancel}
+                onClick={() => act({ type: 'cancelRequest', requestId: q.id })}
+              >
+                取消
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {can.next && (
+        <div className="flex items-center justify-between gap-2 px-1.5 pt-1 text-xs text-muted-foreground">
+          上一轮没有正常完成，队列已暂停。
+          <Button size="xs" disabled={busy} onClick={() => act({ type: 'sendQueued' })}>
+            发送下一条
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const APPROVAL = {
+  ask: { icon: Hand, label: '需要审批', hint: '有风险的工具调用和访问其他会话前都先问你' },
+  auto: { icon: ShieldCheck, label: '自动审批', hint: '只在可能不安全的操作前问你' },
+  full: { icon: ShieldOff, label: '完全访问', hint: '不再询问，工具调用和其他会话访问全部放行' },
+} as const;
+/**
+ * How this conversation's actions are approved; applies from the next approval on.
+ * 本会话操作的审批方式，从下一次审批起生效。
+ */
+function ApprovalMenu({ mode, set }: { mode: ApprovalMode; set: (mode: ApprovalMode) => void }) {
+  const Current = APPROVAL[mode].icon;
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`审批方式：${APPROVAL[mode].label}`}
+          className={cn(
+            'h-8 text-[12px]',
+            mode === 'full' ? 'text-orange-600 dark:text-orange-400' : 'text-muted-foreground',
+          )}
+        >
+          <Current />
+          {APPROVAL[mode].label}
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="start" className="w-72">
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">这个会话的操作如何审批？</p>
+        {(Object.keys(APPROVAL) as ApprovalMode[]).map((key) => {
+          const { icon: Icon, label, hint } = APPROVAL[key];
+          return (
+            <MenuItem
+              key={key}
+              onSelect={() => set(key)}
+              className={cn(
+                'items-start gap-2.5 py-2',
+                key === 'full' && 'text-orange-600 dark:text-orange-400',
+              )}
+            >
+              <Icon className="mt-0.5" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm">{label}</span>
+                <span
+                  className={cn('block text-xs', key === 'full' ? 'opacity-80' : 'text-muted-foreground')}
+                >
+                  {hint}
+                </span>
+              </span>
+              {key === mode && <Check aria-label="当前" className="mt-0.5" />}
+            </MenuItem>
+          );
+        })}
+      </MenuContent>
+    </Menu>
   );
 }

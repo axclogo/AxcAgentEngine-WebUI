@@ -16,7 +16,9 @@ DEMO_DOC = """# AxcAgentEngine 工作台
 def _agent(name, avatar, strategy, description, prompt, bindings):
     return AgentInput.model_validate({
         'name': name, 'avatar': avatar, 'description': description, 'systemPrompt': prompt, 'strategy': strategy,
-        'runtime': {}, 'models': {}, 'plugins': {}, 'bindings': bindings,
+        'runtime': {}, 'models': {},
+        'plugins': {'collaboration': {'enabled': True, 'config': {}}} if strategy == 'por' else {},
+        'bindings': bindings,
     })
 
 

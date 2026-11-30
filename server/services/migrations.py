@@ -5,7 +5,7 @@ instead of every reader tolerating old shapes. ``meta/schemaVersion`` records th
 存储文档读取时不再校验，因此协议变化时一次性改写旧数据，而不是让每个读取方兼容旧格式。
 """
 
-VERSION = 4
+VERSION = 7
 
 
 def _v2(db) -> None:
@@ -54,6 +54,37 @@ def _v4(db) -> None:
         db.put('agent', key, row)
 
 
+def _v5(db) -> None:
+    """Queued messages written with ``attachments: null`` (the field is optional, never null).
+    修复写成 attachments: null 的排队消息（该字段可选，不能为 null）。"""
+    for key, row in db.items('resource'):
+        for item in row['snapshot']['queue']:
+            if 'attachments' in item and item['attachments'] is None:
+                del item['attachments']
+        db.put('resource', key, row)
+
+
+def _v6(db) -> None:
+    """Per-conversation approval mode and archived-conversation summary. / 会话审批模式与归档摘要。"""
+    for key, row in db.items('resource'):
+        if row['kind'] == 'conversation':
+            row['snapshot']['meta'].setdefault('approvalMode', 'auto')
+            row['snapshot']['meta'].setdefault('summary', None)
+            db.put('resource', key, row)
+
+
+def _v7(db) -> None:
+    """Capability grants (engine 3.4.0 declarations): keep what bound graphs and the session switch granted.
+    能力授权：保留绑定图谱与会话操作开关原先授予的能力。"""
+    for key, row in db.items('agent'):
+        grants = row.setdefault('capabilityGrants', {})
+        if row['bindings']['graph']:
+            grants['graph'] = ['graph_write', 'graph_delete']
+        if row['runtime']['sessionOperations']:
+            grants['sessions'] = ['session_operate']
+        db.put('agent', key, row)
+
+
 def migrate(db) -> None:
     version = db.get('meta', 'schemaVersion') or 1
     if version < 2:
@@ -62,4 +93,10 @@ def migrate(db) -> None:
         _v3(db)
     if version < 4:
         _v4(db)
+    if version < 5:
+        _v5(db)
+    if version < 6:
+        _v6(db)
+    if version < 7:
+        _v7(db)
     db.put('meta', 'schemaVersion', VERSION)

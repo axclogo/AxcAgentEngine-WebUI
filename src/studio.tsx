@@ -27,6 +27,7 @@ import { SkillManager } from './studio/skills';
 import { KnowledgeManager } from './studio/knowledge';
 import { GraphManager } from './studio/graphs';
 import { ToolCatalog } from './studio/tools';
+import { TaskManager } from './studio/tasks';
 import { EvalManager } from './studio/evals';
 import { ArchiveManager } from './studio/archive';
 import { AnalyticsManager } from './studio/analytics';
@@ -47,6 +48,7 @@ const SECTIONS: {
   { id: 'chat', label: '对话', icon: MessageSquare, group: '工作' },
   { id: 'archive', label: '归档', icon: Archive, group: '工作' },
   { id: 'simulation', label: '推演', icon: MessagesSquare, group: '工作' },
+  { id: 'tasks', label: '工程任务', icon: ClipboardCheck, group: '工作' },
   { id: 'evals', label: '评估', icon: ClipboardCheck, group: '工作' },
   { id: 'analytics', label: '分析', icon: BarChart3, group: '工作' },
   { id: 'agents', label: 'Agent', icon: Bot, group: '配置' },
@@ -121,6 +123,8 @@ export function AgentStudio({
         return <ArchiveManager key={k} scope={scope} initialAgentId={current.id} />;
       case 'simulation':
         return <SimulationManager scope={scope} />;
+      case 'tasks':
+        return <TaskManager />;
       case 'evals':
         return <EvalManager />;
       case 'agents':

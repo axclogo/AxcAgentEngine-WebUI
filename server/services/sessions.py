@@ -33,7 +33,7 @@ def default_provenance() -> dict:
 def new_conversation_fields() -> dict:
     """Session-operation fields of a new conversation (v3 migration writes the same). / 新会话的会话操作字段。"""
     return dict(provenance=default_provenance(), autoWakeups=0, forkCheckpointId=None, archivedReason=None,
-                editedFrom=None)
+                editedFrom=None, approvalMode='auto', summary=None)
 
 
 def child_provenance(parent: dict, caller_session: str, caller_run: str) -> dict:
@@ -58,17 +58,18 @@ class SessionsService:
         return self.db.get('run_provenance', run_id) or {}
 
     def record_run(self, run_id: str, session_id: str, provenance: dict) -> None:
-        """Persist the provenance a run was started with (kept on resume). / 记录运行的来源链。"""
-        old = self.db.get('run_provenance', run_id)
-        if old is None:
-            self.db.put('run_provenance', run_id, {**provenance, 'sessionId': session_id, 'quiet': [],
-                                                   'settled': None, 'notified': False})
+        """Persist the provenance a new run starts with; resume reads it back. / 记录新运行的来源链，恢复时读回。"""
+        self.db.put('run_provenance', run_id, {**provenance, 'sessionId': session_id, 'quiet': [], 'settled': None,
+                                               'notified': False, 'settlements': 0})
 
-    def _update_run(self, run_id: str, **changes) -> None:
+    def _record(self, run_id: str) -> dict:
         value = self.db.get('run_provenance', run_id)
         if value is None:
             raise ValueError(f'运行缺少来源链记录：{run_id}')
-        self.db.put('run_provenance', run_id, {**value, **changes})
+        return value
+
+    def _update_run(self, run_id: str, **changes) -> None:
+        self.db.put('run_provenance', run_id, {**self._record(run_id), **changes})
 
     def suppress(self, run_id: str, session_id: str) -> None:
         """Never notify ``session_id`` about ``run_id`` (edit stopped it). / 不就该运行通知该会话。"""
@@ -77,8 +78,8 @@ class SessionsService:
     def settle(self, run_id: str, status: str) -> None:
         """Persist a run's terminal status before notices are delivered; a resumed run settles again and gets
         a new notice. 投递通知前持久化运行终态；恢复后再次结束的运行会得到新的通知。"""
-        record = self.run_provenance(run_id)
-        self._update_run(run_id, settled=status, notified=False, settlements=record.get('settlements', 0) + 1)
+        count = self._record(run_id)['settlements'] + 1
+        self._update_run(run_id, settled=status, notified=False, settlements=count)
 
     def notice_ident(self, session_id: str, run_id: str) -> str:
         """Notice id of the run's latest settlement (stop, then resume, then finish = two notices).
@@ -223,12 +224,12 @@ class SessionsService:
                                     updated_at=updated, access=self.access(caller['session_id'], row),
                                     last_message_id=messages[-1]['id'] if messages else '', scope=row['scope']))
         rows.sort(key=lambda r: r.updated_at, reverse=True)
-        return rows[:filters.get('limit', 20)]
+        return rows[:filters['limit']]
 
     async def read(self, caller: dict, session_id: str, since: str | None, limit: int) -> list[SessionMessage]:
         row = self._target(caller, session_id)
         messages = [x for x in row['snapshot']['messages'] if x['kind'] == 'chat' and x['role'] in ('user', 'assistant')
-                    and not x.get('streaming') and x.get('text', '').strip()]
+                    and not x.get('streaming') and x['text'].strip()]
         if since:
             index = next((i for i, x in enumerate(messages) if x['id'] == since), None)
             if index is None:
@@ -259,8 +260,8 @@ class SessionsService:
                     if receipt == 'starting':
                         return {'accepted': False, 'message_id': '', 'reason': '目标会话正在启动，请稍后重试'}
                     if receipt != 'closed':
-                        self.host.message(key, text, actor, 'user', ident=message_id, runId=m['runId'],
-                                          originSessionId=caller['session_id'])
+                        self.host.live_message(key, text, actor, 'chat', ident=message_id, runId=m['runId'],
+                                               originSessionId=caller['session_id'])
                         self._dispatch(caller, session_id, m['runId'], 'send')
                         return {'accepted': True, 'message_id': message_id, 'reason': ''}
                 turn = Turn(provenance=child_provenance(parent, caller['session_id'], caller['run_id']),
@@ -318,6 +319,8 @@ class SessionsService:
         decided = self._decided(caller['session_id'], m, level)
         if decided:
             return decided
+        if caller_meta['approvalMode'] == 'full':  # Full access: no consent prompt. / 完全访问：不再询问。
+            return 'granted'
         channel = self.host.channels.get(f"conversation:{caller['session_id']}")
         if channel is None:
             return 'unavailable'
@@ -425,8 +428,8 @@ class SessionsService:
                 if receipt != 'closed':
                     # Every extra step a notice causes counts, injected or not (engine 3.3.1).
                     # 通知每让发起方多执行一步就计数，送入当前运行也算。
-                    self.host.message(key, text, NOTICE_ACTOR, 'user', 'notice', ident=ident, runId=m['runId'],
-                                      **fields)
+                    self.host.live_message(key, text, NOTICE_ACTOR, 'notice', ident=ident, runId=m['runId'],
+                                           **fields)
                     self.host.meta(key, autoWakeups=m['autoWakeups'] + 1)
                     return action
                 else:

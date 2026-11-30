@@ -45,14 +45,14 @@ docs/       协议与架构说明
 
 ## 启动
 
-需要 Node 22+、Python 3.11+、AxcAgentEngine 3.3.2。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
+需要 Node 22+、Python 和包含新版 TaskRuntime 的 AxcAgentEngine 源码。当前未提交工作区已完成破坏性 A2A 替换；已发布的 `3.3.2` 不提供所需接口，`server/requirements.txt` 按要求暂不改版本。本地验收使用 Python 3.13 和相邻引擎仓库的 editable 安装。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```sh
 npm ci
 uv venv .venv --python 3.13
 uv pip install --python .venv/bin/python -r server/requirements.txt
-# 若包索引还没有 3.3.2，先从引擎源码安装：
-# uv pip install --python .venv/bin/python '/path/to/AxcAgentEngine[api]'
+# 当前工作区必须使用重构后的本地引擎；正式发布前不要仅凭版本号判断接口。
+uv pip install --python .venv/bin/python -e '../AxcAgentEngine[api]'
 ```
 
 启动服务端与前端（两个终端）：

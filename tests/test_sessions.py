@@ -10,7 +10,6 @@ import re
 from axc_agent_engine import LLMStreamChunk
 from axc_agent_engine.core.schema import LLMUsage
 import pytest
-import pytest_asyncio
 from server.models import FixtureModel
 from server.schemas import AgentInput
 from server.services import sessions as sessions_mod
@@ -50,22 +49,16 @@ class Script(FixtureModel):
 
 
 def agent(host, name, sessions=True, max_wakeups=10, **extra):
-    """``extra``: grants (pre-authorizations), plugins (plugin settings). / 预先授权与插件设置。"""
+    """``extra``: grants (pre-authorizations), plugins (plugin settings), capabilities (capability grants;
+    default: session_operate, as the editor pre-checks moderate ones). / 预先授权、插件设置、能力授权。"""
     runtime = {'sessionOperations': sessions, 'maxWakeups': max_wakeups,
                'sessionGrants': list(extra.get('grants', ()))}
     plugins = extra.get('plugins', {})
+    capabilities = extra.get('capabilities', {'sessions': ['session_operate']} if sessions else {})
     body = AgentInput.model_validate({'name': name, 'strategy': 'react', 'models': {}, 'plugins': plugins,
-                                      'bindings': {'skills': [], 'knowledge': [], 'graph': None}, 'runtime': runtime})
+                                      'bindings': {'skills': [], 'knowledge': [], 'graph': None}, 'runtime': runtime,
+                                      'capabilityGrants': capabilities})
     return host.agents_svc.save(body)['id']
-
-
-@pytest_asyncio.fixture
-async def host(tmp_path):
-    h = HostService(tmp_path, Script(), db=str(tmp_path / 'host.db'))
-    h.test_path = tmp_path
-    yield h
-    h.model.release()
-    await h.close()
 
 
 def snap(host, conv):
@@ -154,15 +147,15 @@ async def test_wake_limit_validation():
                                    'runtime': {'maxRounds': 100001}})
 
 
-async def test_engine_denies_session_tools_without_capabilities(host, monkeypatch):
-    from server.services import agents as agents_mod
-    monkeypatch.setitem(agents_mod.MANAGED_CAPABILITIES, 'sessions', [])
-    a = agent(host, 'A')
-    conv = new(host, a)
-    await say(host, conv, '#call session_list {}')
+async def test_engine_denies_session_operate_without_the_grant(host):
+    a, b = agent(host, 'A', capabilities={}), agent(host, 'B')
+    conv, target = new(host, a), new(host, b)
+    config = host.agents_svc.render(host.agents_svc.items.get(a), a, host.test_path)
+    assert config['runtime']['allowed_capabilities'] == ['session_read']  # safe only / 只有低风险能力
+    await say(host, conv, f'#call session_send {{"session_id": "{target}", "text": "x"}}')
     await settle(host, conv)
     text = tool_text(host, conv)
-    assert 'session_read' in text and '个会话' not in text, text
+    assert 'session_operate' in text and '已接收' not in text, text
 
 
 # ---------- list / read ----------
@@ -727,12 +720,18 @@ async def test_restart_clears_stale_streaming(host, tmp_path):
     key = f'conversation:{conv}'
     host.message(key, '半截', 'A', ident='m1', streaming=True,
                  parts=[{'id': 'p', 'kind': 'text', 'text': '半截', 'status': 'running'}])
+    host.message(key, '无分段', 'A', ident='m2', streaming=True)
+    host.evals.items.put({'id': 'ev', 'status': 'running', 'createdAt': ''})
+    host.evals.items.put({'id': 'ev-done', 'status': 'completed', 'createdAt': ''})
     await host.close()
     host.close = lambda: asyncio.sleep(0)  # already closed / 已关闭
     again = HostService(tmp_path, Script(), db=str(tmp_path / 'host.db'))
     try:
         m = next(x for x in snap(again, conv)['messages'] if x['id'] == 'm1')
         assert m['streaming'] is False and m['parts'][0]['status'] == 'interrupted'
+        assert next(x for x in snap(again, conv)['messages'] if x['id'] == 'm2')['streaming'] is False
+        assert again.evals.items.get('ev')['status'] == 'failed'  # an eval cut by the restart / 被重启打断的评估
+        assert again.evals.items.get('ev-done')['status'] == 'completed'
     finally:
         await again.close()
 
@@ -767,7 +766,7 @@ async def edited_with_running_children(host, monkeypatch):
     host.model.gate.clear()
     for child in (late, created):
         await say(host, child, '#hold 跑', request=f'c-{child}')
-        await until(lambda: host.engine._run_control.token(snap(host, child)['meta']['runId']))
+        await until(lambda c=child: host.engine._run_control.token(snap(host, c)['meta']['runId']))
     agent_obj = await host.agent(a)
     original = agent_obj.rewind_session
 

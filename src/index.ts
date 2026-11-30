@@ -46,3 +46,7 @@ export type {
   SimulationDefinition,
   Mode,
 } from './core';
+
+export { TaskManager } from './studio/tasks';
+export { createTaskClient, TaskRequestError } from './tasks';
+export type { TaskClient, ProjectTask, ProjectEvent, TaskStatus } from './tasks';

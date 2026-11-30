@@ -7,6 +7,7 @@ import type { Provider } from './schema';
 
 export type SectionId =
   | 'chat'
+  | 'tasks'
   | 'archive'
   | 'agents'
   | 'models'

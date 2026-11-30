@@ -97,6 +97,7 @@ export const blankAgent: AgentInput = {
   models: { main: null, utility: null, vision: null },
   plugins: { compress: { enabled: true, config: {} } },
   bindings: { skills: [], knowledge: [], graph: null, mcp: [] },
+  capabilityGrants: {},
 };
 export const agentToInput = (a: Agent): AgentInput => {
   const { id: _id, modelStatus: _m, usage: _usage, createdAt: _c, updatedAt: _u, ...rest } = a;
@@ -885,38 +886,179 @@ export function usePlugins() {
     staleTime: Infinity,
   });
 }
+/** Managed plugins are enabled by bindings or runtime switches, not by their own setting. / 托管插件的启用来源。 */
+function enabledPlugins(v: AgentInput, catalog: PluginInfo[]) {
+  const managed: Record<string, boolean> = {
+    skill: v.bindings.skills.length > 0,
+    knowledge: v.bindings.knowledge.length > 0,
+    graph: !!v.bindings.graph,
+    mcp: v.bindings.mcp.length > 0,
+    human_in_the_loop: v.runtime.humanInTheLoop,
+    sessions: v.runtime.sessionOperations,
+  };
+  return new Set(
+    catalog.filter((p) => (p.managed ? managed[p.name] : !!v.plugins[p.name]?.enabled)).map((p) => p.name),
+  );
+}
+const riskText = { moderate: '中风险', dangerous: '高风险' } as const;
+/**
+ * Moderate and dangerous capabilities of one enabled plugin, granted by the user; safe ones come with the plugin.
+ * 已启用插件的中高风险能力由用户勾选授予；低风险能力随插件开启自动授予。
+ */
+function CapabilityChecks({ plugin, form }: { plugin: PluginInfo; form: UseFormReturn<AgentInput> }) {
+  const risky = plugin.capabilities.filter((c) => c.riskLevel !== 'safe');
+  const grants = form.watch('capabilityGrants');
+  if (!risky.length) return null;
+  const granted = grants[plugin.name] ?? [];
+  const toggle = (cap: string, on: boolean) =>
+    form.setValue(
+      'capabilityGrants',
+      { ...grants, [plugin.name]: on ? [...granted, cap] : granted.filter((c) => c !== cap) },
+      { shouldDirty: true },
+    );
+  return (
+    <ul aria-label={`${plugin.displayName} 的能力授权`} className="flex flex-col gap-1.5">
+      {risky.map((c) => (
+        <li key={c.name} className="flex items-center gap-2 text-sm">
+          <Switch
+            aria-label={`授予 ${plugin.displayName} ${c.name}`}
+            checked={granted.includes(c.name)}
+            onCheckedChange={(on) => toggle(c.name, on)}
+          />
+          <code className="font-mono text-[12px]">{c.name}</code>
+          <Badge variant={c.riskLevel === 'dangerous' ? 'destructive' : 'warning'} className="font-normal">
+            {riskText[c.riskLevel as 'moderate' | 'dangerous']}
+          </Badge>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            {plugin.tools
+              .filter((t) => t.capability === c.name)
+              .map((t) => t.displayName)
+              .join('、')}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 function PluginFields({ form }: { form: UseFormReturn<AgentInput> }) {
   const plugins = usePlugins();
-  const value = form.watch('plugins');
-  const list = (plugins.data ?? []).filter((p) => p.kind === 'plugin' && !p.managed);
+  const catalog = plugins.data ?? [];
+  const value = form.watch();
+  const enabled = enabledPlugins(value, catalog);
+  const byName = new Map(catalog.map((p) => [p.name, p]));
+  const label = (name: string) => byName.get(name)?.displayName ?? name;
+  const list = catalog.filter((p) => p.kind === 'plugin' && !p.managed);
+  const [confirm, setConfirm] = React.useState<{ text: string; names: string[]; on: boolean } | null>(null);
+  // A plugin turning on pre-checks its moderate capabilities; dangerous ones stay off until the user grants them.
+  // 插件开启时预先勾选中风险能力；高风险能力保持关闭，由用户授予。
+  const seen = React.useRef<Set<string> | null>(null);
+  const key = [...enabled].sort().join(',');
+  React.useEffect(() => {
+    if (!catalog.length) return;
+    const before = seen.current;
+    seen.current = enabled;
+    if (!before) return;
+    const grants = { ...form.getValues('capabilityGrants') };
+    for (const name of enabled) {
+      if (before.has(name)) continue;
+      const moderate = byName
+        .get(name)!
+        .capabilities.filter((c) => c.riskLevel === 'moderate')
+        .map((c) => c.name);
+      if (moderate.length) grants[name] = [...new Set([...(grants[name] ?? []), ...moderate])];
+    }
+    form.setValue('capabilityGrants', grants, { shouldDirty: true });
+  }, [key, catalog.length]);
+  const setEnabled = (names: string[], on: boolean) => {
+    const next = { ...form.getValues('plugins') };
+    for (const n of names) next[n] = { enabled: on, config: next[n]?.config ?? {} };
+    form.setValue('plugins', next, { shouldDirty: true });
+  };
+  const toggle = (p: PluginInfo, on: boolean) => {
+    if (on) {
+      const missing = p.dependsOn.filter((d) => !enabled.has(d));
+      if (missing.length)
+        return setConfirm({
+          text: `开启「${p.displayName}」需要同时开启：${missing.map(label).join('、')}。是否一起打开？`,
+          names: [p.name, ...missing],
+          on: true,
+        });
+    } else {
+      const dependents = catalog.filter((q) => enabled.has(q.name) && q.dependsOn.includes(p.name));
+      if (dependents.length)
+        return setConfirm({
+          text: `${dependents.map((q) => `「${q.displayName}」`).join('、')}依赖「${p.displayName}」，是否一起关闭？`,
+          names: [p.name, ...dependents.map((q) => q.name)],
+          on: false,
+        });
+    }
+    setEnabled([p.name], on);
+  };
+  const managedRisky = catalog.filter(
+    (p) => p.managed && enabled.has(p.name) && p.capabilities.some((c) => c.riskLevel !== 'safe'),
+  );
   if (plugins.isLoading) return <p className="text-sm text-muted-foreground">正在读取插件目录…</p>;
   return (
     <div className="flex flex-col gap-2">
       <p className="mb-1 text-sm text-muted-foreground">
         技能、知识库、图谱、MCP
-        插件由「知识与技能」中的绑定自动启用，人工审批由「运行参数」里的开关控制。其余插件按需开启，未填写的配置使用引擎默认值。
+        插件由「知识与技能」中的绑定自动启用，人工审批由「运行参数」里的开关控制。其余插件按需开启，未填写的配置使用引擎默认值。低风险能力随插件开启授予，中高风险能力需要在下面打开。
       </p>
+      {managedRisky.length > 0 && (
+        <section aria-label="托管插件的能力授权" className="flex flex-col gap-2 rounded-lg border p-3">
+          {managedRisky.map((p) => (
+            <div key={p.name} className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium">{p.displayName}</span>
+              <CapabilityChecks plugin={p} form={form} />
+            </div>
+          ))}
+        </section>
+      )}
       {list.map((p) => (
         <PluginRow
           key={p.name}
           plugin={p}
-          state={value[p.name]}
+          state={value.plugins[p.name]}
+          prerequisites={p.dependsOn.map(label)}
+          onToggle={(on) => toggle(p, on)}
           onChange={(next) =>
             form.setValue('plugins', { ...form.getValues('plugins'), [p.name]: next }, { shouldDirty: true })
           }
-        />
+        >
+          <CapabilityChecks plugin={p} form={form} />
+        </PluginRow>
       ))}
+      <Confirm
+        open={!!confirm}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={confirm?.on ? '需要前置插件' : '有插件依赖它'}
+        description={confirm?.text}
+        destructive={!confirm?.on}
+        confirmText={confirm?.on ? '一起打开' : '一起关闭'}
+        onConfirm={() => {
+          setEnabled(confirm!.names, confirm!.on);
+          setConfirm(null);
+        }}
+      />
     </div>
   );
 }
 function PluginRow({
   plugin,
   state,
+  prerequisites,
+  onToggle,
   onChange,
+  children,
 }: {
   plugin: PluginInfo;
   state?: { enabled: boolean; config: Record<string, unknown> };
+  /** Display names of the plugins this one needs. / 前置插件的显示名。 */
+  prerequisites: string[];
+  onToggle: (on: boolean) => void;
   onChange: (v: { enabled: boolean; config: Record<string, unknown> }) => void;
+  /** Capability grants, shown while enabled. / 能力授权，启用时显示。 */
+  children: React.ReactNode;
 }) {
   const enabled = !!state?.enabled;
   const [open, setOpen] = React.useState(false);
@@ -940,8 +1082,13 @@ function PluginRow({
           />
           <span className="min-w-0">
             <span className="flex items-center gap-2 text-sm font-medium">
-              {plugin.displayName || plugin.name}
+              {plugin.displayName}
               <code className="font-mono text-[10px] font-normal text-muted-foreground">{plugin.name}</code>
+              {prerequisites.map((d) => (
+                <Badge key={d} variant="outline" className="font-normal">
+                  前置：{d}
+                </Badge>
+              ))}
             </span>
             <span className="block truncate text-xs text-muted-foreground">{plugin.description}</span>
           </span>
@@ -952,14 +1099,15 @@ function PluginRow({
           </span>
         )}
         <Switch
-          aria-label={`启用插件 ${plugin.displayName || plugin.name}`}
+          aria-label={`启用插件 ${plugin.displayName}`}
           checked={enabled}
           onCheckedChange={(v) => {
-            onChange({ enabled: v, config: state?.config ?? {} });
+            onToggle(v);
             if (v) setOpen(true);
           }}
         />
       </div>
+      {enabled && <div className="px-4 pb-3 empty:hidden">{children}</div>}
       <CollapsibleContent className="border-t px-4 py-4">
         <PluginConfigForm
           plugin={plugin.name}

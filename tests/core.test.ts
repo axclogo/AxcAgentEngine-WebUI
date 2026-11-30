@@ -85,3 +85,35 @@ describe('ten mode parity', () => {
     );
   });
 });
+
+it('the HTTP client streams a summary and reports errors', async () => {
+  const { createHttpClient } = await import('../src/client');
+  const r = { kind: 'conversation' as const, scope: { key: 'local' }, id: 'c 1' };
+  const calls: [string, RequestInit][] = [];
+  const ok = createHttpClient({
+    base: '/api',
+    headers: () => ({ Authorization: 'Bearer t' }),
+    fetch: async (url, init) => {
+      calls.push([String(url), init!]);
+      const body = new ReadableStream({
+        start(controller) {
+          for (const part of ['摘', '要']) controller.enqueue(new TextEncoder().encode(part));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    },
+  });
+  let text = '';
+  await ok.summarize(r, { model: 'p:m', prompt: '总结' }, (d) => (text += d));
+  expect(text).toBe('摘要');
+  expect(calls[0][0]).toBe(`/api/conversation/c%201/summary?scope=${encodeURIComponent('{"key":"local"}')}`);
+  expect(calls[0][1]).toMatchObject({ method: 'POST', body: '{"model":"p:m","prompt":"总结"}' });
+  expect((calls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer t');
+  const bad = createHttpClient({
+    fetch: async () => new Response(JSON.stringify({ error: '只能为已归档的会话提取摘要' }), { status: 400 }),
+  });
+  await expect(bad.summarize(r, { model: 'p:m', prompt: 'x' }, () => {})).rejects.toThrow(
+    '只能为已归档的会话提取摘要',
+  );
+});

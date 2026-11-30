@@ -23,10 +23,17 @@ from .common import now, uid
 logger = logging.getLogger(__name__)
 
 ACCESS_CHOICES = ('session', 'agent', 'deny')
+APPROVAL_MODES = ('ask', 'auto', 'full')
+
+
+def needs_user(mode: str, risk: str) -> bool:
+    """Whether a tool approval reaches the user: ask = always, auto = only dangerous or worse, full = never.
+    审批是否交给用户：需要审批 = 总是，自动审批 = 仅危险及以上，完全访问 = 从不。"""
+    return mode == 'ask' or (mode == 'auto' and risk in ('dangerous', 'blocked'))
 
 
 class PromptChannel:
-    def __init__(self, host, key: str, run_id: str = ''):
+    def __init__(self, host, key: str, run_id: str):
         self.host, self.key, self.run_id = host, key, run_id
         self.approval: asyncio.Queue = asyncio.Queue()
         self.response: asyncio.Queue = asyncio.Queue()
@@ -44,8 +51,13 @@ class PromptChannel:
                 await self.approval.put(item)
                 await asyncio.sleep(0.01)  # Let the plugin listener take it. / 让插件监听器取走。
             elif kind == 'request':
-                self._emit(dict(id=item['request_id'], kind='approval', toolName=item['tool_name'],
-                                arguments=dict(item['arguments']), riskLevel=str(item['risk_level'])))
+                risk = str(item['risk_level'])
+                mode = self.host.db.get('resource', self.key)['snapshot']['meta']['approvalMode']
+                if needs_user(mode, risk):
+                    self._emit(dict(id=item['request_id'], kind='approval', toolName=item['tool_name'],
+                                    arguments=dict(item['arguments']), riskLevel=risk))
+                else:
+                    await self.approval.put({'type': 'response', 'request_id': item['request_id'], 'approved': True})
             elif kind == 'ask_human':
                 self._emit(dict(id=uid(), kind='question', question=item['question'], options=list(item['options'])))
             else:
@@ -53,9 +65,7 @@ class PromptChannel:
 
     def _emit(self, prompt: dict) -> dict:
         seq = self.host.db.get('resource', self.key)['snapshot']['seq']
-        value = {**prompt, 'order': seq + 1, 'status': 'pending', 'createdAt': now()}
-        if self.run_id:
-            value['runId'] = self.run_id
+        value = {**prompt, 'order': seq + 1, 'status': 'pending', 'createdAt': now(), 'runId': self.run_id}
         self.host.emit(self.key, 'prompt', value)
         return value
 
@@ -98,11 +108,10 @@ class PromptChannel:
     async def close(self) -> None:
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
-        for future in self.waiting.values():
-            if not future.done():
-                future.set_result('unavailable')
+        for future in self.waiting.values():  # Answered prompts already left. / 已回答的提示已移除。
+            future.set_result('unavailable')
         self.waiting.clear()
-        expire_pending(self.host, self.key, self.run_id or None)
+        expire_pending(self.host, self.key, self.run_id)
 
 
 def expire_pending(host, key: str, run_id: str | None = None) -> None:

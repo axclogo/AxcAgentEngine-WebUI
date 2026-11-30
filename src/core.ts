@@ -127,6 +127,9 @@ export const queueSchema = z.object({
   text: z.string(),
   status: z.enum(['pending', 'accepted', 'processing', 'cancel_requested', 'cancelled', 'failed', 'done']),
   error: z.string().optional(),
+  /** queue: waits for the next turn; insert: sent into the running turn. / 排队到下一轮或插入当前轮。 */
+  mode: z.enum(['queue', 'insert']).optional(),
+  attachments: z.array(attachmentSchema).optional(),
 });
 export type QueueItem = z.infer<typeof queueSchema>;
 export const capabilitiesSchema = z.object({
@@ -155,7 +158,22 @@ export const capabilitiesSchema = z.object({
   wake: z.boolean().default(false),
   /** List / revoke session-access grants. / 查看与撤销会话授权。 */
   grants: z.boolean().default(false),
+  /** Idle with queued messages (the last turn failed or stopped): send the next one. / 空闲且有排队消息时发送下一条。 */
+  sendQueued: z.boolean().default(false),
+  /** The agent asks the user (tool approvals or session access): the approval mode applies. / 审批模式可用。 */
+  approvalMode: z.boolean().default(false),
+  /** Archived conversations can be summarized. / 归档会话可提取摘要。 */
+  summarize: z.boolean().default(false),
 });
+export const approvalModes = ['ask', 'auto', 'full'] as const;
+export type ApprovalMode = (typeof approvalModes)[number];
+export const summarySchema = z.object({
+  text: z.string(),
+  model: z.string(),
+  prompt: z.string(),
+  createdAt: z.string(),
+});
+export type Summary = z.infer<typeof summarySchema>;
 export type Capabilities = z.infer<typeof capabilitiesSchema>;
 export const noCapabilities: Capabilities = Object.fromEntries(
   Object.keys(capabilitiesSchema.shape).map((k) => [k, false]),
@@ -191,6 +209,9 @@ export const metaSchema = z.object({
     })
     .optional(),
   autoWakeups: z.number().int().optional(),
+  /** ask: every risky call asks; auto: only dangerous ones; full: never. / 审批模式。 */
+  approvalMode: z.enum(approvalModes).optional(),
+  summary: summarySchema.nullable().optional(),
   /** The agent's wake-up limit (0 = unlimited). / Agent 的自动唤醒上限。 */
   maxWakeups: z.number().int().nullable().optional(),
 });
@@ -244,7 +265,11 @@ export type Command =
   | { type: 'editPreview'; messageId: string }
   | { type: 'editMessage'; messageId: string; requestId: string; text: string; attachments: Attachment[] }
   | { type: 'wake' | 'listGrants' }
-  | { type: 'revokeGrant'; grantId: string };
+  | { type: 'revokeGrant'; grantId: string }
+  | { type: 'reorderQueue'; ids: string[] }
+  | { type: 'steerQueued'; requestId: string }
+  | { type: 'sendQueued' }
+  | { type: 'setApprovalMode'; approvalMode: ApprovalMode };
 export type AccessChoice = 'session' | 'agent' | 'deny';
 export const grantSchema = z.object({
   id: z.string(),

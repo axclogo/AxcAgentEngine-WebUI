@@ -145,3 +145,16 @@ async def test_real_engine_failures_never_become_completed(tmp_path):
         assert host.snapshot('simulation',m['id'],SCOPE)['meta']['status']=='failed'
     finally:
         await host.close()
+
+
+@pytest.mark.asyncio
+async def test_relative_data_dir_loads_seeded_skills(tmp_path, monkeypatch):
+    """README starts the host with AXC_DATA=./data; bound skills must still load. / 相对数据目录下技能仍能加载。"""
+    monkeypatch.chdir(tmp_path)
+    host = HostService('data', FixtureModel(), seed=True)
+    try:
+        await host.agent(GENERAL_ID)  # raised "skill plugin loaded no skills" before / 之前会报未加载到技能
+        links = list((host.agents_svc.runtime_dir / 'skills' / GENERAL_ID).iterdir())
+        assert links and all((link / 'SKILL.md').exists() for link in links)
+    finally:
+        await host.close()

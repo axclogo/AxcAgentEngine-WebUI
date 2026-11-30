@@ -8,7 +8,7 @@ import {
   Checkbox as CheckboxPrimitive,
   Label as LabelPrimitive,
 } from 'radix-ui';
-import { Check, Loader2 } from 'lucide-react';
+import { Check, Copy, Loader2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 export const buttonVariants = cva(
@@ -69,6 +69,26 @@ Button.displayName = 'Button';
 
 const control =
   'w-full min-w-0 rounded-md border border-input bg-card px-3 text-[12.5px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive aria-invalid:ring-destructive/20';
+/** Copy text to the clipboard with a brief check mark. / 复制到剪贴板，短暂显示勾号。 */
+export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+  const [done, setDone] = React.useState(false);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      className="text-muted-foreground"
+      onClick={() =>
+        void navigator.clipboard?.writeText(text).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1200);
+        })
+      }
+    >
+      {done ? <Check /> : <Copy />}
+    </Button>
+  );
+}
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => <input ref={ref} className={cn(control, 'h-9', className)} {...props} />,
 );

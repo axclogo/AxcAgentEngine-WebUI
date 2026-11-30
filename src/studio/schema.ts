@@ -85,6 +85,14 @@ export const pluginInfoSchema = z.object({
   /** Plugins the host manages through bindings (skill/knowledge/graph). / 由资源绑定托管的插件。 */
   managed: z.boolean(),
   fields: z.array(pluginFieldSchema),
+  /** Engine declarations: tools with Chinese names, capabilities, full prerequisite list. / 引擎声明。 */
+  tools: z.array(
+    z.object({ name: z.string(), displayName: z.string(), capability: z.string(), riskLevel: z.string() }),
+  ),
+  capabilities: z.array(z.object({ name: z.string(), riskLevel: z.enum(['safe', 'moderate', 'dangerous']) })),
+  dependsOn: z.array(z.string()),
+  /** MCP: tools are discovered at run time. / MCP 等运行时才发现工具。 */
+  dynamicTools: z.boolean(),
 });
 export type PluginInfo = z.infer<typeof pluginInfoSchema>;
 
@@ -132,6 +140,8 @@ export const agentInputSchema = z.object({
     /** MCP server ids; enables the engine mcp plugin. / 绑定的 MCP 服务。 */
     mcp: z.array(z.string()),
   }),
+  /** Moderate and dangerous capabilities granted per plugin; safe ones come with the plugin. / 中高风险能力授权。 */
+  capabilityGrants: z.record(z.string(), z.array(z.string())),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 export const agentSchema = agentInputSchema.extend({

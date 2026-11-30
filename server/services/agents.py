@@ -28,11 +28,6 @@ STRATEGIES = ('react', 'por')
 # Plugins enabled and configured by bindings or runtime switches, hidden from the plugin list.
 # 由资源绑定或运行开关托管的插件，不出现在插件列表。
 MANAGED = ('skill', 'knowledge', 'graph', 'human_in_the_loop', 'mcp', 'sessions')
-# MCP tools carry the plugin's ``capability`` config, default '' (no capability), so they need no grant.
-# MCP 工具的能力标签取插件 capability 配置，默认为空，无需授权。
-MANAGED_CAPABILITIES = {'skill': ['skill_read'], 'knowledge': ['knowledge_read'],
-                        'graph': ['graph_read', 'graph_write', 'graph_delete'], 'human_in_the_loop': ['human_approval'],
-                        'sessions': ['session_read', 'session_operate']}
 
 
 def build_registry() -> PluginRegistry:
@@ -53,14 +48,22 @@ def plugin_catalog(registry: PluginRegistry) -> list[dict]:
         cls = registry.get(name)
         schema = registry.get_plugin_config_schema(name)
         doc = (getattr(cls, '__doc__', '') or '').strip().splitlines()
+        declared = registry.get_plugin_declaration(name)
         out.append({
             'name': name,
-            'displayName': schema.display_name or getattr(cls, 'display_name', '') or name,
+            'displayName': declared.display_name,
             'description': schema.description or getattr(cls, 'description', '') or (doc[0] if doc else ''),
             'version': str(getattr(cls, 'version', '') or ''),
             'kind': 'strategy' if name in STRATEGIES else 'plugin',
             'managed': name in MANAGED,
             'fields': [_field(f) for f in schema.fields],
+            # Engine declarations (3.4.0): tools, capabilities and the full prerequisite list.
+            # 引擎声明：工具、能力与完整前置插件列表。
+            'tools': [{'name': t.name, 'displayName': t.display_name, 'capability': t.capability,
+                       'riskLevel': t.risk_level} for t in declared.tools],
+            'capabilities': [{'name': c.name, 'riskLevel': c.risk_level} for c in declared.capabilities],
+            'dependsOn': registry.get_plugin_dependencies(name),
+            'dynamicTools': declared.dynamic_tools,
         })
     return sorted(out, key=lambda p: (p['kind'] != 'strategy', p['name']))
 
@@ -74,9 +77,12 @@ class AgentService:
     def __init__(self, db, data: Path, registry: PluginRegistry, providers, skills, knowledge, graphs, mcp, runs):
         self.items = Collection(db, 'agent', 'Agent')
         self.data = data
+        self.runtime_directory = tempfile.TemporaryDirectory(prefix='axc-agent-runtime-')
+        self.runtime_dir = Path(self.runtime_directory.name)
         self.registry = registry
         self.providers, self.skills, self.knowledge, self.graphs = providers, skills, knowledge, graphs
         self.mcp, self.runs = mcp, runs
+        self.task_resources = None
         self.sessions = None  # Set by the host; mounted as sessions.service. / 由宿主设置，挂载为 sessions.service。
         self.cache: dict[str, tuple[str, Any, list]] = {}
 
@@ -111,6 +117,9 @@ class AgentService:
     def delete(self, ident: str) -> None:
         self.items.remove(ident)
         shutil.rmtree(self.data / 'agent-skills' / ident, ignore_errors=True)
+        workspace = self.data / 'workspaces' / ident
+        if workspace.exists():
+            shutil.rmtree(workspace)
 
     def definition_errors(self, row: dict) -> list[dict]:
         """Host-side checks the engine cannot make. / 引擎无法校验的宿主侧检查。"""
@@ -120,6 +129,13 @@ class AgentService:
         # The knowledge plugin mounts one embedding client per agent. / 知识库插件每个 Agent 只挂载一个向量模型。
         if len(self.knowledge.embedding_models(row['bindings']['knowledge'])) > 1:
             errors.append({'path': 'bindings.knowledge', 'message': '绑定的知识库必须使用同一个向量模型（或都不使用）'})
+        for plugin, caps in row['capabilityGrants'].items():
+            if plugin not in self.registry.names() and not caps:
+                errors.append({'path': 'capabilityGrants', 'message': f'未知插件：{plugin}'})
+            declared = ({c.name for c in self.registry.get_plugin_declaration(plugin).capabilities}
+                        if plugin in self.registry.names() else set())
+            errors += [{'path': 'capabilityGrants', 'message': f'插件 {plugin} 没有声明能力：{c}'}
+                       for c in caps if c not in declared]
         errors += [{'path': 'runtime.sessionGrants', 'message': f"授权目标 Agent 不存在：{g['target']}"}
                    for g in row['runtime']['sessionGrants'] if g['target'] != '*' and self.items.find(g['target']) is None]
         return errors
@@ -129,7 +145,8 @@ class AgentService:
         转换为引擎 YAML 结构；除非 secrets=True，MCP 密钥以掩码呈现。"""
         rt = row['runtime']
         runtime = {'strategy': row['strategy'], 'max_rounds': rt['maxRounds'], 'thinking': rt['thinking'],
-                   'parallel_tool_calls': rt['parallelToolCalls']}
+                   'parallel_tool_calls': rt['parallelToolCalls'],
+                   'workspace': str(self.data / 'workspaces' / row['id'])}
         for key, field in (('stream_idle_timeout', 'streamIdleTimeout'), ('step_timeout', 'stepTimeout'),
                            ('total_timeout', 'totalTimeout')):
             if rt[field] is not None:
@@ -145,13 +162,14 @@ class AgentService:
             plugins['skill'] = {**settings.get('skill', {}).get('config', {}), 'enabled': True, 'paths': [str(skill_dir)]}
         sources = self.knowledge.sources(row['bindings']['knowledge'])
         if sources:
-            plugins['knowledge'] = {**settings.get('knowledge', {}).get('config', {}), 'enabled': True, 'sources': sources}
+            plugins['knowledge'] = {**settings.get('knowledge', {}).get('config', {}), 'enabled': True, 'sources': []}
         if self._bound_graph(row):
             plugins['graph'] = {**settings.get('graph', {}).get('config', {}), 'enabled': True, 'sources': []}
-        # The engine ignores runtime.human_in_the_loop; the switch enables the plugin with its defaults.
-        # 引擎不读取 runtime.human_in_the_loop，开关改为以默认配置启用插件（含 ask_human）。
+        # The engine ignores runtime.human_in_the_loop; the switch enables the plugin. It raises every moderate or
+        # riskier call and the conversation's approval mode decides which ones reach the user (interaction.py).
+        # 引擎不读取 runtime.human_in_the_loop，开关改为启用插件；中等风险以上都提交审批，由会话的审批模式决定是否问用户。
         if rt['humanInTheLoop']:
-            plugins['human_in_the_loop'] = {'enabled': True, 'ask_human': True}
+            plugins['human_in_the_loop'] = {'enabled': True, 'ask_human': True, 'risk_threshold': 'moderate'}
         # Session operations: stored plugin config (e.g. max_active) plus the runtime wake-up limit.
         # 会话操作：保存的插件配置（如 max_active）加运行参数里的唤醒上限。
         if rt['sessionOperations']:
@@ -160,15 +178,25 @@ class AgentService:
         servers = self._mcp_servers(row, secrets)
         if servers:
             plugins['mcp'] = {'enabled': True, 'servers': servers}
-        # The engine denies capability-tagged tools unless allowed; grant what bound resources need.
-        # 引擎默认拒绝带能力标签的工具，这里为已绑定资源授予所需能力（不含 shell）。
-        capabilities = [c for plugin, caps in MANAGED_CAPABILITIES.items() if plugin in plugins for c in caps]
+        capabilities = self.granted_capabilities(row, plugins)
         if capabilities:
             runtime['allowed_capabilities'] = capabilities
         config = {'name': name, 'description': row['description'], 'runtime': runtime, 'plugins': plugins}
         if row['systemPrompt'].strip():
             config['system_prompt'] = row['systemPrompt']
         return config
+
+    def granted_capabilities(self, row: dict, plugins: dict) -> list[str]:
+        """Capabilities of the enabled plugins: safe ones are granted with the plugin, moderate and dangerous ones
+        only when the user granted them (``capabilityGrants``). MCP tools take capabilities from their own config.
+        已启用插件的能力：safe 随插件授予，moderate 与 dangerous 需用户在 capabilityGrants 中授予；MCP 按其配置。"""
+        out = []
+        for plugin in plugins:
+            granted = row['capabilityGrants'].get(plugin, [])
+            for cap in self.registry.get_plugin_declaration(plugin).capabilities:
+                if (cap.risk_level == 'safe' or cap.name in granted) and cap.name not in out:
+                    out.append(cap.name)
+        return out
 
     def _bound_skills(self, row: dict) -> list[dict]:
         return [s for i in row['bindings']['skills'] if (s := self.skills.items.find(i)) and s['enabled']]
@@ -190,8 +218,25 @@ class AgentService:
             except OSError:
                 shutil.copytree(target, folder / skill['id'])
 
+    def knowledge_mount(self, row):
+        """Mount authorized documents outside agent workspaces. / 显式挂载工作区之外的已授权知识文档。"""
+        from axc_agent_engine.plugins.builtin.knowledge.support import LocalFileIngestionPipeline, SemanticChunker
+        sources = self.knowledge.sources(row['bindings']['knowledge'])
+        if not sources:
+            return {}
+        config = row['plugins'].get('knowledge', {}).get('config', {})
+        chunker = SemanticChunker(max_chunk_size=config.get('chunk_size', 512),
+                                 chunk_overlap=config.get('chunk_overlap', 50))
+        result = LocalFileIngestionPipeline(chunker=chunker, workspace=str(self.data),
+                    namespace=config.get('namespace', ''), default_metadata=config.get('metadata', {})).ingest(sources)
+        if result.errors:
+            raise ValueError('; '.join(result.errors))
+        if not result.documents:
+            raise ValueError('绑定知识库没有可读取的文档')
+        return {'knowledge.documents': list(result.documents)}
+
     def yaml_text(self, row: dict) -> str:
-        config = self.render(row, row['name'], self.data / 'agent-skills' / row['id'])
+        config = self.render(row, row['name'], self.runtime_dir / 'skills' / row['id'])
         return yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
 
     async def validate(self, raw: Any) -> dict:
@@ -214,9 +259,9 @@ class AgentService:
                 return {'ok': False, 'errors': errors, 'yaml': text}
             path = Path(tmp) / 'agent.yaml'
             path.write_text(yaml.safe_dump({**config, 'name': 'validate'}, allow_unicode=True), encoding='utf-8')
-            engine = Engine(plugin_registry=self.registry)
+            engine = Engine(plugin_registry=self.registry, task_resources=self.task_resources)
             try:
-                mounts = {'graph.store': InMemoryGraphStore()}
+                mounts = {'graph.store': InMemoryGraphStore(), **self.knowledge_mount(row)}
                 if self.knowledge.embedding_models(row['bindings']['knowledge']) - {None}:
                     mounts['knowledge.embedding'] = HashEmbeddingClient()
                 engine.load_agent_template(str(path)).instantiate(models=AgentModels(default=FixtureModel()), mounts=mounts)
@@ -246,7 +291,7 @@ class AgentService:
 
         def client(resolved):
             provider, entry, key = resolved
-            value = openai_client(provider['baseUrl'], key, entry['id'])
+            value = openai_client(provider['baseUrl'], key, entry['id'], row['runtime']['thinking'])
             clients.append(value)
             return value
         default = client(main)
@@ -292,16 +337,21 @@ class AgentService:
         if cached:
             await self.unload(engine, ident)
         models, clients = self._models(row, override)
-        folder = self.data / 'agent-skills' / ident
+        # Each agent owns a persistent working directory; never use the host repository as its command cwd.
+        # 每个 Agent 使用独立持久工作目录，命令工作目录不指向宿主仓库。
+        (self.data / 'workspaces' / ident).mkdir(parents=True, exist_ok=True)
+        folder = self.runtime_dir / 'skills' / ident
         self.link_skills(row, folder)
-        agents = self.data / 'agents'
+        agents = self.runtime_dir / 'agents'
         agents.mkdir(parents=True, exist_ok=True)
         path = agents / f'{ident}.yaml'
         # agent.yaml on disk keeps MCP secrets masked; real values go in as overrides. / 磁盘上的 YAML 不含 MCP 密钥。
         path.write_text(yaml.safe_dump(self.render(row, ident, folder), allow_unicode=True, sort_keys=False), encoding='utf-8')
         servers = self._mcp_servers(row, secrets=True)
         graph = self._bound_graph(row)
-        mounts = {'graph.store': self.graphs.store(graph)} if graph else {}
+        mounts = self.knowledge_mount(row)
+        if graph:
+            mounts['graph.store'] = self.graphs.store(graph)
         if row['runtime']['sessionOperations']:
             if self.sessions is None:
                 raise ValueError('宿主未提供会话服务，不能启用会话操作')

@@ -1,12 +1,23 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, ChevronRight, GitBranch, MessageSquare, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronRight,
+  FileText,
+  GitBranch,
+  MessageSquare,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useStudio } from '../provider';
 import type { Meta, Scope, Snapshot } from '../core';
-import { Badge, Button, Empty } from '../ui/primitives';
+import { Badge, Button, CopyButton, Empty, Textarea } from '../ui/primitives';
 import {
+  Combobox,
   Confirm,
   Dialog,
+  DialogContent,
   SheetContent,
   Collapsible,
   CollapsibleContent,
@@ -18,7 +29,7 @@ import { statusLabel } from '../labels';
 import { errorText } from '../state';
 import { toast } from 'sonner';
 import { cn } from '../lib/utils';
-import { useNavigate } from './nav';
+import { modelGroups, modelLabel, useNavigate, useProviders } from './nav';
 
 /**
  * Archived conversations of every agent as fork trees. Restoring or deleting a conversation also applies to
@@ -48,6 +59,8 @@ export function ArchiveManager({
   const [keyword, setKeyword] = React.useState('');
   const [preview, setPreview] = React.useState<Meta>();
   const [deleting, setDeleting] = React.useState<Meta>();
+  const [extracting, setExtracting] = React.useState<Meta>();
+  const [reading, setReading] = React.useState<Meta>();
   const reload = () => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] });
   const all = list.data ?? [];
   const archived = all.filter((m) => m.archived);
@@ -117,6 +130,8 @@ export function ArchiveManager({
                     onOpen={setPreview}
                     onRestore={(m) => void act(m, 'unarchive')}
                     onDelete={setDeleting}
+                    onExtract={setExtracting}
+                    onRead={setReading}
                   />
                 </CollapsibleContent>
               </Collapsible>
@@ -124,6 +139,18 @@ export function ArchiveManager({
           })}
         </div>
       </PageBody>
+      <Dialog open={!!extracting} onOpenChange={(o) => !o && setExtracting(undefined)}>
+        {extracting && (
+          <SummaryExtract
+            scope={scope}
+            meta={extracting}
+            onStored={() => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] })}
+          />
+        )}
+      </Dialog>
+      <Dialog open={!!reading} onOpenChange={(o) => !o && setReading(undefined)}>
+        {reading && <SummaryView meta={reading} />}
+      </Dialog>
       <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(undefined)}>
         {preview && (
           <ArchivePreview
@@ -153,6 +180,8 @@ function ArchiveTree({
   onOpen,
   onRestore,
   onDelete,
+  onExtract,
+  onRead,
 }: {
   rows: Meta[];
   all: Map<string, Meta>;
@@ -160,6 +189,8 @@ function ArchiveTree({
   onOpen: (m: Meta) => void;
   onRestore: (m: Meta) => void;
   onDelete: (m: Meta) => void;
+  onExtract: (m: Meta) => void;
+  onRead: (m: Meta) => void;
 }) {
   const ids = new Set(rows.map((r) => r.id));
   const children = new Map<string, Meta[]>();
@@ -221,6 +252,26 @@ function ArchiveTree({
               {m.archivedReason === 'edited' && ' · 因编辑源会话而归档'}
             </span>
           </button>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-label={`提取摘要 ${m.title}`}
+            disabled={!m.capabilities.summarize}
+            onClick={() => onExtract(m)}
+          >
+            <Sparkles />
+            提取摘要
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-label={`摘要 ${m.title}`}
+            disabled={!m.summary}
+            onClick={() => onRead(m)}
+          >
+            <FileText />
+            摘要
+          </Button>
           <Button variant="ghost" size="xs" aria-label={`恢复 ${m.title}`} onClick={() => onRestore(m)}>
             <ArchiveRestore />
             恢复
@@ -307,5 +358,122 @@ function ArchivePreview({
         )}
       </div>
     </SheetContent>
+  );
+}
+
+export const DEFAULT_SUMMARY_PROMPT = [
+  '你是会话摘要助手。请用中文总结下面这段对话，包含：',
+  '1. 目标：用户想解决什么问题；',
+  '2. 过程：关键的讨论、尝试和工具调用结果；',
+  '3. 结论：已经确定的答案或决定；',
+  '4. 待办：还没完成、需要后续跟进的事项。',
+  '只依据对话内容，不要编造；没有的项写「无」。',
+].join('\n');
+
+/**
+ * Extract a summary of an archived conversation with a chosen model and an editable prompt; the result streams
+ * in and is stored on the conversation. 选择模型、编辑提示词，流式提取归档会话的摘要并保存。
+ */
+function SummaryExtract({ scope, meta, onStored }: { scope: Scope; meta: Meta; onStored: () => void }) {
+  const { client } = useStudio();
+  const providers = useProviders();
+  const [model, setModel] = React.useState<string | null>(meta.summary?.model ?? null);
+  const [prompt, setPrompt] = React.useState(meta.summary?.prompt ?? DEFAULT_SUMMARY_PROMPT);
+  const [text, setText] = React.useState('');
+  const [error, setError] = React.useState('');
+  const [running, setRunning] = React.useState(false);
+  const abort = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => abort.current?.abort(), []);
+  const extract = async () => {
+    abort.current = new AbortController();
+    setRunning(true);
+    setText('');
+    setError('');
+    try {
+      await client.summarize(
+        { kind: 'conversation', scope, id: meta.id },
+        { model: model!, prompt },
+        (delta) => setText((t) => t + delta),
+        abort.current.signal,
+      );
+      onStored();
+    } catch (e) {
+      if (!abort.current.signal.aborted) setError(errorText(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+  return (
+    <DialogContent
+      size="lg"
+      title={`提取摘要：${meta.title}`}
+      description="选择模型并确认提示词，结果会保存到这个归档会话。"
+    >
+      <div className="flex flex-col gap-3">
+        <Combobox
+          aria-label="摘要模型"
+          value={model}
+          onChange={setModel}
+          groups={modelGroups(providers.data ?? [], 'main')}
+          placeholder="选择模型"
+          searchPlaceholder="搜索提供商或模型"
+          empty="没有可用的模型"
+        />
+        <Textarea aria-label="提示词" rows={7} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={running}
+            onClick={() => setPrompt(DEFAULT_SUMMARY_PROMPT)}
+          >
+            恢复默认提示词
+          </Button>
+          <Button type="button" disabled={running || !model || !prompt.trim()} onClick={() => void extract()}>
+            <Sparkles />
+            {running ? '提取中…' : '提取'}
+          </Button>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {(text || running) && (
+          <section
+            aria-label="摘要结果"
+            className="relative max-h-[45vh] overflow-auto rounded-lg border bg-card/60 p-3"
+          >
+            <div className="absolute top-1.5 right-1.5">
+              <CopyButton text={text} label="复制摘要" />
+            </div>
+            <Markdown text={text} streaming={running} />
+          </section>
+        )}
+      </div>
+    </DialogContent>
+  );
+}
+
+/** The stored summary of an archived conversation. / 归档会话已保存的摘要。 */
+function SummaryView({ meta }: { meta: Meta }) {
+  const providers = useProviders();
+  const summary = meta.summary!;
+  return (
+    <DialogContent
+      size="lg"
+      title={`摘要：${meta.title}`}
+      description={`${modelLabel(providers.data, summary.model) ?? summary.model} · ${formatTime(summary.createdAt)}`}
+    >
+      <section
+        aria-label="摘要内容"
+        className="relative max-h-[60vh] overflow-auto rounded-lg border bg-card/60 p-3"
+      >
+        <div className="absolute top-1.5 right-1.5">
+          <CopyButton text={summary.text} label="复制摘要" />
+        </div>
+        <Markdown text={summary.text} />
+      </section>
+    </DialogContent>
   );
 }

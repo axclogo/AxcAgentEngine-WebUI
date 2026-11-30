@@ -128,6 +128,8 @@ class AgentInput(Input):
     models: ModelsInput
     plugins: dict[str, PluginSetting]
     bindings: BindingsInput
+    # Moderate and dangerous capabilities the user granted, by plugin. / 用户授予的中高风险能力，按插件。
+    capability_grants: dict[str, list[str]] = {}
 
 
 # ---------- Skills ----------

@@ -288,10 +288,16 @@ def test_plugin_catalog_shape(client):
     assert all(plugins[n]['managed'] for n in ('skill', 'knowledge', 'graph'))
     assert not plugins['safety']['managed'] and plugins['safety']['kind'] == 'plugin'
     for plugin in plugins.values():
-        assert set(plugin) == {'name', 'displayName', 'description', 'version', 'kind', 'managed', 'fields'}
+        assert set(plugin) == {'name', 'displayName', 'description', 'version', 'kind', 'managed', 'fields', 'tools',
+                               'capabilities', 'dependsOn', 'dynamicTools'}
         for field in plugin['fields']:
             assert set(field) == {'key', 'label', 'type', 'description', 'default', 'required', 'enum', 'children',
                                   'itemSchema', 'advanced'}
+    # Engine declarations: Chinese tool names and capability risks. / 引擎声明：工具中文名与能力风险。
+    collaboration = plugins['collaboration']
+    assert {t['name']: t['displayName'] for t in collaboration['tools']}['delegate_task'] == '委派契约任务'
+    assert collaboration['capabilities'] == [{'name': 'agent_call', 'riskLevel': 'safe'}]
+    assert collaboration['dependsOn'] == [] and plugins['mcp']['dynamicTools']
     compress = {f['key']: f for f in plugins['compress']['fields']}
     assert compress['tool_result']['type'] == 'object' and compress['tool_result']['children']
 
@@ -387,3 +393,50 @@ def test_every_reply_is_forkable_and_archive_keeps_the_fork_tree(client):
     assert client.post(path, params={'scope': SCOPE}, json={'type': 'unarchive'}).status_code == 200
     listed = {m['id']: m for m in client.get('/api/conversation', params={'scope': SCOPE}).json()}
     assert not listed[conv]['archived'] and not listed[child]['archived']
+
+
+def test_unexpected_errors_report_their_reason(tmp_path, monkeypatch):
+    """An engine failure (e.g. a plugin that cannot initialize) returns its message, not a bare 500.
+    引擎失败（如插件初始化失败）返回具体原因，而不是只有 500。"""
+    from axc_agent_engine.core.errors import PluginInitError
+    host = HostService(tmp_path, FixtureModel(), seed=True)
+
+    async def broken(*args, **kwargs):
+        raise PluginInitError('Plugin skill initialization failed: skill plugin loaded no skills')
+    monkeypatch.setattr(host, 'agent', broken)
+    with TestClient(create_app(host), raise_server_exceptions=False) as c:
+        conv = c.post('/api/conversation', json={'scope': {'key': 'local'}, 'agentId': 'agent-general'}).json()['id']
+        body = {'type': 'send', 'requestId': 'r', 'text': '你好', 'attachments': [], 'mode': 'send'}
+        response = c.post(f'/api/conversation/{conv}', params={'scope': SCOPE}, json=body)
+    assert response.status_code == 500
+    assert response.json() == {'error': 'PluginInitError: Plugin skill initialization failed: skill plugin loaded no skills'}
+
+
+def test_summary_endpoint_streams_text_and_stores_it(client):
+    conv, _ = chat(client, GENERAL_ID, '帮我总结一下')
+    path = f'/api/conversation/{conv}'
+    provider = client.post('/api/providers', json={'name': 'S', 'baseUrl': 'http://127.0.0.1:9/v1', 'apiKey': 'k',
+                                                   'models': [{'id': 'm', 'type': 'llm'}]}).json()['id']
+    body = {'model': f'{provider}:m', 'prompt': '请总结'}
+    early = client.post(f'{path}/summary', params={'scope': SCOPE}, json=body)
+    assert early.status_code == 400 and '已归档' in early.json()['error']
+    client.post(path, params={'scope': SCOPE}, json={'type': 'archive'})
+    with client.stream('POST', f'{path}/summary', params={'scope': SCOPE}, json=body) as response:
+        assert response.status_code == 200 and response.headers['content-type'].startswith('text/plain')
+        text = ''.join(response.iter_text())
+    assert '真实引擎已执行' in text
+    assert client.get(path, params={'scope': SCOPE}).json()['meta']['summary']['text'] == text
+
+
+def test_plugin_catalog_matches_every_engine_declaration(client):
+    registry = client.host.registry
+    plugins = {p['name']: p for p in client.get('/api/plugins').json()}
+    assert set(plugins) == set(registry.names())
+    for name, plugin in plugins.items():
+        declaration = registry.get_plugin_declaration(name)
+        assert plugin['displayName'] == declaration.display_name
+        assert plugin['tools'] == [dict(name=t.name, displayName=t.display_name, capability=t.capability,
+                                        riskLevel=t.risk_level) for t in declaration.tools]
+        assert plugin['capabilities'] == [dict(name=c.name, riskLevel=c.risk_level) for c in declaration.capabilities]
+        assert plugin['dependsOn'] == registry.get_plugin_dependencies(name)
+        assert plugin['dynamicTools'] == declaration.dynamic_tools

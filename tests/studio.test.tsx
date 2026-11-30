@@ -14,7 +14,7 @@ import {
 } from '../src/index';
 import { blankAgent } from '../src/studio/agents';
 import { Dialog } from '../src/ui/overlay';
-import { fixtureHost, snapshot, message, studio, clickMenu } from './fixtures';
+import { fixtureHost, snapshot, message, studio, clickMenu, pluginCatalog } from './fixtures';
 
 const now = '2026-01-01T00:00:00Z';
 const providers: Provider[] = [
@@ -475,4 +475,123 @@ it('memories list per agent and delete with confirmation', async () => {
   expect(c.memories.remove).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', { name: '删除' }));
   await waitFor(() => expect(c.memories.remove).toHaveBeenCalledWith('memory:k1'));
+});
+
+async function pluginEditor(enabled = false) {
+  const c = client();
+  c.plugins = vi.fn(async () => pluginCatalog);
+  render(
+    <Dialog open>
+      <AgentEditor
+        initial={{
+          ...blankAgent,
+          name: '声明验收',
+          plugins: enabled
+            ? {
+                prerequisite: { enabled: true, config: {} },
+                dependent: { enabled: true, config: {} },
+              }
+            : {},
+        }}
+        onDone={vi.fn()}
+      />
+    </Dialog>,
+    { wrapper: studio(c) },
+  );
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '插件' }));
+  await screen.findByRole('switch', { name: '启用插件 依赖乙' });
+  return c;
+}
+
+it('plugin prerequisites show labels and enabling requires confirmation; cancellation preserves state', async () => {
+  const c = await pluginEditor();
+  expect(screen.getByText('前置：前置甲')).toBeTruthy();
+  const dependent = screen.getByRole('switch', { name: '启用插件 依赖乙' });
+  const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
+  fireEvent.click(dependent);
+  expect(screen.getByText('开启「依赖乙」需要同时开启：前置甲。是否一起打开？')).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }));
+  expect(dependent.getAttribute('aria-checked')).toBe('false');
+  expect(prerequisite.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(dependent);
+  fireEvent.click(screen.getByRole('button', { name: '一起打开' }));
+  expect(dependent.getAttribute('aria-checked')).toBe('true');
+  expect(prerequisite.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() =>
+    expect(c.agents.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plugins: { prerequisite: { enabled: true, config: {} }, dependent: { enabled: true, config: {} } },
+        capabilityGrants: { dependent: ['write'] },
+      }),
+    ),
+  );
+});
+
+it('disabling a prerequisite asks to close dependents and cancellation preserves both', async () => {
+  const c = await pluginEditor(true);
+  const dependent = screen.getByRole('switch', { name: '启用插件 依赖乙' });
+  const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
+  fireEvent.click(prerequisite);
+  expect(screen.getByText('「依赖乙」依赖「前置甲」，是否一起关闭？')).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }));
+  expect(dependent.getAttribute('aria-checked')).toBe('true');
+  expect(prerequisite.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(prerequisite);
+  fireEvent.click(screen.getByRole('button', { name: '一起关闭' }));
+  expect(dependent.getAttribute('aria-checked')).toBe('false');
+  expect(prerequisite.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() =>
+    expect(c.agents.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plugins: { prerequisite: { enabled: false, config: {} }, dependent: { enabled: false, config: {} } },
+        capabilityGrants: {},
+      }),
+    ),
+  );
+});
+
+it('capability controls hide safe, precheck moderate, and persist explicit risky grants', async () => {
+  const c = await pluginEditor();
+  fireEvent.click(screen.getByRole('switch', { name: '启用插件 依赖乙' }));
+  fireEvent.click(screen.getByRole('button', { name: '一起打开' }));
+  expect(screen.queryByRole('switch', { name: '授予 依赖乙 read' })).toBeNull();
+  const moderate = screen.getByRole('switch', { name: '授予 依赖乙 write' });
+  const dangerous = screen.getByRole('switch', { name: '授予 依赖乙 remove' });
+  expect(moderate.getAttribute('aria-checked')).toBe('true');
+  expect(dangerous.getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByText('中风险')).toBeTruthy();
+  expect(screen.getByText('高风险')).toBeTruthy();
+  fireEvent.click(moderate);
+  fireEvent.click(dangerous);
+  expect(moderate.getAttribute('aria-checked')).toBe('false');
+  expect(dangerous.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() =>
+    expect(c.agents.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        capabilityGrants: { dependent: ['remove'] },
+      }),
+    ),
+  );
+});
+
+it('a plugin without prerequisites toggles directly without a confirmation', async () => {
+  const c = await pluginEditor();
+  const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
+  fireEvent.click(prerequisite);
+  expect(prerequisite.getAttribute('aria-checked')).toBe('true');
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  fireEvent.click(prerequisite);
+  expect(prerequisite.getAttribute('aria-checked')).toBe('false');
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() =>
+    expect(c.agents.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plugins: { prerequisite: { enabled: false, config: {} } },
+      }),
+    ),
+  );
 });

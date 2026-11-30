@@ -84,6 +84,7 @@ const meta = {
 let subscriptions = 0,
   unsubscriptions = 0;
 const host = {
+  plugins: async () => [],
   catalog: async () => ({
     agents: [{ id: 'agent', name: 'Agent' }],
     defaultAgentId: 'agent',
@@ -91,7 +92,7 @@ const host = {
     createSimulation: true,
   }),
   list: async () => [meta],
-  snapshot: async () => ({ seq: 1, meta, messages: [], activities: [], queue: [], report: null }),
+  snapshot: async () => ({ seq: 1, meta, messages: [], activities: [], queue: [], prompts: [], report: null }),
   subscribe: () => {
     subscriptions++;
     return () => unsubscriptions++;

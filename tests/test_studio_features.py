@@ -7,6 +7,7 @@ from urllib.parse import quote
 from axc_agent_engine import LLMStreamChunk
 from fastapi.testclient import TestClient
 import pytest
+import yaml
 from server.app import create_app
 from server.models import FixtureModel
 from server.services.resources import HostService
@@ -275,7 +276,7 @@ def test_mcp_crud_masking_test_and_agent_binding(client):
     plugin = next(p for p in instance._plugin_manager.plugins if p.name == 'mcp')
     assert plugin._servers == [config, {'name': 'local-tools', 'transport': 'stdio', 'command': 'uvx',
                                         'args': ['mcp-server-time'], 'env': {'TOKEN': 'env-s3cret'}}]
-    assert 's3cret' not in (client.host.data / 'agents' / f"{agent['id']}.yaml").read_text()
+    assert 's3cret' not in (client.host.agents_svc.runtime_dir / 'agents' / f"{agent['id']}.yaml").read_text()
     unknown = client.post('/api/agents/validate', json={**body, 'bindings': {**body['bindings'], 'mcp': ['nope']}}).json()
     assert not unknown['ok'] and unknown['errors'][0]['path'] == 'bindings.mcp'
     assert client.delete(f"/api/mcp/{local['id']}").status_code == 204
@@ -382,3 +383,24 @@ def test_openai_clients_request_usage_and_embeddings():
     assert asyncio.run(embedder.embed(['a', 'b'])) == [[1.0, 0.0], [0.0, 1.0]]
     assert seen == {'url': 'https://emb.example/v1/embeddings', 'auth': 'Bearer key-1',
                     'body': {'model': 'emb-1', 'input': ['a', 'b']}}
+
+
+def test_enabled_plugin_grants_its_safe_capabilities_and_only_granted_risky_ones(client):
+    """Enabling collaboration makes agent_list / agent_call usable; dangerous ones need an explicit grant.
+    开启协作插件即可使用 agent_list / agent_call；高风险能力需要明确授予。"""
+    host = client.host
+    body = agent_body('协作者', plugins={'collaboration': {'enabled': True, 'config': {}},
+                                         'builtin_tools': {'enabled': True, 'config': {}}})
+    agent = client.post('/api/agents', json=body).json()
+    caps = yaml.safe_load(client.get(f"/api/agents/{agent['id']}/export").text)['runtime']['allowed_capabilities']
+    assert caps == ['agent_call', 'file_read']
+    granted = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'builtin_tools': ['shell']}})
+    assert granted.status_code == 200, granted.text
+    caps = yaml.safe_load(client.get(f"/api/agents/{agent['id']}/export").text)['runtime']['allowed_capabilities']
+    assert caps == ['agent_call', 'file_read', 'shell']
+    bad = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'collaboration': ['shell']}})
+    assert bad.status_code == 400 and bad.json()['error'] == '插件 collaboration 没有声明能力：shell'
+    unknown = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'nope': ['x']}})
+    assert unknown.status_code == 400
+    assert unknown.json()['error'] == '插件 nope 没有声明能力：x'
+    assert host.agents_svc.items.find(agent['id'])['capabilityGrants'] == {'builtin_tools': ['shell']}

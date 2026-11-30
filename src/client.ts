@@ -1,6 +1,7 @@
 // StudioClient: the single seam between the SDK and a host. Implement it directly, or use createHttpClient.
 // StudioClient：SDK 与宿主之间唯一的接口。可直接实现，也可使用 createHttpClient。
 import { z } from 'zod';
+import { createTaskClient, type TaskClient } from './tasks';
 import {
   snapshotSchema,
   eventSchema,
@@ -21,6 +22,14 @@ export interface Crud<T, I> {
   remove(id: string): Promise<void>;
 }
 export interface StudioClient extends Host {
+  tasks?: TaskClient;
+  /** Stream a summary of an archived conversation; resolves when it is stored. / 流式提取归档会话摘要。 */
+  summarize(
+    r: Resource,
+    body: { model: string; prompt: string },
+    onText: (delta: string) => void,
+    signal?: AbortSignal,
+  ): Promise<void>;
   providers: Crud<s.Provider, s.ProviderInput> & {
     test(input: { id?: string; baseUrl: string; apiKey?: string }): Promise<s.ProviderTest>;
   };
@@ -167,7 +176,26 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     new URLSearchParams({ days: String(q.days), ...(q.agentId ? { agentId: q.agentId } : {}) }).toString();
   const scopeQuery = (scope: Scope) => enc(JSON.stringify(scope));
   const resourcePath = (r: Resource) => `/${r.kind}/${enc(r.id)}?scope=${scopeQuery(r.scope)}`;
+  async function summarize(
+    r: Resource,
+    body: { model: string; prompt: string },
+    onText: (delta: string) => void,
+    signal?: AbortSignal,
+  ) {
+    const response = await doFetch(`${base}/conversation/${enc(r.id)}/summary?scope=${scopeQuery(r.scope)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...options.headers?.() },
+      body: JSON.stringify(body),
+      signal,
+      credentials: options.credentials ?? 'same-origin',
+    });
+    if (!response.ok) throw new HttpError(response.status, await errorOf(response));
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) onText(chunk.value);
+  }
   return {
+    tasks: createTaskClient(options),
+    summarize,
     // ----- conversations & simulations -----
     catalog: (scope, signal) =>
       call('GET', `/catalog?scope=${scopeQuery(scope)}`, catalogSchema, undefined, signal),

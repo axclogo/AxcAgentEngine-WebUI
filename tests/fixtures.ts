@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { PluginInfo } from '../src/studio/schema';
 import { noCapabilities, type Host, type Snapshot, type ResourceEvent } from '../src/core';
 export const definition = {
   name: '任务 A',
@@ -59,6 +60,57 @@ export const deferred = <T>() => {
   });
   return { promise, resolve, reject };
 };
+const declared = (
+  name: string,
+  displayName: string,
+  tools: [string, string][],
+  capabilities: PluginInfo['capabilities'] = [],
+): PluginInfo => ({
+  name,
+  displayName,
+  description: '',
+  version: '1',
+  kind: 'plugin' as const,
+  managed: false,
+  fields: [],
+  tools: tools.map(([tool, label]) => ({
+    name: tool,
+    displayName: label,
+    capability: '',
+    riskLevel: 'safe',
+  })),
+  capabilities,
+  dependsOn: [],
+  dynamicTools: false,
+});
+/** Plugin catalog with engine declarations (tool display names). / 带引擎声明的插件目录。 */
+export const pluginCatalog = [
+  declared('sessions', '会话操作', [
+    ['session_list', '列出会话'],
+    ['session_read', '读取会话'],
+    ['session_send', '发消息给会话'],
+    ['session_stop', '停止会话'],
+    ['session_create', '新建会话'],
+    ['session_watch', '订阅会话'],
+    ['session_wait', '等待通知'],
+  ]),
+  declared('collaboration', 'Agent 协作', [['agent_list', '列出智能体']]),
+  declared('knowledge', '知识库', [['knowledge_search', '检索知识库']]),
+  declared('prerequisite', '前置甲', []),
+  {
+    ...declared(
+      'dependent',
+      '依赖乙',
+      [],
+      [
+        { name: 'read', riskLevel: 'safe' },
+        { name: 'write', riskLevel: 'moderate' },
+        { name: 'remove', riskLevel: 'dangerous' },
+      ],
+    ),
+    dependsOn: ['prerequisite'],
+  },
+];
 export function fixtureHost() {
   const subscriptions = new Map<
     string,
@@ -82,6 +134,7 @@ export function fixtureHost() {
     create: vi.fn(async () => snapshot('new').meta),
     saveSimulation: vi.fn(async () => snapshot().meta),
   };
+  Object.assign(host, { plugins: vi.fn(async () => pluginCatalog) });
   return { host, subscriptions, off };
 }
 

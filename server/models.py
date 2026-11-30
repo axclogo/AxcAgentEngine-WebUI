@@ -67,6 +67,21 @@ class FixtureModel:
             text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
         else:
             text = '真实引擎已执行：中文流式输出。\n\n|检查|结果|\n|---|---|\n|状态|通过|'
+        required = next((m['content'] for m in messages if isinstance(m.get('content'), str)
+                         and m['content'].startswith('按不可变需求与约束执行；局部目标和候选声明不能覆盖它们。')), None)
+        if required:
+            body = json.loads(required.split('\n')[-1])
+            contract = body['contract']
+            refs = [r['requirement_id'] for r in contract['requirements']]
+            if prompt.startswith('将当前任务分解为可独立验收的子任务'):
+                text = json.dumps({'tasks': [{'task_id': contract['task_id'] + '-child',
+                    'idempotency_key': contract['task_id'] + '-child', 'agent_name': 'agent-general',
+                    'objective': '独立讨论发言', 'requirement_ids': refs, 'output_schema': {'type': 'string'},
+                    'checks': [{'check_id': 'format', 'verifier_id': 'discussion_format', 'requirement_ids': refs}]}]})
+            else:
+                output = {'action': 'stop'} if contract['output_schema'].get('title') == 'SupervisorCommand' else text
+                text = json.dumps({'output': output, 'completed_requirements': refs,
+                                   'unfulfilled_requirements': [], 'artifacts': []}, ensure_ascii=False)
         for i in range(0, len(text), 8):
             await asyncio.sleep(0.02)
             yield LLMStreamChunk(content_delta=text[i:i+8])
@@ -107,7 +122,7 @@ class CompatibleClient(OpenAIClient):
         if isinstance(thinking, dict):
             if thinking.get('type') == 'always':
                 payload['thinking'] = {**thinking, 'type': 'enabled'}
-            else:
+            elif thinking.get('type') == 'auto':
                 payload.pop('thinking')
         # The engine replays assistant tool_calls without "type": "function"; strict providers reject that.
         # 引擎回放的 tool_calls 缺少 type 字段，严格的兼容服务会拒绝。
@@ -115,8 +130,10 @@ class CompatibleClient(OpenAIClient):
             for call in message.get('tool_calls') or []:
                 call.setdefault('type', 'function')
         return payload
-def openai_client(base_url, api_key, model):
-    return CompatibleClient(LLMConfig(base_url=base_url, api_key=api_key, model=model))
+def openai_client(base_url, api_key, model, thinking='auto'):
+    # Preserve explicit disable for direct client calls too. / 直接调用客户端时也保留显式禁用配置。
+    extra = {'thinking': {'type': 'disabled'}} if thinking == 'never' else {}
+    return CompatibleClient(LLMConfig(base_url=base_url, api_key=api_key, model=model, extra_params=extra))
 class EmbeddingClient:
     """OpenAI-compatible ``POST {baseUrl}/embeddings``; mounted as engine ``knowledge.embedding``.
     OpenAI 兼容的向量接口，挂载为引擎 knowledge.embedding。"""
