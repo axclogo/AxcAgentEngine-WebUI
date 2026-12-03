@@ -6,7 +6,7 @@ Every record is a JSON document addressed by (bucket, key); tables are created o
 import json
 import sqlite3
 from pathlib import Path
-from axc_agent_engine import Checkpoint
+from axc_agent_engine.host import Checkpoint, NotFoundError
 
 class Database:
     def __init__(self, path):
@@ -38,27 +38,33 @@ class Checkpoints:
     def __init__(self, db):
         self.db = db
 
-    async def save(self, checkpoint):
+    async def save_checkpoint(self, checkpoint):
         self.db.put('checkpoint', checkpoint.id, checkpoint.to_dict())
 
-    async def list(self, run_id):
-        return sorted([Checkpoint(**v) for _, v in self.db.items('checkpoint') if v['run_id'] == run_id], key=lambda c: c.sequence)
+    async def list_checkpoints(self, run_id):
+        return sorted([Checkpoint.from_dict(v) for _, v in self.db.items('checkpoint') if v['run_id'] == run_id], key=lambda c: c.sequence)
 
-    async def latest(self, run_id):
-        rows = await self.list(run_id)
+    async def find_latest_checkpoint(self, run_id):
+        rows = await self.list_checkpoints(run_id)
         return rows[-1] if rows else None
+
+    async def get_latest_checkpoint(self, run_id):
+        checkpoint = await self.find_latest_checkpoint(run_id)
+        if checkpoint is None:
+            raise NotFoundError(f'运行没有检查点：{run_id}')
+        return checkpoint
 
     async def list_runs(self, status=None, kind=None):
         runs = {v['run_id'] for _, v in self.db.items('checkpoint')}
         out = []
         for run in runs:
-            cp = await self.latest(run)
+            cp = await self.find_latest_checkpoint(run)
             if (status is None or cp.status == status) and (kind is None or cp.kind == kind):
                 out.append(run)
         return out
 
     async def delete_run(self, run_id):
-        for cp in await self.list(run_id):
+        for cp in await self.list_checkpoints(run_id):
             self.db.remove('checkpoint', cp.id)
 
 class Messages:
@@ -83,11 +89,16 @@ class KVStore:
     引擎 KVStore 协议的 SQLite 实现，供 memory 插件持久化。"""
     def __init__(self, db):
         self.db = db
-    async def get(self, key):
+    async def find_value(self, key):
         return self.db.get('kv', key)
-    async def set(self, key, value):
+    async def get_value(self, key):
+        value = self.db.get('kv', key)
+        if value is None:
+            raise NotFoundError(f'键不存在：{key}')
+        return value
+    async def set_value(self, key, value):
         self.db.put('kv', key, value)
-    async def delete(self, key):
+    async def delete_value(self, key):
         self.db.remove('kv', key)
-    async def list_keys(self, prefix=''):
-        return sorted(k for k, _ in self.db.items('kv') if k.startswith(prefix))
+    async def list_keys(self, prefix=None):
+        return sorted(k for k, _ in self.db.items('kv') if prefix is None or k.startswith(prefix))

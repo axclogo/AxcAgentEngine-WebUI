@@ -7,7 +7,7 @@ body are removed. ``engine_config`` renders the engine ``mcp`` plugin ``servers`
 """
 from __future__ import annotations
 import asyncio
-from axc_agent_engine.plugins.builtin.mcp.support import MCPConnection
+from axc_agent_engine.plugins.general.integration.mcp.host import MCPConnection
 from ..crypto import SecretBox
 from ..schemas import McpInput
 from .common import Collection, now, uid

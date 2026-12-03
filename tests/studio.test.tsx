@@ -13,8 +13,7 @@ import {
   type Prompt,
 } from '../src/index';
 import { blankAgent } from '../src/studio/agents';
-import { Dialog } from '../src/ui/overlay';
-import { fixtureHost, snapshot, message, studio, clickMenu, pluginCatalog } from './fixtures';
+import { fixtureHost, snapshot, message, studio, pluginCatalog } from './fixtures';
 
 const now = '2026-01-01T00:00:00Z';
 const providers: Provider[] = [
@@ -159,22 +158,19 @@ it('providers show only masked keys and an empty key on edit keeps the stored on
 it('agent model slots cascade provider → model and filter by capability', async () => {
   const c = client();
   const done = vi.fn();
-  render(
-    <Dialog open>
-      <AgentEditor initial={blankAgent} onDone={done} />
-    </Dialog>,
-    { wrapper: studio(c) },
-  );
+  render(<AgentEditor initial={blankAgent} onDone={done} />, { wrapper: studio(c) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '分析助手' } });
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '模型' }));
-  const vision = await screen.findByRole('combobox', { name: '视觉模型' });
-  fireEvent.click(vision);
-  const list = await screen.findByRole('listbox');
+  fireEvent.click(screen.getByRole('tab', { name: '模型' }));
+  // Each select owns the listbox named by its aria-controls. / 每个下拉框的列表由 aria-controls 指定。
+  const listOf = async (name: string) => {
+    const box = await screen.findByRole('combobox', { name });
+    fireEvent.click(box);
+    return waitFor(() => document.getElementById(box.getAttribute('aria-controls')!)!);
+  };
+  const list = await listOf('视觉模型');
   expect(within(list).getByText('gpt-eye')).toBeTruthy();
   expect(within(list).queryByText('gpt-text')).toBeNull();
-  fireEvent.keyDown(vision, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('combobox', { name: '主模型' }));
-  const main = await screen.findByRole('listbox');
+  const main = await listOf('主模型');
   expect(within(main).getByText('OpenAI')).toBeTruthy();
   expect(within(main).getByText('DeepSeek')).toBeTruthy();
   expect(within(main).queryByText('emb-1')).toBeNull();
@@ -292,13 +288,17 @@ it('archive page groups by agent, keeps the fork tree, restores and deletes with
   );
   fireEvent.click(screen.getByRole('button', { name: '删除 会话 w' }));
   expect(c.command).not.toHaveBeenCalledWith(expect.anything(), { type: 'delete' });
-  fireEvent.click(await screen.findByRole('button', { name: '永久删除' }));
+  fireEvent.click(await screen.findByText('永久删除'));
   await waitFor(() =>
     expect(c.command).toHaveBeenCalledWith(expect.objectContaining({ id: 'w' }), { type: 'delete' }),
   );
 });
 
 it('fork picker lists replies in plain words instead of engine checkpoint ids', async () => {
+  const { installGeometry } = await import('./geometry');
+  const { onTestFinished } = await import('vitest');
+  const geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+  onTestFinished(() => geometry.restore());
   const c = client();
   const meta = {
     ...snapshot('a').meta,
@@ -332,8 +332,8 @@ it('fork picker lists replies in plain words instead of engine checkpoint ids', 
   render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(c) });
   fireEvent.click(await screen.findByText('a'));
   await screen.findByText('回答二');
-  clickMenu('会话操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '开分支…' }));
+  fireEvent.click(screen.getByRole('button', { name: '会话操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /开分支…/ }));
   const list = await screen.findByRole('list', { name: '分叉位置' });
   expect(within(list).queryByText(/step/)).toBeNull();
   expect(within(list).getByText('问：问题一')).toBeTruthy();
@@ -341,10 +341,14 @@ it('fork picker lists replies in plain words instead of engine checkpoint ids', 
   await waitFor(() =>
     expect(c.command).toHaveBeenCalledWith(expect.anything(), { type: 'fork', checkpointId: 'cp1' }),
   );
-  expect(screen.getAllByRole('button', { name: '从这里开分支' })).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: '创建分支' })).toHaveLength(2);
 });
 
 it('pending approvals and ask_human questions are answered from the composer area', async () => {
+  const { installGeometry } = await import('./geometry');
+  const { onTestFinished } = await import('vitest');
+  const geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+  onTestFinished(() => geometry.restore());
   const c = client();
   const prompt = (id: string, extra: Partial<Prompt> & Pick<Prompt, 'kind'>): Prompt => ({
     id,
@@ -374,8 +378,11 @@ it('pending approvals and ask_human questions are answered from the composer are
   c.command = vi.fn(async () => ({}));
   render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(c) });
   fireEvent.click(await screen.findByText('a'));
-  const approval = await screen.findByRole('region', { name: '工具审批' });
+  const card = (text: string) => screen.getByText(text).closest('.axc-chat-prompt') as HTMLElement;
+  await screen.findByText('Agent 想调用工具');
+  const approval = card('Agent 想调用工具');
   expect(within(approval).getByText('run_shell')).toBeTruthy();
+  expect(within(approval).getByText('风险：dangerous')).toBeTruthy();
   expect(screen.queryByText('旧问题')).toBeNull();
   fireEvent.click(within(approval).getByRole('button', { name: '拒绝' }));
   await waitFor(() =>
@@ -385,7 +392,7 @@ it('pending approvals and ask_human questions are answered from the composer are
       approved: false,
     }),
   );
-  const question = screen.getByRole('region', { name: 'Agent 提问' });
+  const question = card('要用哪个城市？');
   fireEvent.click(within(question).getByRole('button', { name: '上海' }));
   await waitFor(() =>
     expect(c.command).toHaveBeenCalledWith(expect.anything(), {
@@ -394,8 +401,8 @@ it('pending approvals and ask_human questions are answered from the composer are
       answer: '上海',
     }),
   );
-  fireEvent.change(within(question).getByLabelText('回答'), { target: { value: '杭州' } });
-  fireEvent.click(within(question).getByRole('button', { name: '回答' }));
+  fireEvent.change(within(question).getByPlaceholderText('输入回答'), { target: { value: '杭州' } });
+  fireEvent.click(within(question).getByRole('button', { name: '发送' }));
   await waitFor(() =>
     expect(c.command).toHaveBeenCalledWith(expect.anything(), {
       type: 'respond',
@@ -406,6 +413,10 @@ it('pending approvals and ask_human questions are answered from the composer are
 });
 
 it('assistant replies show the run token usage', async () => {
+  const { installGeometry } = await import('./geometry');
+  const { onTestFinished } = await import('vitest');
+  const geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+  onTestFinished(() => geometry.restore());
   const c = client();
   c.snapshot = vi.fn(async () => ({
     ...snapshot('a'),
@@ -413,7 +424,7 @@ it('assistant replies show the run token usage', async () => {
   }));
   render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(c) });
   fireEvent.click(await screen.findByText('a'));
-  expect(await screen.findByText('1.2k / 56 tokens')).toBeTruthy();
+  expect(await screen.findByText('输入 1.2k · 输出 56')).toBeTruthy();
 });
 
 it('MCP secrets are write-only: stored keys come back blank and blank keeps the value', async () => {
@@ -439,10 +450,14 @@ it('MCP secrets are write-only: stored keys come back blank and blank keeps the 
   fireEvent.click(await screen.findByRole('button', { name: '测试' }));
   expect(await screen.findByText('files 连接失败')).toBeTruthy();
   expect(screen.getByText('连接失败：ENOENT')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'files —' }));
-  const env = (await screen.findByLabelText('环境变量')) as HTMLTextAreaElement;
-  expect(env.value).toBe('TOKEN=');
+  fireEvent.click(screen.getByText('确定'));
+  await waitFor(() => expect(screen.queryByText('files 连接失败')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'files —' }));
+  const env = await screen.findByRole('group', { name: '环境变量' });
+  // The stored key comes back with an empty value. / 已保存的键回传为空值。
+  const inputs = [...env.querySelectorAll('input')].map((i) => i.value);
+  expect(inputs).toContain('TOKEN');
+  expect(inputs.filter((v) => v !== 'TOKEN').every((v) => v === '')).toBe(true);
   expect(screen.getByText(/已保存：TOKEN/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() =>
@@ -473,7 +488,7 @@ it('memories list per agent and delete with confirmation', async () => {
   expect(screen.getByText('事实')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '删除这条记忆' }));
   expect(c.memories.remove).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+  fireEvent.click(await screen.findByText('删除'));
   await waitFor(() => expect(c.memories.remove).toHaveBeenCalledWith('memory:k1'));
 });
 
@@ -481,24 +496,22 @@ async function pluginEditor(enabled = false) {
   const c = client();
   c.plugins = vi.fn(async () => pluginCatalog);
   render(
-    <Dialog open>
-      <AgentEditor
-        initial={{
-          ...blankAgent,
-          name: '声明验收',
-          plugins: enabled
-            ? {
-                prerequisite: { enabled: true, config: {} },
-                dependent: { enabled: true, config: {} },
-              }
-            : {},
-        }}
-        onDone={vi.fn()}
-      />
-    </Dialog>,
+    <AgentEditor
+      initial={{
+        ...blankAgent,
+        name: '声明验收',
+        plugins: enabled
+          ? {
+              prerequisite: { enabled: true, config: {} },
+              dependent: { enabled: true, config: {} },
+            }
+          : {},
+      }}
+      onDone={vi.fn()}
+    />,
     { wrapper: studio(c) },
   );
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '插件' }));
+  fireEvent.click(screen.getByRole('tab', { name: '插件' }));
   await screen.findByRole('switch', { name: '启用插件 依赖乙' });
   return c;
 }
@@ -510,11 +523,11 @@ it('plugin prerequisites show labels and enabling requires confirmation; cancell
   const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
   fireEvent.click(dependent);
   expect(screen.getByText('开启「依赖乙」需要同时开启：前置甲。是否一起打开？')).toBeTruthy();
-  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }));
+  fireEvent.click(within(document.querySelector('.semi-modal') as HTMLElement).getByText('取消'));
   expect(dependent.getAttribute('aria-checked')).toBe('false');
   expect(prerequisite.getAttribute('aria-checked')).toBe('false');
   fireEvent.click(dependent);
-  fireEvent.click(screen.getByRole('button', { name: '一起打开' }));
+  fireEvent.click(screen.getByText('一起打开'));
   expect(dependent.getAttribute('aria-checked')).toBe('true');
   expect(prerequisite.getAttribute('aria-checked')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
@@ -534,11 +547,11 @@ it('disabling a prerequisite asks to close dependents and cancellation preserves
   const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
   fireEvent.click(prerequisite);
   expect(screen.getByText('「依赖乙」依赖「前置甲」，是否一起关闭？')).toBeTruthy();
-  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }));
+  fireEvent.click(within(document.querySelector('.semi-modal') as HTMLElement).getByText('取消'));
   expect(dependent.getAttribute('aria-checked')).toBe('true');
   expect(prerequisite.getAttribute('aria-checked')).toBe('true');
   fireEvent.click(prerequisite);
-  fireEvent.click(screen.getByRole('button', { name: '一起关闭' }));
+  fireEvent.click(screen.getByText('一起关闭'));
   expect(dependent.getAttribute('aria-checked')).toBe('false');
   expect(prerequisite.getAttribute('aria-checked')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
@@ -555,7 +568,7 @@ it('disabling a prerequisite asks to close dependents and cancellation preserves
 it('capability controls hide safe, precheck moderate, and persist explicit risky grants', async () => {
   const c = await pluginEditor();
   fireEvent.click(screen.getByRole('switch', { name: '启用插件 依赖乙' }));
-  fireEvent.click(screen.getByRole('button', { name: '一起打开' }));
+  fireEvent.click(screen.getByText('一起打开'));
   expect(screen.queryByRole('switch', { name: '授予 依赖乙 read' })).toBeNull();
   const moderate = screen.getByRole('switch', { name: '授予 依赖乙 write' });
   const dangerous = screen.getByRole('switch', { name: '授予 依赖乙 remove' });
@@ -582,10 +595,10 @@ it('a plugin without prerequisites toggles directly without a confirmation', asy
   const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
   fireEvent.click(prerequisite);
   expect(prerequisite.getAttribute('aria-checked')).toBe('true');
-  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(screen.queryByText('一起打开')).toBeNull();
   fireEvent.click(prerequisite);
   expect(prerequisite.getAttribute('aria-checked')).toBe('false');
-  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(screen.queryByText('一起打开')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() =>
     expect(c.agents.create).toHaveBeenCalledWith(

@@ -5,7 +5,6 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 // 演示应用直接使用 SDK 源码（支持热更新）；npm 包产物另行校验。
 export default defineConfig({
   root: 'app',
-  css: { postcss: here('.') },
   // Pre-bundle everything the SDK imports so the first visit to a section never triggers a full reload.
   // 预构建 SDK 全部依赖，避免首次进入某分区时整页重载。
   optimizeDeps: { entries: ['index.html', 'embed.html', 'qa.html'] },

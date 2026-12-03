@@ -2,12 +2,14 @@ import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useStudio } from '../provider';
 import { keys } from './page';
-import type { ComboGroup } from '../ui/overlay';
+import type { ComboGroup } from '../select';
 import type { Provider } from './schema';
 
 export type SectionId =
   | 'chat'
-  | 'tasks'
+  | 'video'
+  | 'code'
+  | 'game'
   | 'archive'
   | 'agents'
   | 'models'

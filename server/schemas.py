@@ -89,7 +89,6 @@ class RuntimeInput(Input):
     step_timeout: Timeout = None
     total_timeout: Timeout = None
     parallel_tool_calls: bool = True
-    human_in_the_loop: bool = False
     # sessions plugin: operate other conversations; automatic wake-ups per caller (0 = unlimited).
     # 允许操作其他会话；自动唤醒上限（0 为不限制）。
     session_operations: bool = False
@@ -123,7 +122,7 @@ class AgentInput(Input):
     description: str = ''
     enabled: bool = True
     system_prompt: str = ''
-    strategy: Literal['react', 'por'] = 'react'
+    strategy: str = Field(default='react', min_length=1)  # checked against engine strategies / 按引擎策略校验
     runtime: RuntimeInput
     models: ModelsInput
     plugins: dict[str, PluginSetting]

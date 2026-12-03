@@ -6,7 +6,7 @@ inputTokens, outputTokens, durationMs, model (ModelRef of the main model, '' whe
 """
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
-from axc_agent_engine.observability.audit import AuditEventType
+from axc_agent_engine.host import AuditEventType
 from .common import Collection
 
 

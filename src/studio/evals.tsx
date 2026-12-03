@@ -1,18 +1,35 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  CheckCircle2,
-  FileDown,
-  ClipboardCheck,
-  MoreHorizontal,
-  Pencil,
-  Play,
-  Plus,
-  Trash2,
-  XCircle,
-} from 'lucide-react';
+  Button,
+  Collapse,
+  Empty,
+  Form,
+  Input,
+  Select,
+  TabPane,
+  Tabs,
+  Tag,
+  Typography,
+} from '@douyinfe/semi-ui';
+import type { FormApi } from '@douyinfe/semi-ui/lib/es/form';
+import {
+  IconDelete,
+  IconDownload,
+  IconEdit,
+  IconPlay,
+  IconPlus,
+  IconTickCircle,
+  IconClear,
+  IconList,
+} from '@douyinfe/semi-icons';
+import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { Drawer } from '@axclogo/uikit/drawer';
+import { Dialog, FormDialog, notify } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/list/styles.css';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import {
   evalInputSchema,
@@ -23,44 +40,9 @@ import {
   type EvalResult,
 } from './schema';
 import {
-  Badge,
-  Button,
-  Empty,
-  Field,
-  Input,
-  TagInput,
-  Textarea,
-  Table,
-  THead,
-  TBody,
-  Tr,
-  Th,
-  Td,
-  NativeSelect,
-} from '../ui/primitives';
-import {
-  Confirm,
-  Dialog,
-  DialogContent,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  SheetContent,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '../ui/overlay';
-import {
   Page,
   PageBody,
   PageHeader,
-  SearchBox,
   LoadState,
   keys,
   useAction,
@@ -70,9 +52,18 @@ import {
 } from './page';
 import { useAgents } from './agents';
 import { statusLabel } from '../labels';
+import { errorText } from '../state';
+import './evals.css';
 
 const tone = (s: EvalTask['status']) =>
-  s === 'completed' ? 'default' : s === 'failed' ? 'destructive' : s === 'running' ? 'warning' : 'secondary';
+  s === 'completed' ? 'blue' : s === 'failed' ? 'red' : s === 'running' ? 'orange' : 'grey';
+/** First zod issue of one field as a Semi validate message. / 取字段的第一条 zod 错误作为 Semi 校验信息。 */
+const check =
+  (schema: { safeParse: (v: unknown) => { success: boolean; error?: { issues: { message: string }[] } } }) =>
+  (v: unknown) => {
+    const r = schema.safeParse(v ?? '');
+    return r.success ? '' : (r.error?.issues[0]?.message ?? '');
+  };
 
 export function EvalManager() {
   const { client } = useStudio();
@@ -97,181 +88,152 @@ export function EvalManager() {
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const rows = (q.data ?? []).filter((e) => matches(keyword, e.name, e.description, agentName(e.agentId)));
   const current = q.data?.find((e) => e.id === open);
+  const columns: DataColumn<EvalTask>[] = [
+    {
+      key: 'name',
+      title: '名称',
+      render: ({ row }) => (
+        <button type="button" className="axc-evals-name" onClick={() => setOpen(row.id)}>
+          <Typography.Text strong>{row.name}</Typography.Text>
+          <Typography.Text type="tertiary" size="small" ellipsis>
+            {row.description || '—'}
+          </Typography.Text>
+        </button>
+      ),
+    },
+    { key: 'agent', title: 'Agent', width: 140, render: ({ row }) => agentName(row.agentId) },
+    { key: 'caseCount', title: '用例', width: 70, render: ({ row }) => row.caseCount },
+    {
+      key: 'status',
+      title: '状态',
+      width: 90,
+      render: ({ row }) => (
+        <span title={row.error || undefined}>
+          <Tag color={tone(row.status)}>{statusLabel(row.status)}</Tag>
+        </span>
+      ),
+    },
+    {
+      key: 'avgScore',
+      title: '平均分',
+      width: 90,
+      render: ({ row }) => (row.avgScore === null ? '—' : `${row.avgScore.toFixed(1)} / 10`),
+    },
+    {
+      key: 'passRate',
+      title: '通过率',
+      width: 80,
+      render: ({ row }) => (row.passRate === null ? '—' : `${Math.round(row.passRate * 100)}%`),
+    },
+    {
+      key: 'updatedAt',
+      title: '更新时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.updatedAt)}
+        </Typography.Text>
+      ),
+    },
+  ];
+  const actions: TableAction<EvalTask>[] = [
+    {
+      key: 'run',
+      label: '运行',
+      icon: <IconPlay />,
+      disabled: (e) => e.status === 'running' || e.caseCount === 0,
+      onClick: (e) => run.mutate(e),
+    },
+    { key: 'detail', label: '用例与结果', icon: <IconList />, onClick: (e) => setOpen(e.id) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (e) => setEditing(e) },
+    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (e) => setDeleting(e) },
+  ];
   return (
     <Page>
       <PageHeader
         title="评估"
         description="用一组用例衡量 Agent 的回答质量和工具使用；裁判模型为该 Agent 的辅助模型，6 分及以上为通过。"
-        actions={
-          <Button onClick={() => setEditing(null)}>
-            <Plus />
-            新建评估
-          </Button>
-        }
-      >
-        <SearchBox value={keyword} onChange={setKeyword} />
-      </PageHeader>
-      <PageBody>
+      />
+      <PageBody className="axc-evals-body">
         <LoadState loading={q.isLoading} error={q.error} />
-        {q.data && rows.length === 0 && (
-          <Empty icon={<ClipboardCheck />} title={q.data.length ? '没有匹配的评估' : '还没有评估任务'} />
-        )}
-        {rows.length > 0 && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">名称</Th>
-                <Th>Agent</Th>
-                <Th>用例</Th>
-                <Th>状态</Th>
-                <Th>平均分</Th>
-                <Th>通过率</Th>
-                <Th>更新时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {rows.map((e) => (
-                <Tr key={e.id}>
-                  <Td className="max-w-sm pl-6">
-                    <button type="button" className="cursor-pointer text-left" onClick={() => setOpen(e.id)}>
-                      <span className="block font-medium hover:underline">{e.name}</span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        {e.description || '—'}
-                      </span>
-                    </button>
-                  </Td>
-                  <Td className="text-[12px]">{agentName(e.agentId)}</Td>
-                  <Td className="tabular-nums">{e.caseCount}</Td>
-                  <Td>
-                    <Badge variant={tone(e.status)} title={e.error || undefined}>
-                      {statusLabel(e.status)}
-                    </Badge>
-                  </Td>
-                  <Td className="tabular-nums">
-                    {e.avgScore === null ? '—' : `${e.avgScore.toFixed(1)} / 10`}
-                  </Td>
-                  <Td className="tabular-nums">
-                    {e.passRate === null ? '—' : `${Math.round(e.passRate * 100)}%`}
-                  </Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(e.updatedAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={e.status === 'running' || e.caseCount === 0}
-                        onClick={() => run.mutate(e)}
-                      >
-                        <Play />
-                        运行
-                      </Button>
-                      <Menu>
-                        <MenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label={`${e.name} 操作`}>
-                            <MoreHorizontal />
-                          </Button>
-                        </MenuTrigger>
-                        <MenuContent>
-                          <MenuItem onSelect={() => setOpen(e.id)}>
-                            <ClipboardCheck />
-                            用例与结果
-                          </MenuItem>
-                          <MenuItem onSelect={() => setEditing(e)}>
-                            <Pencil />
-                            编辑信息
-                          </MenuItem>
-                          <MenuSeparator />
-                          <MenuItem destructive onSelect={() => setDeleting(e)}>
-                            <Trash2 />
-                            删除
-                          </MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+        {q.data && (
+          <DataCrudTable<EvalTask>
+            rows={rows}
+            rowKey="id"
+            columns={columns}
+            actions={actions}
+            actionOverflow={1}
+            onActionError={(e) => notify.error(errorText(e))}
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            searchPlaceholder="搜索名称或描述"
+            primaryActions={
+              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+                新建评估
+              </Button>
+            }
+            empty={q.data.length ? '没有匹配的评估' : '还没有评估任务'}
+          />
         )}
       </PageBody>
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        {editing !== undefined && <EvalEditor task={editing} onDone={() => setEditing(undefined)} />}
-      </Dialog>
-      <Dialog open={!!current} onOpenChange={(o) => !o && setOpen(undefined)}>
-        {current && <EvalDetail task={current} onRun={() => run.mutate(current)} />}
-      </Dialog>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
+      <EvalEditor
+        key={editing === undefined ? 'closed' : (editing?.id ?? 'new')}
+        open={editing !== undefined}
+        task={editing ?? null}
+        onDone={() => setEditing(undefined)}
+      />
+      {current ? (
+        <EvalDetail task={current} onRun={() => run.mutate(current)} onClose={() => setOpen(undefined)} />
+      ) : null}
+      <Dialog
+        visible={!!deleting}
+        okType="danger"
         title={`删除评估「${deleting?.name}」？`}
-        onConfirm={() => remove.mutateAsync(deleting!)}
+        onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
+        onClose={() => setDeleting(undefined)}
       />
     </Page>
   );
 }
 
-function EvalEditor({ task, onDone }: { task: EvalTask | null; onDone: () => void }) {
+function EvalEditor({ open, task, onDone }: { open: boolean; task: EvalTask | null; onDone: () => void }) {
   const { client } = useStudio();
   const agents = useAgents();
-  const form = useForm<EvalInput>({
-    resolver: zodResolver(evalInputSchema),
-    defaultValues: task
-      ? { name: task.name, agentId: task.agentId, description: task.description }
-      : { name: '', agentId: '', description: '' },
-  });
+  const blank: EvalInput = { name: '', agentId: '', description: '' };
   const save = useAction(
     (v: EvalInput) => (task ? client.evals.update(task.id, v) : client.evals.create(v)),
-    {
-      invalidate: [keys.evals],
-      success: task ? '已保存' : '已创建评估',
-    },
+    { invalidate: [keys.evals], success: task ? '已保存' : '已创建评估' },
   );
-  const errors = form.formState.errors;
   return (
-    <DialogContent
-      size="sm"
+    <FormDialog<EvalInput>
+      visible={open}
       title={task ? '编辑评估' : '新建评估'}
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then(onDone))}
-          >
-            保存
-          </Button>
-        </>
+      initValues={task ? { name: task.name, agentId: task.agentId, description: task.description } : blank}
+      onClose={onDone}
+      onSubmit={(values) =>
+        save.mutateAsync(evalInputSchema.parse({ ...blank, ...values })).catch(() => false)
       }
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <Field label="名称" htmlFor="ev-name" required error={errors.name?.message}>
-          <Input id="ev-name" {...form.register('name')} />
-        </Field>
-        <Field label="Agent" htmlFor="ev-agent" required error={errors.agentId?.message}>
-          <NativeSelect id="ev-agent" {...form.register('agentId')}>
-            <option value="">选择 Agent</option>
-            {agents.data?.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.avatar} {a.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field label="描述" htmlFor="ev-desc">
-          <Textarea id="ev-desc" rows={3} {...form.register('description')} />
-        </Field>
-      </form>
-    </DialogContent>
+      <Form.Input
+        field="name"
+        label="名称"
+        aria-label="名称"
+        required
+        validate={check(evalInputSchema.shape.name)}
+      />
+      <Form.Select
+        field="agentId"
+        label="Agent"
+        placeholder="选择 Agent"
+        rules={[{ required: true, message: '请选择 Agent' }]}
+        optionList={agents.data?.map((a) => ({ value: a.id, label: `${a.avatar} ${a.name}` })) ?? []}
+      />
+      <Form.TextArea field="description" label="描述" aria-label="描述" rows={3} />
+    </FormDialog>
   );
 }
 
-function EvalDetail({ task, onRun }: { task: EvalTask; onRun: () => void }) {
+function EvalDetail({ task, onRun, onClose }: { task: EvalTask; onRun: () => void; onClose: () => void }) {
   const { client } = useStudio();
   const cases = useQuery({
     queryKey: keys.evalCases(task.id),
@@ -286,147 +248,175 @@ function EvalDetail({ task, onRun }: { task: EvalTask; onRun: () => void }) {
     invalidate: [keys.evalCases(task.id), keys.evals],
   });
   const resultOf = (id: string) => results.data?.find((r) => r.caseId === id);
+  const hasResults = !!results.data?.length;
   return (
-    <SheetContent
-      width="max-w-3xl"
+    <Drawer
+      open
+      size="large"
       title={task.name}
-      description={
-        task.avgScore === null
-          ? '尚未运行'
-          : `平均 ${task.avgScore.toFixed(1)} 分 · 通过率 ${Math.round((task.passRate ?? 0) * 100)}%`
-      }
+      onClose={onClose}
       footer={
-        <>
-          <Button variant="outline" onClick={() => setAdding(true)}>
-            <Plus />
+        <div className="axc-evals-footer">
+          <Button icon={<IconPlus />} onClick={() => setAdding(true)}>
             添加用例
           </Button>
-          <Button variant="ghost" className="mr-auto" asChild disabled={!results.data?.length}>
-            <a href={client.evals.reportUrl(task.id)} download aria-disabled={!results.data?.length}>
-              <FileDown />
+          {hasResults ? (
+            <a className="axc-evals-report" href={client.evals.reportUrl(task.id)} download>
+              <IconDownload />
               下载报告
             </a>
-          </Button>
+          ) : (
+            <Button theme="borderless" icon={<IconDownload />} disabled>
+              下载报告
+            </Button>
+          )}
+          <span className="axc-evals-spacer" />
           <Button
+            theme="solid"
+            icon={<IconPlay />}
             disabled={task.status === 'running' || !cases.data?.length}
             loading={task.status === 'running'}
             onClick={onRun}
           >
-            <Play />
             {task.status === 'running' ? '运行中' : '运行评估'}
           </Button>
-        </>
+        </div>
       }
     >
-      {task.error && (
-        <p role="alert" className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {task.error}
-        </p>
-      )}
-      <Tabs defaultValue="cases" className="flex flex-col gap-3">
-        <TabsList className="self-start">
-          <TabsTrigger value="cases">用例 {cases.data?.length ?? 0}</TabsTrigger>
-          <TabsTrigger value="results">结果 {results.data?.length ?? 0}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="cases">
-          <LoadState loading={cases.isLoading} error={cases.error} />
-          {cases.data?.length === 0 && <Empty title="还没有用例" className="py-10" />}
-          <ol className="flex flex-col gap-2">
-            {cases.data?.map((c, i) => {
-              const r = resultOf(c.id);
-              return (
-                <li key={c.id} className="group rounded-lg border p-3">
-                  <div className="flex items-start gap-2">
-                    <span className="mt-0.5 text-xs text-muted-foreground tabular-nums">#{i + 1}</span>
-                    <p className="min-w-0 flex-1 text-sm whitespace-pre-wrap">{c.input}</p>
-                    {r && (
-                      <Badge variant={verdict(r) ? 'default' : 'destructive'}>
-                        {r.passed ? <CheckCircle2 /> : <XCircle />}
-                        {r.score.toFixed(1)}
-                      </Badge>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`删除用例 ${i + 1}`}
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                      onClick={() => remove.mutate(c.id)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                  {(c.expectedOutput || c.expectedTools.length > 0) && (
-                    <p className="mt-1.5 pl-6 text-[12px] text-muted-foreground">
-                      {c.expectedOutput && <>期望：{c.expectedOutput}</>}
-                      {c.expectedTools.length > 0 && <> · 工具：{c.expectedTools.join('、')}</>}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </TabsContent>
-        <TabsContent value="results">
-          {results.data?.length === 0 && (
-            <Empty title="运行后在这里查看每条用例的得分与裁判理由" className="py-10" />
-          )}
-          <div className="flex flex-col gap-2">
-            {results.data?.map((r) => (
-              <Collapsible key={r.caseId} className="rounded-lg border">
-                <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left">
-                  <Badge variant={verdict(r) ? 'default' : 'destructive'}>
-                    {verdict(r) ? <CheckCircle2 /> : <XCircle />}
-                    {r.score.toFixed(1)}
-                  </Badge>
-                  {r.manualPassed !== null && (
-                    <Badge variant="outline" className="font-normal">
-                      人工{r.manualPassed ? '通过' : '不通过'}
-                    </Badge>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-sm">{r.input}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {formatTokens(r.inputTokens)} / {formatTokens(r.outputTokens)}
-                  </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {(r.durationMs / 1000).toFixed(1)}s
-                  </span>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="flex flex-col gap-2 border-t px-3 py-3 text-sm">
-                  {r.error && <p className="text-destructive">{r.error}</p>}
-                  <div>
-                    <div className="text-xs text-muted-foreground">输出</div>
-                    <p className="whitespace-pre-wrap">{r.output || '—'}</p>
-                  </div>
-                  {r.tools.length > 0 && (
-                    <div className="text-[12px] text-muted-foreground">调用工具：{r.tools.join('、')}</div>
-                  )}
-                  {r.reason && (
-                    <div>
-                      <div className="text-xs text-muted-foreground">裁判理由</div>
-                      <p className="whitespace-pre-wrap text-muted-foreground">{r.reason}</p>
+      <div className="axc-evals-detail">
+        <Typography.Text type="tertiary">
+          {task.avgScore === null
+            ? '尚未运行'
+            : `平均 ${task.avgScore.toFixed(1)} 分 · 通过率 ${Math.round((task.passRate ?? 0) * 100)}%`}
+        </Typography.Text>
+        {task.error && (
+          <Typography.Text type="danger" role="alert" className="axc-evals-error">
+            {task.error}
+          </Typography.Text>
+        )}
+        <Tabs type="button" defaultActiveKey="cases">
+          <TabPane itemKey="cases" tab={`用例 ${cases.data?.length ?? 0}`}>
+            <LoadState loading={cases.isLoading} error={cases.error} />
+            {cases.data?.length === 0 && <Empty title="还没有用例" className="axc-evals-empty" />}
+            <ol className="axc-evals-list">
+              {cases.data?.map((c, i) => {
+                const r = resultOf(c.id);
+                return (
+                  <li key={c.id} className="axc-evals-case">
+                    <div className="axc-evals-row">
+                      <Typography.Text type="tertiary" size="small">
+                        #{i + 1}
+                      </Typography.Text>
+                      <Typography.Paragraph className="axc-evals-grow axc-evals-pre">
+                        {c.input}
+                      </Typography.Paragraph>
+                      {r && <Score result={r} judge />}
+                      <Button
+                        theme="borderless"
+                        type="tertiary"
+                        size="small"
+                        icon={<IconDelete />}
+                        aria-label={`删除用例 ${i + 1}`}
+                        className="axc-evals-case-delete"
+                        onClick={() => remove.mutate(c.id)}
+                      />
                     </div>
-                  )}
-                  <Review taskId={task.id} result={r} />
-                </CollapsibleContent>
-              </Collapsible>
-            ))}
-          </div>
-        </TabsContent>
-      </Tabs>
-      <Dialog open={adding} onOpenChange={setAdding}>
-        {adding && <CaseEditor taskId={task.id} onDone={() => setAdding(false)} />}
-      </Dialog>
-    </SheetContent>
+                    {(c.expectedOutput || c.expectedTools.length > 0) && (
+                      <Typography.Text type="tertiary" size="small" className="axc-evals-expected">
+                        {c.expectedOutput && <>期望：{c.expectedOutput}</>}
+                        {c.expectedTools.length > 0 && <> · 工具：{c.expectedTools.join('、')}</>}
+                      </Typography.Text>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </TabPane>
+          <TabPane itemKey="results" tab={`结果 ${results.data?.length ?? 0}`}>
+            {results.data?.length === 0 && (
+              <Empty title="运行后在这里查看每条用例的得分与裁判理由" className="axc-evals-empty" />
+            )}
+            {hasResults && (
+              <Collapse>
+                {results.data!.map((r) => (
+                  <Collapse.Panel
+                    key={r.caseId}
+                    itemKey={r.caseId}
+                    header={
+                      <div className="axc-evals-row axc-evals-grow">
+                        <Score result={r} />
+                        {r.manualPassed !== null && (
+                          <Tag type="ghost">人工{r.manualPassed ? '通过' : '不通过'}</Tag>
+                        )}
+                        <Typography.Text ellipsis className="axc-evals-grow">
+                          {r.input}
+                        </Typography.Text>
+                        <Typography.Text type="tertiary" size="small">
+                          {formatTokens(r.inputTokens)} / {formatTokens(r.outputTokens)}
+                        </Typography.Text>
+                        <Typography.Text type="tertiary" size="small">
+                          {(r.durationMs / 1000).toFixed(1)}s
+                        </Typography.Text>
+                      </div>
+                    }
+                  >
+                    <div className="axc-evals-result">
+                      {r.error && <Typography.Text type="danger">{r.error}</Typography.Text>}
+                      <div>
+                        <Typography.Text type="tertiary" size="small">
+                          输出
+                        </Typography.Text>
+                        <Typography.Paragraph className="axc-evals-pre">
+                          {r.output || '—'}
+                        </Typography.Paragraph>
+                      </div>
+                      {r.tools.length > 0 && (
+                        <Typography.Text type="tertiary" size="small">
+                          调用工具：{r.tools.join('、')}
+                        </Typography.Text>
+                      )}
+                      {r.reason && (
+                        <div>
+                          <Typography.Text type="tertiary" size="small">
+                            裁判理由
+                          </Typography.Text>
+                          <Typography.Paragraph type="tertiary" className="axc-evals-pre">
+                            {r.reason}
+                          </Typography.Paragraph>
+                        </div>
+                      )}
+                      <Review taskId={task.id} result={r} />
+                    </div>
+                  </Collapse.Panel>
+                ))}
+              </Collapse>
+            )}
+          </TabPane>
+        </Tabs>
+      </div>
+      <CaseEditor taskId={task.id} open={adding} onDone={() => setAdding(false)} />
+    </Drawer>
   );
 }
 
 /** Effective verdict: a human review overrides the judge. / 人工判定优先于裁判结果。 */
 const verdict = (r: EvalResult) => r.manualPassed ?? r.passed;
 
+/** Score tag; `judge` shows the judge's own pass icon as the case list did. / 用例列表沿用裁判自身的通过图标。 */
+function Score({ result: r, judge }: { result: EvalResult; judge?: boolean }) {
+  const pass = judge ? r.passed : verdict(r);
+  return (
+    <Tag color={verdict(r) ? 'blue' : 'red'} prefixIcon={pass ? <IconTickCircle /> : <IconClear />}>
+      {r.score.toFixed(1)}
+    </Tag>
+  );
+}
+
 function Review({ taskId, result: r }: { taskId: string; result: EvalResult }) {
   const { client } = useStudio();
   const [manual, setManual] = React.useState(r.manualPassed === null ? '' : String(r.manualPassed));
   const [note, setNote] = React.useState(r.note);
+  const labelId = React.useId();
   const save = useAction(
     () =>
       client.evals.review(taskId, r.caseId, { manualPassed: manual === '' ? null : manual === 'true', note }),
@@ -434,81 +424,104 @@ function Review({ taskId, result: r }: { taskId: string; result: EvalResult }) {
   );
   const dirty = manual !== (r.manualPassed === null ? '' : String(r.manualPassed)) || note !== r.note;
   return (
-    <div className="mt-1 flex flex-col gap-2 rounded-lg bg-muted/50 p-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium">人工判定</span>
-        <NativeSelect
-          aria-label="人工判定"
-          className="h-8 w-28 text-[12px]"
-          value={manual}
-          onChange={(e) => setManual(e.target.value)}
-        >
-          <option value="">未复核</option>
-          <option value="true">通过</option>
-          <option value="false">不通过</option>
-        </NativeSelect>
-        <Input
-          aria-label="备注"
-          className="h-8 min-w-40 flex-1 text-[12px]"
-          placeholder="备注（可选）"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <Button size="sm" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate(undefined)}>
-          保存
-        </Button>
-      </div>
+    <div className="axc-evals-review">
+      <Typography.Text strong size="small" id={labelId}>
+        人工判定
+      </Typography.Text>
+      <Select
+        aria-labelledby={labelId}
+        size="small"
+        className="axc-evals-verdict"
+        value={manual}
+        onSelect={(v) => setManual(String(v))}
+        optionList={[
+          { value: '', label: '未复核' },
+          { value: 'true', label: '通过' },
+          { value: 'false', label: '不通过' },
+        ]}
+      />
+      <Input
+        aria-label="备注"
+        size="small"
+        className="axc-evals-grow"
+        placeholder="备注（可选）"
+        value={note}
+        onChange={setNote}
+      />
+      <Button
+        size="small"
+        theme="solid"
+        disabled={!dirty}
+        loading={save.isPending}
+        onClick={() => save.mutate(undefined)}
+      >
+        保存
+      </Button>
     </div>
   );
 }
 
-function CaseEditor({ taskId, onDone }: { taskId: string; onDone: () => void }) {
+const blankCase: EvalCaseInput = { input: '', expectedOutput: '', expectedTools: [] };
+
+/** Plain Dialog + Form: "save and continue" keeps the dialog open and clears it. / 「保存并继续」需保持打开并清空表单。 */
+function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; onDone: () => void }) {
   const { client } = useStudio();
-  const form = useForm<EvalCaseInput>({
-    resolver: zodResolver(evalCaseInputSchema),
-    defaultValues: { input: '', expectedOutput: '', expectedTools: [] },
-  });
+  const api = React.useRef<FormApi<EvalCaseInput>>();
   const save = useAction((v: EvalCaseInput) => client.evals.addCase(taskId, v), {
     invalidate: [keys.evalCases(taskId), keys.evals],
   });
   return (
-    <DialogContent
+    <Dialog
+      visible={open}
+      width="medium"
       title="添加用例"
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            完成
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) =>
-              save
-                .mutateAsync(v)
-                .then(() => form.reset({ input: '', expectedOutput: '', expectedTools: [] })),
-            )}
-          >
-            保存并继续
-          </Button>
-        </>
-      }
+      okText="保存并继续"
+      cancelText="完成"
+      onClose={onDone}
+      onOk={async () => {
+        let values: EvalCaseInput;
+        try {
+          values = await api.current!.validate();
+        } catch {
+          return false;
+        }
+        await save
+          .mutateAsync(evalCaseInputSchema.parse({ ...blankCase, ...values }))
+          .then(() => api.current!.reset())
+          .catch(() => {});
+        return false;
+      }}
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <Field label="输入" htmlFor="c-input" required error={form.formState.errors.input?.message}>
-          <Textarea id="c-input" rows={4} {...form.register('input')} />
-        </Field>
-        <Field label="期望输出" htmlFor="c-expected" hint="可选；裁判据此判断回答是否正确">
-          <Textarea id="c-expected" rows={3} {...form.register('expectedOutput')} />
-        </Field>
-        <Field label="期望调用的工具" hint="可选，例如 knowledge_search">
-          <Controller
-            control={form.control}
-            name="expectedTools"
-            render={({ field }) => (
-              <TagInput aria-label="期望调用的工具" value={field.value} onChange={field.onChange} />
-            )}
+      {open && (
+        <Form<EvalCaseInput>
+          initValues={blankCase}
+          getFormApi={(a) => {
+            api.current = a;
+          }}
+        >
+          <Form.TextArea
+            field="input"
+            label="输入"
+            aria-label="输入"
+            required
+            rows={4}
+            validate={check(evalCaseInputSchema.shape.input)}
           />
-        </Field>
-      </form>
-    </DialogContent>
+          <Form.TextArea
+            field="expectedOutput"
+            label="期望输出"
+            aria-label="期望输出"
+            rows={3}
+            extraText="可选；裁判据此判断回答是否正确"
+          />
+          <Form.TagInput
+            field="expectedTools"
+            label="期望调用的工具"
+            aria-label="期望调用的工具"
+            extraText="可选，例如 knowledge_search"
+          />
+        </Form>
+      )}
+    </Dialog>
   );
 }

@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { AgentStudio, createHttpClient, type Theme } from '../src/index';
-import '../src/styles.css';
+import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import './shell.css';
 
 const client = createHttpClient();
@@ -19,12 +19,6 @@ function App() {
         localStorage.setItem('axc-theme', t);
         setTheme(t);
       }}
-      brand={
-        <>
-          <span className="font-bold tracking-wide text-primary">AXC</span>
-          <span className="text-muted-foreground">Agent Studio</span>
-        </>
-      }
     />
   );
 }

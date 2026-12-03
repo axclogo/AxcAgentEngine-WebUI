@@ -1,11 +1,14 @@
 import * as React from 'react';
-import { Blocks, Puzzle } from 'lucide-react';
+import { Empty, Tag, Typography } from '@douyinfe/semi-ui';
+import { IconPuzzle } from '@douyinfe/semi-icons';
+import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
+import { Drawer } from '@axclogo/uikit/drawer';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
 import type { PluginField, PluginInfo } from './schema';
-import { Badge, Empty, Table, THead, TBody, Tr, Th, Td } from '../ui/primitives';
-import { Dialog, SheetContent } from '../ui/overlay';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, matches } from './page';
 import { usePlugins } from './agents';
-import { cn } from '../lib/utils';
+import './tools.css';
 
 const typeLabel: Record<string, string> = {
   string: '文本',
@@ -36,35 +39,36 @@ export function ToolCatalog() {
       >
         <SearchBox value={keyword} onChange={setKeyword} placeholder="搜索插件" />
       </PageHeader>
-      <PageBody className="px-6 py-5">
+      <PageBody className="axc-tools-body">
         <LoadState loading={q.isLoading} error={q.error} />
-        {q.data && rows.length === 0 && <Empty icon={<Puzzle />} title="没有匹配的插件" />}
-        <div className="flex flex-col gap-7">
+        {q.data && rows.length === 0 && <Empty title="没有匹配的插件" />}
+        <div className="axc-tools-groups">
           {groups
             .filter(([, list]) => list.length)
             .map(([title, list]) => (
               <section key={title}>
-                <h2 className="mb-2.5 text-sm font-medium text-muted-foreground">
-                  {title} <span className="tabular-nums">{list.length}</span>
-                </h2>
-                <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
+                <Typography.Title heading={6} type="tertiary" className="axc-tools-group-title">
+                  {title} <span className="axc-tools-num">{list.length}</span>
+                </Typography.Title>
+                <div className="axc-tools-grid">
                   {list.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => setOpen(p)}
-                      className="flex cursor-pointer flex-col gap-1.5 rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/50 hover:shadow-sm"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Blocks className="size-4 text-primary" />
-                        <span className="font-medium">{p.displayName || p.name}</span>
-                        <span className="ml-auto text-xs text-muted-foreground">v{p.version}</span>
+                    <button key={p.name} type="button" onClick={() => setOpen(p)} className="axc-tools-card">
+                      <span className="axc-tools-card-head">
+                        <IconPuzzle className="axc-tools-card-icon" />
+                        <Typography.Text strong>{p.displayName || p.name}</Typography.Text>
+                        <Typography.Text type="tertiary" size="small" className="axc-tools-card-version">
+                          v{p.version}
+                        </Typography.Text>
                       </span>
-                      <code className="font-mono text-xs text-muted-foreground">plugins.{p.name}</code>
-                      <span className="line-clamp-2 text-[12px] text-muted-foreground">
+                      <Typography.Text type="tertiary" size="small" code>
+                        plugins.{p.name}
+                      </Typography.Text>
+                      <Typography.Paragraph type="tertiary" size="small" ellipsis={{ rows: 2 }}>
                         {p.description || '—'}
-                      </span>
-                      <span className="mt-1 text-xs text-muted-foreground">配置项 {p.fields.length}</span>
+                      </Typography.Paragraph>
+                      <Typography.Text type="tertiary" size="small">
+                        配置项 {p.fields.length}
+                      </Typography.Text>
                     </button>
                   ))}
                 </div>
@@ -72,77 +76,86 @@ export function ToolCatalog() {
             ))}
         </div>
       </PageBody>
-      <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(undefined)}>
+      <Drawer
+        open={!!open}
+        size="large"
+        title={open ? open.displayName || open.name : ''}
+        onClose={() => setOpen(undefined)}
+      >
         {open && (
-          <SheetContent
-            width="max-w-3xl"
-            title={open.displayName || open.name}
-            description={open.description}
-          >
-            <p className="mb-3 text-sm">
-              在 agent.yaml 中通过{' '}
-              <code className="rounded bg-muted px-1 font-mono text-[12px]">plugins.{open.name}</code>{' '}
-              启用与配置。
-            </p>
+          <div className="axc-tools-detail">
+            {open.description && (
+              <Typography.Paragraph type="tertiary">{open.description}</Typography.Paragraph>
+            )}
+            <Typography.Paragraph>
+              在 agent.yaml 中通过 <Typography.Text code>plugins.{open.name}</Typography.Text> 启用与配置。
+            </Typography.Paragraph>
             {open.fields.length ? (
               <FieldTable fields={open.fields} />
             ) : (
-              <p className="text-sm text-muted-foreground">无配置项。</p>
+              <Typography.Text type="tertiary">无配置项。</Typography.Text>
             )}
-          </SheetContent>
+          </div>
         )}
-      </Dialog>
+      </Drawer>
     </Page>
   );
 }
-
-function FieldTable({ fields, depth = 0 }: { fields: PluginField[]; depth?: number }) {
-  return (
-    <Table className={cn(depth > 0 && 'text-[12px]')}>
-      {depth === 0 && (
-        <THead>
-          <Tr>
-            <Th>字段</Th>
-            <Th>类型</Th>
-            <Th>默认</Th>
-            <Th>说明</Th>
-          </Tr>
-        </THead>
-      )}
-      <TBody>
-        {fields.map((f) => (
-          <React.Fragment key={f.key}>
-            <Tr>
-              <Td className="align-top" style={{ paddingLeft: 12 + depth * 16 }}>
-                <code className="font-mono text-[12px]">{f.key}</code>
-                <div className="text-xs text-muted-foreground">{f.label}</div>
-              </Td>
-              <Td className="align-top whitespace-nowrap">
-                <Badge variant="secondary" className="font-normal">
-                  {typeLabel[f.type] ?? f.type}
-                </Badge>
-                {f.advanced && (
-                  <Badge variant="outline" className="ml-1 font-normal">
-                    高级
-                  </Badge>
-                )}
-              </Td>
-              <Td className="max-w-40 align-top font-mono text-xs break-all text-muted-foreground">
-                {f.default === null || f.default === undefined ? '—' : JSON.stringify(f.default)}
-                {f.enum.length > 0 && <div className="mt-1">可选：{f.enum.map(String).join(' / ')}</div>}
-              </Td>
-              <Td className="align-top text-[12px] leading-relaxed text-muted-foreground">{f.description}</Td>
-            </Tr>
-            {f.children.length > 0 && (
-              <tr>
-                <td colSpan={4} className="p-0">
-                  <FieldTable fields={f.children} depth={depth + 1} />
-                </td>
-              </tr>
-            )}
-          </React.Fragment>
-        ))}
-      </TBody>
-    </Table>
-  );
+type FieldRow = PluginField & { depth: number; path: string };
+// Nested object fields are flattened into indented rows. / 嵌套对象字段展平成缩进行。
+const flatten = (fields: PluginField[], depth = 0, prefix = ''): FieldRow[] =>
+  fields.flatMap((f) => {
+    const path = prefix ? `${prefix}.${f.key}` : f.key;
+    return [{ ...f, depth, path }, ...flatten(f.children, depth + 1, path)];
+  });
+const fieldColumns: TableColumn<FieldRow>[] = [
+  {
+    key: 'key',
+    title: '字段',
+    width: 200,
+    render: ({ row }) => (
+      <div style={{ paddingLeft: row.depth * 16 }}>
+        <Typography.Text code>{row.key}</Typography.Text>
+        <div>
+          <Typography.Text type="tertiary" size="small">
+            {row.label}
+          </Typography.Text>
+        </div>
+      </div>
+    ),
+  },
+  {
+    key: 'type',
+    title: '类型',
+    width: 120,
+    render: ({ row }) => (
+      <span className="axc-tools-tags">
+        <Tag>{typeLabel[row.type] ?? row.type}</Tag>
+        {row.advanced && <Tag type="ghost">高级</Tag>}
+      </span>
+    ),
+  },
+  {
+    key: 'default',
+    title: '默认',
+    width: 160,
+    render: ({ row }) => (
+      <Typography.Text type="tertiary" size="small" className="axc-tools-default">
+        {row.default === null || row.default === undefined ? '—' : JSON.stringify(row.default)}
+        {row.enum.length > 0 && <div>可选：{row.enum.map(String).join(' / ')}</div>}
+      </Typography.Text>
+    ),
+  },
+  {
+    key: 'description',
+    title: '说明',
+    render: ({ row }) => (
+      <Typography.Text type="tertiary" size="small">
+        {row.description}
+      </Typography.Text>
+    ),
+  },
+];
+function FieldTable({ fields }: { fields: PluginField[] }) {
+  return <BaseTable<FieldRow> rows={flatten(fields)} rowKey="path" columns={fieldColumns} />;
 }

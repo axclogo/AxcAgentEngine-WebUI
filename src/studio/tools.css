@@ -1,0 +1,61 @@
+.axc-tools-body {
+  padding: 20px 24px;
+}
+.axc-tools-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.axc-tools-group-title {
+  margin-bottom: 10px;
+}
+.axc-tools-num {
+  font-variant-numeric: tabular-nums;
+}
+.axc-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.axc-tools-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-bg-2);
+  color: var(--semi-color-text-0);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.axc-tools-card:hover {
+  border-color: var(--semi-color-primary);
+}
+.axc-tools-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.axc-tools-card-icon {
+  color: var(--semi-color-primary);
+}
+.axc-tools-card-version {
+  margin-left: auto;
+}
+.axc-tools-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.axc-tools-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.axc-tools-default {
+  word-break: break-all;
+  font-family: var(--semi-font-family-mono, monospace);
+}

@@ -1,13 +1,16 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Coins, Lightbulb } from 'lucide-react';
+import { Button, Card, Empty, Space, TabPane, Tabs, Tag, Typography } from '@douyinfe/semi-ui';
+import { IconAlertTriangle, IconBulb, IconCoinMoneyStroked } from '@douyinfe/semi-icons';
+import { DataTable, type DataColumn } from '@axclogo/uikit/table';
+import '@axclogo/uikit/table/styles.css';
 import { useStudio } from '../provider';
-import { Badge, Empty, NativeSelect, Table, THead, TBody, Tr, Th, Td } from '../ui/primitives';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/overlay';
+import { Combobox } from '../select';
 import { Page, PageBody, PageHeader, LoadState, keys, formatTokens } from './page';
 import { useAgents } from './agents';
 import { useNavigate } from './nav';
 import type { AnalyticsQuery } from '../client';
+import './analytics.css';
 
 // Categories and suggestions from the engine failure miner (sidecar/failure_miner/core.py), shown in Chinese.
 // 引擎失败分析的分类与建议，在界面上以中文展示。
@@ -88,61 +91,78 @@ export function AnalyticsManager() {
   const [agentId, setAgentId] = React.useState('');
   const [days, setDays] = React.useState(30);
   const query: AnalyticsQuery = { agentId: agentId || undefined, days };
+  const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   return (
     <Page>
       <PageHeader
         title="分析"
         description="基于对话运行记录，用引擎的失败分析、经验蒸馏和成本分析模块生成报告。"
       >
-        <NativeSelect
+        <Combobox
           aria-label="Agent"
-          className="w-44"
+          className="axc-analytics-agent"
+          clearable={false}
           value={agentId}
-          onChange={(e) => setAgentId(e.target.value)}
-        >
-          <option value="">全部 Agent</option>
-          {agents.data?.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.avatar} {a.name}
-            </option>
-          ))}
-        </NativeSelect>
-        <NativeSelect
+          onChange={(v) => setAgentId(v ?? '')}
+          groups={[
+            {
+              label: 'Agent',
+              options: [
+                { value: '', label: '全部 Agent' },
+                ...(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.avatar} ${a.name}` })),
+              ],
+            },
+          ]}
+        />
+        <Combobox
           aria-label="时间范围"
-          className="w-32"
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
-        >
-          <option value={7}>最近 7 天</option>
-          <option value={30}>最近 30 天</option>
-          <option value={90}>最近 90 天</option>
-        </NativeSelect>
+          className="axc-analytics-days"
+          clearable={false}
+          value={String(days)}
+          onChange={(v) => v && setDays(Number(v))}
+          groups={[
+            {
+              label: '时间范围',
+              options: [7, 30, 90].map((d) => ({ value: String(d), label: `最近 ${d} 天` })),
+            },
+          ]}
+        />
       </PageHeader>
-      <PageBody className="px-6 py-5">
-        <Tabs defaultValue="failures" className="flex max-w-5xl flex-col gap-4">
-          <TabsList className="self-start">
-            <TabsTrigger value="failures">
-              <AlertTriangle className="size-3.5" />
-              失败分析
-            </TabsTrigger>
-            <TabsTrigger value="distill">
-              <Lightbulb className="size-3.5" />
-              经验蒸馏
-            </TabsTrigger>
-            <TabsTrigger value="cost">
-              <Coins className="size-3.5" />
-              成本
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="failures">
-            <Failures query={query} agentName={(id) => agents.data?.find((a) => a.id === id)?.name ?? id} />
-          </TabsContent>
-          <TabsContent value="distill">
+      <PageBody className="axc-analytics-body">
+        <Tabs type="button" defaultActiveKey="failures" className="axc-analytics-tabs">
+          <TabPane
+            itemKey="failures"
+            tab={
+              <Space spacing={4}>
+                <IconAlertTriangle size="small" />
+                失败分析
+              </Space>
+            }
+          >
+            <Failures query={query} agentName={agentName} />
+          </TabPane>
+          <TabPane
+            itemKey="distill"
+            tab={
+              <Space spacing={4}>
+                <IconBulb size="small" />
+                经验蒸馏
+              </Space>
+            }
+          >
             <Distill query={query} />
-          </TabsContent>
-          <TabsContent value="cost">
-            <Cost query={query} agentName={(id) => agents.data?.find((a) => a.id === id)?.name ?? id} />
-          </TabsContent>
+          </TabPane>
+          <TabPane
+            itemKey="cost"
+            tab={
+              <Space spacing={4}>
+                <IconCoinMoneyStroked size="small" />
+                成本
+              </Space>
+            }
+          >
+            <Cost query={query} agentName={agentName} />
+          </TabPane>
         </Tabs>
       </PageBody>
     </Page>
@@ -151,10 +171,14 @@ export function AnalyticsManager() {
 
 function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="rounded-xl border bg-card px-4 py-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-    </div>
+    <Card bodyStyle={{ padding: '12px 16px' }}>
+      <Typography.Text type="tertiary" size="small">
+        {label}
+      </Typography.Text>
+      <Typography.Title heading={5} className="axc-analytics-num">
+        {value}
+      </Typography.Title>
+    </Card>
   );
 }
 
@@ -166,10 +190,13 @@ function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id:
   });
   if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
   const r = q.data;
-  if (!r.records) return <Empty icon={<AlertTriangle />} title="这段时间没有失败的运行或工具调用" />;
+  if (!r.records)
+    return (
+      <Empty image={<IconAlertTriangle size="extra-large" />} title="这段时间没有失败的运行或工具调用" />
+    );
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="axc-analytics-stack">
+      <div className="axc-analytics-stats">
         <Stat label="失败记录" value={r.records} />
         <Stat label="失败模式" value={r.clusters.length} />
         {Object.entries(r.categoryCounts)
@@ -179,28 +206,27 @@ function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id:
             <Stat key={c} label={categoryLabel[c] ?? c} value={n} />
           ))}
       </div>
-      <ul className="flex flex-col gap-2.5" aria-label="失败模式">
+      <ul className="axc-analytics-list" aria-label="失败模式">
         {r.clusters.map((c) => (
-          <li key={c.key} className="rounded-xl border bg-card p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="destructive" className="font-normal">
-                {categoryLabel[c.category] ?? c.category}
-              </Badge>
-              <span className="font-medium">出现 {c.count} 次</span>
-              <span className="text-xs text-muted-foreground">严重度 {c.severity.toFixed(2)}</span>
-              <span className="ml-auto text-xs text-muted-foreground">
+          <li key={c.key} className="axc-analytics-card">
+            <div className="axc-analytics-line">
+              <Tag color="red">{categoryLabel[c.category] ?? c.category}</Tag>
+              <Typography.Text strong>出现 {c.count} 次</Typography.Text>
+              <Typography.Text type="tertiary" size="small">
+                严重度 {c.severity.toFixed(2)}
+              </Typography.Text>
+              <Typography.Text type="tertiary" size="small" className="axc-analytics-push">
                 {c.agents.map(agentName).join('、')}
-              </span>
+              </Typography.Text>
             </div>
-            <p className="mt-2 text-sm" title={c.suggestedAction}>
-              <span className="text-muted-foreground">建议：</span>
+            <Typography.Paragraph className="axc-analytics-gap" title={c.suggestedAction}>
+              <Typography.Text type="tertiary">建议：</Typography.Text>
               {suggestion(c.category, c.examples[0]?.toolName ?? '')}
-            </p>
-            <ul className="mt-2 flex flex-col gap-1 border-l-2 pl-3 text-[12px] text-muted-foreground">
+            </Typography.Paragraph>
+            <ul className="axc-analytics-examples">
               {c.examples.slice(0, 3).map((e) => (
-                <li key={e.id} className="line-clamp-2">
-                  {e.toolName && <code className="mr-1 font-mono">{e.toolName}</code>}
-                  {e.message || e.task}
+                <li key={e.id}>
+                  {e.toolName && <Typography.Text code>{e.toolName}</Typography.Text>} {e.message || e.task}
                 </li>
               ))}
             </ul>
@@ -220,24 +246,24 @@ function Distill({ query }: { query: AnalyticsQuery }) {
   });
   if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
   const r = q.data;
-  if (!r.traces) return <Empty icon={<Lightbulb />} title="这段时间还没有运行记录" />;
-  const rules = (title: string, list: typeof r.rules, tone: 'default' | 'destructive') =>
+  if (!r.traces) return <Empty image={<IconBulb size="extra-large" />} title="这段时间还没有运行记录" />;
+  const rules = (title: string, list: typeof r.rules, tone: 'blue' | 'red') =>
     list.length > 0 && (
       <section>
-        <h3 className="mb-2 text-sm font-medium">{title}</h3>
-        <ul className="flex flex-col gap-2">
+        <Typography.Title heading={6} className="axc-analytics-h">
+          {title}
+        </Typography.Title>
+        <ul className="axc-analytics-list">
           {list.map((x) => (
-            <li key={x.text} className="rounded-lg border bg-card px-3 py-2.5 text-sm">
-              <div className="flex items-start gap-2">
-                <p className="flex-1">{zh(x.text)}</p>
-                <Badge variant={tone} className="font-normal">
-                  置信度 {Math.round(x.confidence * 100)}%
-                </Badge>
+            <li key={x.text} className="axc-analytics-card axc-analytics-card-sm">
+              <div className="axc-analytics-line">
+                <Typography.Text className="axc-analytics-grow">{zh(x.text)}</Typography.Text>
+                <Tag color={tone}>置信度 {Math.round(x.confidence * 100)}%</Tag>
               </div>
               {x.evidence.length > 0 && (
-                <p className="mt-1 line-clamp-2 text-[12px] text-muted-foreground">
+                <Typography.Paragraph type="tertiary" size="small" ellipsis={{ rows: 2 }}>
                   依据：{x.evidence.join('；')}
-                </p>
+                </Typography.Paragraph>
               )}
             </li>
           ))}
@@ -245,14 +271,16 @@ function Distill({ query }: { query: AnalyticsQuery }) {
       </section>
     );
   return (
-    <div className="flex flex-col gap-5">
-      <p className="text-sm text-muted-foreground">基于 {r.traces} 次运行。</p>
-      {rules('有效做法', r.rules, 'default')}
-      {rules('应避免', r.antiPatterns, 'destructive')}
+    <div className="axc-analytics-stack">
+      <Typography.Text type="tertiary">基于 {r.traces} 次运行。</Typography.Text>
+      {rules('有效做法', r.rules, 'blue')}
+      {rules('应避免', r.antiPatterns, 'red')}
       {r.toolPreferences.length > 0 && (
         <section>
-          <h3 className="mb-2 text-sm font-medium">工具偏好</h3>
-          <ul className="list-disc pl-5 text-sm">
+          <Typography.Title heading={6} className="axc-analytics-h">
+            工具偏好
+          </Typography.Title>
+          <ul className="axc-analytics-bullets">
             {r.toolPreferences.map((t) => (
               <li key={t}>{zh(t)}</li>
             ))}
@@ -261,22 +289,22 @@ function Distill({ query }: { query: AnalyticsQuery }) {
       )}
       {r.skillCandidates.length > 0 && (
         <section>
-          <h3 className="mb-2 text-sm font-medium">可以沉淀为技能</h3>
-          <div className="flex flex-wrap gap-2">
+          <Typography.Title heading={6} className="axc-analytics-h">
+            可以沉淀为技能
+          </Typography.Title>
+          <Space wrap>
             {r.skillCandidates.map((t) => (
-              <Badge key={t} variant="outline" className="font-normal">
+              <Tag key={t} type="ghost">
                 {zh(t)}
-              </Badge>
+              </Tag>
             ))}
-          </div>
+          </Space>
           {navigate && (
-            <button
-              type="button"
-              className="mt-2 cursor-pointer text-sm text-primary hover:underline"
-              onClick={() => navigate({ section: 'skills' })}
-            >
-              去 Skills 新建
-            </button>
+            <div>
+              <Button theme="borderless" onClick={() => navigate({ section: 'skills' })}>
+                去 Skills 新建
+              </Button>
+            </div>
           )}
         </section>
       )}
@@ -288,6 +316,8 @@ function Distill({ query }: { query: AnalyticsQuery }) {
   );
 }
 
+type Finding = { title: string; impact: number; recommendation: string };
+
 function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: string) => string }) {
   const { client } = useStudio();
   const navigate = useNavigate();
@@ -297,72 +327,76 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
   });
   if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
   const r = q.data;
-  if (!r.samples) return <Empty icon={<Coins />} title="这段时间还没有运行记录" />;
+  if (!r.samples)
+    return <Empty image={<IconCoinMoneyStroked size="extra-large" />} title="这段时间还没有运行记录" />;
   const money = (n: number) => n.toFixed(4);
-  const breakdown = (title: string, data: Record<string, number>, label: (k: string) => string) => (
-    <section className="min-w-0 flex-1">
-      <h3 className="mb-2 text-sm font-medium">{title}</h3>
-      <Table>
-        <TBody>
-          {Object.entries(data)
-            .sort((a, b) => b[1] - a[1])
-            .map(([k, v]) => (
-              <Tr key={k}>
-                <Td className="truncate">{label(k)}</Td>
-                <Td className="text-right tabular-nums">{money(v)}</Td>
-              </Tr>
-            ))}
-        </TBody>
-      </Table>
-    </section>
-  );
+  const breakdown = (title: string, data: Record<string, number>, label: (k: string) => string) => {
+    const rows = Object.entries(data)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => ({ k, v }));
+    const columns: DataColumn<{ k: string; v: number }>[] = [
+      { key: 'k', title: '名称', ellipsis: true, render: ({ row }) => label(row.k) },
+      {
+        key: 'v',
+        title: '花费',
+        align: 'right',
+        render: ({ row }) => <span className="axc-analytics-num">{money(row.v)}</span>,
+      },
+    ];
+    return (
+      <section className="axc-analytics-grow">
+        <Typography.Title heading={6} className="axc-analytics-h">
+          {title}
+        </Typography.Title>
+        <DataTable rows={rows} rowKey="k" columns={columns} />
+      </section>
+    );
+  };
+  const findingColumns: DataColumn<Finding>[] = [
+    {
+      key: 'title',
+      title: '发现',
+      render: ({ row }) => <Typography.Text strong>{zh(row.title)}</Typography.Text>,
+    },
+    {
+      key: 'impact',
+      title: '影响',
+      render: ({ row }) => <span className="axc-analytics-num">{money(row.impact)}</span>,
+    },
+    {
+      key: 'recommendation',
+      title: '建议',
+      render: ({ row }) => <Typography.Text type="tertiary">{zh(row.recommendation)}</Typography.Text>,
+    },
+  ];
   return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="axc-analytics-stack">
+      <div className="axc-analytics-stats">
         <Stat label="运行次数" value={r.samples} />
         <Stat label="总 token" value={formatTokens(r.totalTokens)} />
         <Stat label="估算花费" value={money(r.totalCost)} />
         <Stat label="未配置价格的运行" value={r.unpricedSamples} />
       </div>
       {r.unpricedSamples > 0 && (
-        <p className="text-sm text-muted-foreground">
+        <Typography.Paragraph type="tertiary">
           有 {r.unpricedSamples} 次运行使用的模型没有配置价格，花费按 0 计算。
           {navigate && (
-            <button
-              type="button"
-              className="ml-1 cursor-pointer text-primary hover:underline"
-              onClick={() => navigate({ section: 'models' })}
-            >
+            <Button theme="borderless" size="small" onClick={() => navigate({ section: 'models' })}>
               去「模型」填写每千 token 价格
-            </button>
+            </Button>
           )}
-        </p>
+        </Typography.Paragraph>
       )}
-      <div className="flex flex-col gap-5 sm:flex-row">
+      <div className="axc-analytics-split">
         {breakdown('按 Agent', r.byAgent, agentName)}
         {breakdown('按模型', r.byModel, (k) => k)}
       </div>
       {r.findings.length > 0 && (
         <section>
-          <h3 className="mb-2 text-sm font-medium">优化建议</h3>
-          <Table>
-            <THead>
-              <Tr>
-                <Th>发现</Th>
-                <Th>影响</Th>
-                <Th>建议</Th>
-              </Tr>
-            </THead>
-            <TBody>
-              {r.findings.map((f) => (
-                <Tr key={f.title}>
-                  <Td className="font-medium">{zh(f.title)}</Td>
-                  <Td className="tabular-nums">{money(f.impact)}</Td>
-                  <Td className="text-[13px] text-muted-foreground">{zh(f.recommendation)}</Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+          <Typography.Title heading={6} className="axc-analytics-h">
+            优化建议
+          </Typography.Title>
+          <DataTable<Finding> rows={r.findings} rowKey="title" columns={findingColumns} />
         </section>
       )}
     </div>

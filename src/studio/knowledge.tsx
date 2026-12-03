@@ -1,53 +1,32 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useDropzone } from 'react-dropzone';
 import {
-  BookOpen,
-  Download,
-  FilePlus2,
-  FileText,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Trash2,
-  UploadCloud,
-} from 'lucide-react';
+  Button,
+  Form,
+  Input,
+  List,
+  Switch,
+  Tag,
+  TextArea,
+  Typography,
+  Upload,
+  withField,
+} from '@douyinfe/semi-ui';
+import { IconDelete, IconDownload, IconEdit, IconFile, IconPlus, IconUpload } from '@douyinfe/semi-icons';
+import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { Drawer } from '@axclogo/uikit/drawer';
+import { Dialog, FormDialog, notify } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/list/styles.css';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import { knowledgeInputSchema, type KnowledgeBase, type KnowledgeInput } from './schema';
-import {
-  Badge,
-  Button,
-  Empty,
-  Field,
-  Input,
-  Switch,
-  Textarea,
-  Table,
-  THead,
-  TBody,
-  Tr,
-  Th,
-  Td,
-} from '../ui/primitives';
-import {
-  Combobox,
-  Confirm,
-  Dialog,
-  DialogContent,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  SheetContent,
-} from '../ui/overlay';
+import { Combobox } from '../select';
 import {
   Page,
   PageBody,
   PageHeader,
-  SearchBox,
   LoadState,
   keys,
   useAction,
@@ -55,8 +34,9 @@ import {
   formatBytes,
   matches,
 } from './page';
-import { cn } from '../lib/utils';
+import { errorText } from '../state';
 import { modelGroups, modelLabel, useProviders } from './nav';
+import './knowledge.css';
 
 const toInput = (k: KnowledgeBase): KnowledgeInput => ({
   name: k.name,
@@ -64,9 +44,37 @@ const toInput = (k: KnowledgeBase): KnowledgeInput => ({
   enabled: k.enabled,
   embeddingModel: k.embeddingModel,
 });
-const ACCEPT = {
-  'text/*': ['.md', '.markdown', '.txt', '.rst', '.json', '.yaml', '.yml', '.toml', '.py', '.js', '.ts'],
-  'application/pdf': ['.pdf'],
+const blank: KnowledgeInput = { name: '', description: '', enabled: true, embeddingModel: null };
+const EXTENSIONS = [
+  '.md',
+  '.markdown',
+  '.txt',
+  '.rst',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.py',
+  '.js',
+  '.ts',
+  '.pdf',
+];
+const ACCEPT = ['text/*', 'application/pdf', ...EXTENSIONS].join(',');
+const MAX_BYTES = 20 * 1024 * 1024;
+/** Same filter the old dropzone applied: text/* or pdf by mime, or a known extension. / 与原拖放区相同的类型过滤。 */
+const accepted = (f: File) =>
+  f.size <= MAX_BYTES &&
+  (f.type.startsWith('text/') ||
+    f.type === 'application/pdf' ||
+    EXTENSIONS.some((ext) => f.name.toLowerCase().endsWith(ext)));
+/** Form injects value/onChange. / 由 Form 注入 value 与 onChange。 */
+const FormCombobox = withField(
+  Combobox as React.ComponentType<Partial<React.ComponentProps<typeof Combobox>>>,
+  { valueKey: 'value', onKeyChangeFnName: 'onChange' },
+);
+const nameError = (v: unknown) => {
+  const r = knowledgeInputSchema.shape.name.safeParse(v ?? '');
+  return r.success ? '' : r.error.issues[0].message;
 };
 
 export function KnowledgeManager() {
@@ -79,9 +87,7 @@ export function KnowledgeManager() {
   const [deleting, setDeleting] = React.useState<KnowledgeBase>();
   const toggle = useAction(
     (k: KnowledgeBase) => client.knowledge.update(k.id, { ...toInput(k), enabled: !k.enabled }),
-    {
-      invalidate: [keys.knowledge],
-    },
+    { invalidate: [keys.knowledge] },
   );
   const remove = useAction((k: KnowledgeBase) => client.knowledge.remove(k.id), {
     invalidate: [keys.knowledge, keys.agents],
@@ -89,189 +95,165 @@ export function KnowledgeManager() {
   });
   const rows = (q.data ?? []).filter((k) => matches(keyword, k.name, k.description));
   const current = open && q.data?.find((k) => k.id === open.id);
+  const columns: DataColumn<KnowledgeBase>[] = [
+    {
+      key: 'name',
+      title: '名称',
+      render: ({ row }) => (
+        <button type="button" className="axc-knowledge-name" onClick={() => setOpen(row)}>
+          <Typography.Text strong>{row.name}</Typography.Text>
+          <Typography.Text type="tertiary" size="small" ellipsis>
+            {row.description || '—'}
+          </Typography.Text>
+        </button>
+      ),
+    },
+    { key: 'documentCount', title: '文档', width: 80, render: ({ row }) => row.documentCount },
+    {
+      key: 'search',
+      title: '检索',
+      width: 200,
+      render: ({ row }) => (
+        <Tag color={row.embeddingModel ? 'blue' : 'grey'}>
+          {row.embeddingModel
+            ? `向量 · ${modelLabel(providers.data, row.embeddingModel) ?? '模型不可用'}`
+            : '关键词'}
+        </Tag>
+      ),
+    },
+    {
+      key: 'totalBytes',
+      title: '大小',
+      width: 100,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatBytes(row.totalBytes)}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'enabled',
+      title: '启用',
+      width: 80,
+      render: ({ row }) => (
+        <Switch
+          size="small"
+          checked={row.enabled}
+          aria-label={`启用 ${row.name}`}
+          onChange={() => toggle.mutate(row)}
+        />
+      ),
+    },
+    {
+      key: 'updatedAt',
+      title: '更新时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.updatedAt)}
+        </Typography.Text>
+      ),
+    },
+  ];
+  const actions: TableAction<KnowledgeBase>[] = [
+    { key: 'docs', label: '文档', icon: <IconFile />, onClick: (k) => setOpen(k) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (k) => setEditing(k) },
+    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (k) => setDeleting(k) },
+  ];
   return (
     <Page>
       <PageHeader
         title="知识库"
         description="上传 Markdown、文本或 PDF 文档。绑定到 Agent 后，对话中可检索并引用。"
-        actions={
-          <Button onClick={() => setEditing(null)}>
-            <Plus />
-            新建知识库
-          </Button>
-        }
-      >
-        <SearchBox value={keyword} onChange={setKeyword} />
-      </PageHeader>
-      <PageBody>
+      />
+      <PageBody className="axc-knowledge-body">
         <LoadState loading={q.isLoading} error={q.error} />
-        {q.data && rows.length === 0 && (
-          <Empty icon={<BookOpen />} title={q.data.length ? '没有匹配的知识库' : '还没有知识库'} />
-        )}
-        {rows.length > 0 && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">名称</Th>
-                <Th>文档</Th>
-                <Th>检索</Th>
-                <Th>大小</Th>
-                <Th>启用</Th>
-                <Th>更新时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {rows.map((k) => (
-                <Tr key={k.id}>
-                  <Td className="max-w-md pl-6">
-                    <button type="button" className="cursor-pointer text-left" onClick={() => setOpen(k)}>
-                      <span className="block font-medium hover:underline">{k.name}</span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        {k.description || '—'}
-                      </span>
-                    </button>
-                  </Td>
-                  <Td className="tabular-nums">{k.documentCount}</Td>
-                  <Td>
-                    <Badge variant={k.embeddingModel ? 'default' : 'secondary'} className="font-normal">
-                      {k.embeddingModel
-                        ? `向量 · ${modelLabel(providers.data, k.embeddingModel) ?? '模型不可用'}`
-                        : '关键词'}
-                    </Badge>
-                  </Td>
-                  <Td className="text-[12px] text-muted-foreground tabular-nums">
-                    {formatBytes(k.totalBytes)}
-                  </Td>
-                  <Td>
-                    <Switch
-                      checked={k.enabled}
-                      aria-label={`启用 ${k.name}`}
-                      onCheckedChange={() => toggle.mutate(k)}
-                    />
-                  </Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(k.updatedAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => setOpen(k)}>
-                        <FileText />
-                        文档
-                      </Button>
-                      <Menu>
-                        <MenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label={`${k.name} 操作`}>
-                            <MoreHorizontal />
-                          </Button>
-                        </MenuTrigger>
-                        <MenuContent>
-                          <MenuItem onSelect={() => setEditing(k)}>
-                            <Pencil />
-                            编辑信息
-                          </MenuItem>
-                          <MenuSeparator />
-                          <MenuItem destructive onSelect={() => setDeleting(k)}>
-                            <Trash2 />
-                            删除
-                          </MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+        {q.data && (
+          <DataCrudTable<KnowledgeBase>
+            rows={rows}
+            rowKey="id"
+            columns={columns}
+            actions={actions}
+            actionOverflow={1}
+            onActionError={(e) => notify.error(errorText(e))}
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            searchPlaceholder="搜索名称或描述"
+            primaryActions={
+              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+                新建知识库
+              </Button>
+            }
+            empty={q.data.length ? '没有匹配的知识库' : '还没有知识库'}
+          />
         )}
       </PageBody>
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        {editing !== undefined && <KnowledgeEditor base={editing} onDone={() => setEditing(undefined)} />}
-      </Dialog>
-      <Dialog open={!!current} onOpenChange={(o) => !o && setOpen(undefined)}>
-        {current && <DocumentsSheet base={current} />}
-      </Dialog>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
-        title={`删除知识库「${deleting?.name}」？`}
-        description="文档会一并删除，已绑定的 Agent 自动解除绑定。"
-        onConfirm={() => remove.mutateAsync(deleting!)}
+      <KnowledgeEditor
+        key={editing === undefined ? 'closed' : (editing?.id ?? 'new')}
+        open={editing !== undefined}
+        base={editing ?? null}
+        onDone={() => setEditing(undefined)}
       />
+      <Drawer open={!!current} size="medium" title={current?.name ?? ''} onClose={() => setOpen(undefined)}>
+        {current && <DocumentsSheet base={current} />}
+      </Drawer>
+      <Dialog
+        visible={!!deleting}
+        okType="danger"
+        title={`删除知识库「${deleting?.name}」？`}
+        onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
+        onClose={() => setDeleting(undefined)}
+      >
+        文档会一并删除，已绑定的 Agent 自动解除绑定。
+      </Dialog>
     </Page>
   );
 }
 
-function KnowledgeEditor({ base, onDone }: { base: KnowledgeBase | null; onDone: () => void }) {
+function KnowledgeEditor({
+  open,
+  base,
+  onDone,
+}: {
+  open: boolean;
+  base: KnowledgeBase | null;
+  onDone: () => void;
+}) {
   const { client } = useStudio();
   const providers = useProviders();
-  const form = useForm<KnowledgeInput>({
-    resolver: zodResolver(knowledgeInputSchema),
-    defaultValues: base ? toInput(base) : { name: '', description: '', enabled: true, embeddingModel: null },
-  });
   const save = useAction(
     (v: KnowledgeInput) => (base ? client.knowledge.update(base.id, v) : client.knowledge.create(v)),
-    {
-      invalidate: [keys.knowledge],
-      success: base ? '已保存' : '已创建知识库',
-    },
+    { invalidate: [keys.knowledge], success: base ? '已保存' : '已创建知识库' },
   );
   return (
-    <DialogContent
-      size="sm"
+    <FormDialog<KnowledgeInput>
+      visible={open}
       title={base ? '编辑知识库' : '新建知识库'}
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then(onDone))}
-          >
-            保存
-          </Button>
-        </>
-      }
+      initValues={base ? toInput(base) : blank}
+      onClose={onDone}
+      onSubmit={(values) => {
+        const parsed = knowledgeInputSchema.parse({
+          ...blank,
+          ...values,
+          embeddingModel: values.embeddingModel ?? null,
+        });
+        // useAction already toasts the error; false keeps the dialog open. / 错误已提示，返回 false 保持打开。
+        return save.mutateAsync(parsed).catch(() => false);
+      }}
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <Field label="名称" htmlFor="k-name" required error={form.formState.errors.name?.message}>
-          <Input id="k-name" {...form.register('name')} />
-        </Field>
-        <Field label="描述" htmlFor="k-desc">
-          <Textarea id="k-desc" rows={3} {...form.register('description')} />
-        </Field>
-        <Field
-          label="向量模型"
-          hint="选择后检索为语义向量 + 关键词混合；不选则只按关键词检索。同一 Agent 绑定的知识库须使用同一个向量模型。"
-        >
-          <Controller
-            control={form.control}
-            name="embeddingModel"
-            render={({ field }) => (
-              <Combobox
-                aria-label="向量模型"
-                value={field.value}
-                onChange={field.onChange}
-                groups={modelGroups(providers.data ?? [], 'embedding')}
-                placeholder="不使用（仅关键词）"
-                empty="没有向量模型，先在「模型」里把模型类型设为「向量」"
-              />
-            )}
-          />
-        </Field>
-        <label className="flex items-center gap-3 text-sm">
-          <Controller
-            control={form.control}
-            name="enabled"
-            render={({ field }) => (
-              <Switch aria-label="启用" checked={field.value} onCheckedChange={field.onChange} />
-            )}
-          />
-          启用
-        </label>
-      </form>
-    </DialogContent>
+      <Form.Input field="name" label="名称" aria-label="名称" required validate={nameError} />
+      <Form.TextArea field="description" label="描述" aria-label="描述" rows={3} />
+      <FormCombobox
+        field="embeddingModel"
+        label="向量模型"
+        aria-label="向量模型"
+        extraText="选择后检索为语义向量 + 关键词混合；不选则只按关键词检索。同一 Agent 绑定的知识库须使用同一个向量模型。"
+        groups={modelGroups(providers.data ?? [], 'embedding')}
+        placeholder="不使用（仅关键词）"
+        empty="没有向量模型，先在「模型」里把模型类型设为「向量」"
+      />
+      <Form.Switch field="enabled" label="启用" aria-label="启用" />
+    </FormDialog>
   );
 }
 
@@ -288,109 +270,123 @@ function DocumentsSheet({ base }: { base: KnowledgeBase }) {
     invalidate: [keys.documents(base.id), keys.knowledge],
   });
   const [writing, setWriting] = React.useState(false);
-  const dz = useDropzone({
-    accept: ACCEPT,
-    multiple: true,
-    maxSize: 20 * 1024 * 1024,
-    onDrop: async (files) => {
-      for (const f of files) await upload.mutateAsync(f).catch(() => {});
-    },
-  });
+  const zone = React.useRef<HTMLDivElement>(null);
+  // Semi Upload has no prop for the file input's name. / Semi Upload 不支持给文件输入框命名。
+  React.useEffect(() => {
+    zone.current?.querySelector('input[type=file]')?.setAttribute('aria-label', '上传文档');
+  }, []);
+  // Upload one by one, as before; failures are toasted by useAction. / 逐个上传，失败由 useAction 提示。
+  const onFiles = async (files: File[]) => {
+    for (const f of files.filter(accepted)) await upload.mutateAsync(f).catch(() => {});
+  };
   return (
-    <SheetContent width="max-w-2xl" title={base.name} description={base.description || '管理知识库中的文档'}>
-      <div className="flex flex-col gap-4">
-        <div
-          {...dz.getRootProps({
-            className: cn(
-              'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors hover:border-primary/60 hover:bg-muted/40',
-              dz.isDragActive && 'border-primary bg-accent/40',
-            ),
-          })}
-        >
-          <input {...dz.getInputProps({ 'aria-label': '上传文档' })} />
-          <UploadCloud className="size-7 text-muted-foreground" />
-          <p className="text-sm font-medium">{upload.isPending ? '正在上传…' : '拖入文件，或点击选择'}</p>
-          <p className="text-xs text-muted-foreground">支持 md、txt、pdf、json、yaml 等，单个不超过 20 MB</p>
-        </div>
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium">文档（{docs.data?.length ?? 0}）</h3>
-          <Button variant="outline" size="sm" onClick={() => setWriting(true)}>
-            <FilePlus2 />
-            粘贴文本
-          </Button>
-        </div>
-        <LoadState loading={docs.isLoading} error={docs.error} />
-        {docs.data?.length === 0 && (
-          <p className="py-6 text-center text-sm text-muted-foreground">还没有文档</p>
-        )}
-        <ul className="flex flex-col divide-y rounded-lg border empty:hidden">
-          {docs.data?.map((d) => (
-            <li key={d.id} className="flex items-center gap-3 px-3 py-2">
-              <FileText className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{d.title}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {formatBytes(d.size)} · {formatTime(d.createdAt)}
-                </span>
-              </span>
-              <Button variant="ghost" size="icon-sm" asChild>
-                <a href={client.knowledge.documentUrl(base.id, d.id)} download aria-label={`下载 ${d.title}`}>
-                  <Download />
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`删除 ${d.title}`}
-                onClick={() => remove.mutate(d.id)}
-              >
-                <Trash2 />
-              </Button>
-            </li>
-          ))}
-        </ul>
+    <div className="axc-knowledge-docs">
+      <Typography.Text type="tertiary">{base.description || '管理知识库中的文档'}</Typography.Text>
+      <div ref={zone}>
+        <Upload
+          draggable
+          multiple
+          accept={ACCEPT}
+          action=""
+          uploadTrigger="custom"
+          showUploadList={false}
+          onFileChange={(files) => void onFiles(files)}
+          dragIcon={<IconUpload size="extra-large" />}
+          dragMainText={upload.isPending ? '正在上传…' : '拖入文件，或点击选择'}
+          dragSubText="支持 md、txt、pdf、json、yaml 等，单个不超过 20 MB"
+        />
       </div>
-      <Dialog open={writing} onOpenChange={setWriting}>
-        {writing && <TextDocument baseId={base.id} onDone={() => setWriting(false)} />}
-      </Dialog>
-    </SheetContent>
+      <div className="axc-knowledge-docs-head">
+        <Typography.Title heading={6}>文档（{docs.data?.length ?? 0}）</Typography.Title>
+        <Button icon={<IconPlus />} size="small" onClick={() => setWriting(true)}>
+          粘贴文本
+        </Button>
+      </div>
+      <LoadState loading={docs.isLoading} error={docs.error} />
+      {docs.data?.length === 0 && (
+        <Typography.Text type="tertiary" className="axc-knowledge-empty">
+          还没有文档
+        </Typography.Text>
+      )}
+      {!!docs.data?.length && (
+        <List
+          bordered
+          dataSource={docs.data}
+          renderItem={(d) => (
+            <List.Item
+              key={d.id}
+              header={<IconFile />}
+              main={
+                <div className="axc-knowledge-doc">
+                  <Typography.Text ellipsis>{d.title}</Typography.Text>
+                  <Typography.Text type="tertiary" size="small">
+                    {formatBytes(d.size)} · {formatTime(d.createdAt)}
+                  </Typography.Text>
+                </div>
+              }
+              extra={
+                <>
+                  <a
+                    className="axc-knowledge-icon"
+                    href={client.knowledge.documentUrl(base.id, d.id)}
+                    download
+                    aria-label={`下载 ${d.title}`}
+                  >
+                    <IconDownload />
+                  </a>
+                  <Button
+                    theme="borderless"
+                    type="tertiary"
+                    size="small"
+                    icon={<IconDelete />}
+                    aria-label={`删除 ${d.title}`}
+                    onClick={() => remove.mutate(d.id)}
+                  />
+                </>
+              }
+            />
+          )}
+        />
+      )}
+      <TextDocument baseId={base.id} open={writing} onDone={() => setWriting(false)} />
+    </div>
   );
 }
-function TextDocument({ baseId, onDone }: { baseId: string; onDone: () => void }) {
+
+function TextDocument({ baseId, open, onDone }: { baseId: string; open: boolean; onDone: () => void }) {
   const { client } = useStudio();
   const [title, setTitle] = React.useState('');
   const [content, setContent] = React.useState('');
+  React.useEffect(() => {
+    if (open) {
+      setTitle('');
+      setContent('');
+    }
+  }, [open]);
   const add = useAction(() => client.knowledge.addText(baseId, { title: title.trim(), content }), {
     invalidate: [keys.documents(baseId), keys.knowledge],
     success: '已添加文档',
   });
   return (
-    <DialogContent
-      size="lg"
+    <Dialog
+      visible={open}
+      width="large"
       title="粘贴文本文档"
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            disabled={!title.trim() || !content.trim()}
-            loading={add.isPending}
-            onClick={() => add.mutateAsync(undefined).then(onDone)}
-          >
-            添加
-          </Button>
-        </>
-      }
+      okText="添加"
+      okDisabled={!title.trim() || !content.trim()}
+      onOk={() => add.mutateAsync(undefined).catch(() => false)}
+      onClose={onDone}
     >
-      <div className="flex flex-col gap-4">
-        <Field label="标题" htmlFor="d-title" required>
-          <Input id="d-title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <Field label="内容（Markdown）" htmlFor="d-content" required>
-          <Textarea id="d-content" rows={14} value={content} onChange={(e) => setContent(e.target.value)} />
-        </Field>
+      <div className="axc-knowledge-text">
+        <label className="axc-knowledge-label axc-knowledge-required" htmlFor="d-title">
+          标题
+        </label>
+        <Input id="d-title" value={title} onChange={setTitle} />
+        <label className="axc-knowledge-label axc-knowledge-required" htmlFor="d-content">
+          内容（Markdown）
+        </label>
+        <TextArea id="d-content" rows={14} value={content} onChange={setContent} />
       </div>
-    </DialogContent>
+    </Dialog>
   );
 }

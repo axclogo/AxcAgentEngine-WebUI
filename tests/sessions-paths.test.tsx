@@ -3,8 +3,7 @@ import { render, screen, fireEvent, waitFor, within, act } from '@testing-librar
 import { AgentEditor, ArchiveManager, Workbench, type Prompt } from '../src/index';
 import type { MessagePart } from '../src/core';
 import { blankAgent } from '../src/studio/agents';
-import { Dialog } from '../src/ui/overlay';
-import { fixtureHost, snapshot, message, studio, clickMenu } from './fixtures';
+import { fixtureHost, snapshot, message, studio } from './fixtures';
 
 const now = '2026-01-01T00:00:00Z';
 const caps = (extra: Record<string, boolean>) => ({ ...snapshot().meta.capabilities, ...extra });
@@ -21,9 +20,14 @@ const tool = (id: string, title: string, text: string, status = 'completed'): Me
   status,
 });
 async function openA(host: ReturnType<typeof fixtureHost>['host']) {
+  // ChatThread's virtual list needs sizes in jsdom. / ChatThread 的虚拟列表在 jsdom 中需要尺寸。
+  const { installGeometry } = await import('./geometry');
+  const { onTestFinished } = await import('vitest');
+  const geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+  onTestFinished(() => geometry.restore());
   render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host) });
   fireEvent.click(await screen.findByText('a'));
-  await screen.findByLabelText('消息');
+  await screen.findByPlaceholderText('输入消息');
 }
 
 it('session tool cards cover every outcome and the running state', async () => {
@@ -92,7 +96,7 @@ it('dispatched messages, plain notices and their jump links', async () => {
   expect(screen.getByText(/自动唤醒已达上限（0\/—）/)).toBeTruthy();
   const card = screen.getByRole('region', { name: '后台会话通知' });
   expect(card.getAttribute('data-notice-held')).toBeNull();
-  fireEvent.click(within(card).getByRole('button', { name: '打开会话' }));
+  fireEvent.click(within(card).getByRole('button', { name: /打开会话/ }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'b' })).toBeTruthy());
 });
 
@@ -159,8 +163,8 @@ it('conversation info shows dispatch origin and every grant state', async () => 
     return answer as { grants: typeof grants };
   });
   await openA(host);
-  act(() => clickMenu('会话操作'));
-  fireEvent.click(await screen.findByRole('menuitem', { name: '会话信息' }));
+  act(() => fireEvent.click(screen.getByRole('button', { name: '会话操作' })));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /会话信息/ }));
   const list = await screen.findByRole('region', { name: '会话授权' });
   expect(await within(list).findByText('（超时未选择）')).toBeTruthy();
   expect(within(list).getByText('拒绝读取')).toBeTruthy();
@@ -181,12 +185,10 @@ it('the edit dialog can be cancelled', async () => {
     messages: [user('1', '第一轮', { startsRun: true, rewindable: true, runId: 'r1' })],
   }));
   await openA(host);
-  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+  await screen.findByLabelText('编辑消息');
   fireEvent.click(await screen.findByRole('button', { name: '取消' }));
-  await waitFor(() => expect(screen.queryByLabelText('编辑内容')).toBeNull());
-  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-  fireEvent.keyDown(await screen.findByLabelText('编辑内容'), { key: 'Escape' });
-  await waitFor(() => expect(screen.queryByLabelText('编辑内容')).toBeNull());
+  await waitFor(() => expect(screen.queryByLabelText('编辑消息')).toBeNull());
   expect(host.command).not.toHaveBeenCalled();
 });
 
@@ -204,14 +206,9 @@ it('session settings without catalog defaults, empty inputs and removed grants',
     mcp: { list: vi.fn(async () => []) },
     validateAgent: vi.fn(async () => ({ ok: true, errors: [], yaml: '' })),
   };
-  render(
-    <Dialog open>
-      <AgentEditor initial={blankAgent} onDone={vi.fn()} />
-    </Dialog>,
-    { wrapper: studio(c as never) },
-  );
+  render(<AgentEditor initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '长任务' } });
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '运行参数' }));
+  fireEvent.click(screen.getByRole('tab', { name: '运行参数' }));
   fireEvent.click(await screen.findByRole('switch', { name: '允许操作其他会话' }));
   expect((screen.getByLabelText('同时运行的派发会话') as HTMLInputElement).value).toBe('');
   fireEvent.change(screen.getByLabelText('自动唤醒上限'), { target: { value: '' } });
@@ -253,7 +250,7 @@ it('the approval menu shows the mode and switches it', async () => {
     },
   }));
   await openA(host);
-  act(() => clickMenu('审批方式：自动审批'));
+  act(() => fireEvent.click(screen.getByRole('button', { name: '审批方式：自动审批' })));
   expect(await screen.findByText('只在可能不安全的操作前问你')).toBeTruthy();
   expect(screen.getByLabelText('当前')).toBeTruthy();
   fireEvent.click(screen.getByRole('menuitem', { name: /完全访问/ }));
@@ -276,7 +273,9 @@ it('full access is highlighted in the composer', async () => {
     },
   }));
   await openA(host);
-  expect(screen.getByRole('button', { name: '审批方式：完全访问' }).className).toContain('text-orange-600');
+  expect(screen.getByRole('button', { name: '审批方式：完全访问' }).className).toContain(
+    'semi-button-warning',
+  );
 });
 
 it('a summary whose model was removed shows the model reference', async () => {
@@ -373,7 +372,7 @@ it('extract a summary: choose a model, edit the prompt, stream, copy, then read 
   Object.assign(navigator, { clipboard: { writeText: write } });
   fireEvent.click(within(result).getByRole('button', { name: '复制摘要' }));
   await waitFor(() => expect(write).toHaveBeenCalledWith('## 目标\n结论'));
-  fireEvent.keyDown(result, { key: 'Escape' });
+  fireEvent.keyDown(result, { key: 'Escape', keyCode: 27 });
   await waitFor(() =>
     expect((screen.getByRole('button', { name: '摘要 会话 e' }) as HTMLButtonElement).disabled).toBe(false),
   );
@@ -381,7 +380,7 @@ it('extract a summary: choose a model, edit the prompt, stream, copy, then read 
   const view = await screen.findByRole('region', { name: '摘要内容' });
   expect(within(view).getByText('最终摘要')).toBeTruthy();
   expect(screen.getByText(/DeepSeek \/ flash/)).toBeTruthy();
-  fireEvent.keyDown(view, { key: 'Escape' });
+  fireEvent.keyDown(view, { key: 'Escape', keyCode: 27 });
   await waitFor(() => expect(screen.queryByRole('region', { name: '摘要内容' })).toBeNull());
 });
 
@@ -406,13 +405,14 @@ it('a failed extraction shows its reason; a closed dialog drops a late failure',
   fireEvent.click(await screen.findByRole('button', { name: '提取摘要 会话 e' }));
   expect(((await screen.findByLabelText('提示词')) as HTMLTextAreaElement).value).toBe('旧提示词');
   fireEvent.click(screen.getByRole('button', { name: /提取$/ }));
-  expect((await screen.findByRole('alert')).textContent).toBe('模型不可用');
+  // Toasts also use role=alert, so look for the inline error by its text. / 提示框同为 alert，按文字查找。
+  expect((await screen.findByText('模型不可用')).getAttribute('role')).toBe('alert');
   fireEvent.click(screen.getByRole('button', { name: /提取$/ }));
   await screen.findByRole('button', { name: /提取中/ });
-  fireEvent.keyDown(screen.getByLabelText('提示词'), { key: 'Escape' });
+  fireEvent.keyDown(screen.getByLabelText('提示词'), { key: 'Escape', keyCode: 27 });
   await waitFor(() => expect(screen.queryByLabelText('提示词')).toBeNull());
   reject(new Error('late'));
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText('late')).toBeNull();
 });
 
 it('tool calls and progress show Chinese names; unknown tools keep their own', async () => {
@@ -433,13 +433,10 @@ it('tool calls and progress show Chinese names; unknown tools keep their own', a
     ],
   }));
   await openA(host);
-  const known = await within(document.querySelector('[data-part-id="k"]') as HTMLElement).findByText(
-    '列出智能体',
-  );
-  expect(known.getAttribute('title')).toBe('agent_list');
-  expect(
-    within(document.querySelector('[data-part-id="m"]') as HTMLElement).getByText('mcp_weather'),
-  ).toBeTruthy();
+  // Consecutive tool calls form one collapsed group. / 连续的工具调用合并为一个折叠组。
+  fireEvent.click(await screen.findByText('调用 2 个工具'));
+  expect(await screen.findByText('列出智能体')).toBeTruthy();
+  expect(screen.getByText('mcp_weather')).toBeTruthy();
   fireEvent.click(screen.getByText('执行进度'));
   expect(await screen.findByText('检索知识库')).toBeTruthy();
 });

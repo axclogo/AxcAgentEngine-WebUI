@@ -4,7 +4,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
-from axc_agent_engine import Checkpoint
+from axc_agent_engine.host import Checkpoint, CheckpointStatus
 from server.app import create_app
 from server.routers.resources import detail
 from server.services.resources import HostService
@@ -30,16 +30,16 @@ async def test_storage_keeps_scopes_and_runs_independent(tmp_path):
         await messages.clear('a')
         assert len(db.items('history')) == 1
         assert (await messages.load('b', '1'))[0]['content'] == 'B'
-        for cp in [Checkpoint(run_id='one', sequence=2, status='completed'),
+        for cp in [Checkpoint(run_id='one', sequence=2, status=CheckpointStatus.COMPLETED),
                    Checkpoint(run_id='two', kind='step'),
                    Checkpoint(run_id='one', sequence=1)]:
-            await checkpoints.save(cp)
-        assert (await checkpoints.latest('one')).sequence == 2
+            await checkpoints.save_checkpoint(cp)
+        assert (await checkpoints.find_latest_checkpoint('one')).sequence == 2
         assert set(await checkpoints.list_runs()) == {'one', 'two'}
         assert await checkpoints.list_runs(status='completed', kind='round') == ['one']
         assert await checkpoints.list_runs(kind='step') == ['two']
         await checkpoints.delete_run('one')
-        assert await checkpoints.latest('one') is None
+        assert await checkpoints.find_latest_checkpoint('one') is None
         assert await checkpoints.list_runs() == ['two']
     finally:
         db.close()

@@ -1,11 +1,10 @@
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Toaster } from 'sonner';
+import { ConfigProvider, LocaleProvider } from '@douyinfe/semi-ui';
+import zh_CN from '@douyinfe/semi-ui/lib/es/locale/source/zh_CN';
 import type { StudioClient } from './client';
 import type { LinkProps } from './markdown';
 import type { Message } from './core';
-import { PortalContext, TooltipProvider } from './ui/overlay';
-import { cn } from './lib/utils';
 
 export type Theme = 'light' | 'dark' | 'system';
 export interface StudioConfig {
@@ -45,8 +44,8 @@ export interface StudioProviderProps extends StudioConfig {
   children: React.ReactNode;
 }
 /**
- * Root of every SDK surface: scopes styles (.axc-root), theme, portals, data cache and toasts.
- * 所有 SDK 界面的根：样式作用域、主题、浮层容器、数据缓存与通知。
+ * Root of every SDK surface: theme, Semi locale and popup container, data cache.
+ * 所有 SDK 界面的根：主题、Semi 语言与浮层容器、数据缓存。
  */
 export function StudioProvider({
   client,
@@ -65,30 +64,31 @@ export function StudioProvider({
         defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } },
       }),
   );
-  const [portal, setPortal] = React.useState<HTMLDivElement | null>(null);
   const resolved = useResolvedTheme(theme);
+  const root = React.useRef<HTMLDivElement>(null);
+  // Semi popups render inside the root so embedded surfaces keep them within the host layout.
+  // Semi 浮层渲染在根节点内，嵌入时不脱离宿主布局。
+  const popupContainer = React.useCallback(() => root.current ?? document.body, []);
+  // Semi UI reads dark mode from <body theme-mode>; it follows the studio theme. / Semi 暗色读取 body 属性，跟随工作台主题。
+  React.useEffect(() => {
+    if (resolved === 'dark') document.body.setAttribute('theme-mode', 'dark');
+    else document.body.removeAttribute('theme-mode');
+  }, [resolved]);
   const config = React.useMemo(() => ({ client, Link, renderMessage }), [client, Link, renderMessage]);
   return (
     <div
-      className={cn('axc-root', resolved === 'dark' && 'dark', className)}
+      ref={root}
+      className={className ? `axc-root ${className}` : 'axc-root'}
       style={style}
       data-theme={resolved}
     >
       <QueryClientProvider client={qc}>
         <StudioContext.Provider value={config}>
-          <PortalContext.Provider value={portal}>
-            <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
-          </PortalContext.Provider>
+          <ConfigProvider getPopupContainer={popupContainer}>
+            <LocaleProvider locale={zh_CN}>{children}</LocaleProvider>
+          </ConfigProvider>
         </StudioContext.Provider>
       </QueryClientProvider>
-      <div ref={setPortal} className="contents" />
-      <Toaster
-        theme={resolved}
-        position="top-center"
-        richColors
-        closeButton
-        toastOptions={{ style: { fontFamily: 'inherit' } }}
-      />
     </div>
   );
 }

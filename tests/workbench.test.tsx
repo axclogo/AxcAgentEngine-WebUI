@@ -1,29 +1,45 @@
-import { it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { Workbench } from '../src/index';
-import { fixtureHost, snapshot, deferred, message, studio, clickMenu } from './fixtures';
+import { fixtureHost, snapshot, deferred, message, studio } from './fixtures';
+import { installGeometry, type Geometry } from './geometry';
 import type { Attachment } from '../src/core';
+let geometry: Geometry;
+beforeEach(() => {
+  geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+});
+afterEach(() => geometry.restore());
+// jsdom lacks object URLs used by composer image previews. / jsdom 没有输入框图片预览用的 object URL。
+URL.createObjectURL ??= () => 'blob:preview';
+URL.revokeObjectURL ??= () => {};
+const input = () => screen.getByPlaceholderText('输入消息') as HTMLTextAreaElement;
+const openMenu = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+/** Send through a mode of the split send button's menu. / 通过发送按钮的更多菜单选择发送方式。 */
+async function sendVia(mode: string) {
+  fireEvent.click(screen.getByRole('button', { name: '更多发送方式' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: mode }));
+}
 async function open(host: ReturnType<typeof fixtureHost>['host']) {
   const view = render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host) });
   fireEvent.click(await screen.findByText('a'));
-  await screen.findByLabelText('消息');
+  await screen.findByPlaceholderText('输入消息');
   return view;
 }
 it('IME Enter never sends, ordinary send submits once and errors restore draft', async () => {
   const { host } = fixtureHost();
   await open(host);
-  const input = screen.getByLabelText('消息');
-  fireEvent.change(input, { target: { value: '中文组词' } });
-  fireEvent.compositionStart(input);
-  fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true });
+  const box = input();
+  fireEvent.change(box, { target: { value: '中文组词' } });
+  fireEvent.compositionStart(box);
+  fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true });
   expect(host.command).not.toHaveBeenCalled();
-  fireEvent.compositionEnd(input);
+  fireEvent.compositionEnd(box);
   host.command = vi.fn(async () => {
     throw new Error('发送被拒绝');
   });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await screen.findByText('发送被拒绝');
-  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe('中文组词'));
+  await waitFor(() => expect(box.value).toBe('中文组词'));
   expect(host.command).toHaveBeenCalledTimes(1);
   const first = vi.mocked(host.command).mock.calls[0][1];
   host.command = vi.fn(async () => ({}));
@@ -50,9 +66,8 @@ it('live insertion submits immediately without an optimistic duplicate or local 
     queue: [{ id: 'q', order: 1, text: '请求一', status: 'pending' as const, mode: 'queue' as const }],
   }));
   await open(host);
-  fireEvent.change(screen.getByLabelText('发送方式'), { target: { value: 'insert' } });
-  fireEvent.change(screen.getByLabelText('消息'), { target: { value: '插话一' } });
-  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  fireEvent.change(input(), { target: { value: '插话一' } });
+  await sendVia('立即插话');
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),
@@ -66,7 +81,10 @@ it('live insertion submits immediately without an optimistic duplicate or local 
       .receive({ seq: 3, kind: 'message', value: { ...message('2', '插话一', '你'), role: 'user' } }),
   );
   expect(screen.getAllByText('插话一')).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: '取消请求 请求一' }));
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  const row = (await screen.findAllByText('请求一')).at(-1)!.closest('.axc-chat-queue-row') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: '删除' }));
+  fireEvent.click(await screen.findByText('确定'));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: 'q' }),
   );
@@ -76,13 +94,13 @@ it('slow old send cannot clear another session draft', async () => {
   const pending = deferred<{}>();
   host.command = vi.fn(() => pending.promise);
   await open(host);
-  fireEvent.change(screen.getByLabelText('消息'), { target: { value: 'A' } });
+  fireEvent.change(input(), { target: { value: 'A' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   fireEvent.click(screen.getByText('b'));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'b' })).toBeTruthy());
-  fireEvent.change(screen.getByLabelText('消息'), { target: { value: 'B 草稿' } });
+  fireEvent.change(input(), { target: { value: 'B 草稿' } });
   await act(async () => pending.resolve({}));
-  expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe('B 草稿');
+  expect(input().value).toBe('B 草稿');
 });
 it('attachment upload failure, cancellation and retry retain the same composer', async () => {
   const { host } = fixtureHost();
@@ -95,19 +113,19 @@ it('attachment upload failure, cancellation and retry retain the same composer',
   });
   await open(host);
   const file = new File(['x'], 'image.png', { type: 'image/png' });
-  fireEvent.paste(screen.getByLabelText('消息'), { clipboardData: { files: [file], getData: () => '' } });
-  await screen.findByText('image.png');
-  fireEvent.change(screen.getByLabelText('消息'), { target: { value: '图片' } });
+  fireEvent.paste(input(), { clipboardData: { files: [file], getData: () => '' } });
+  await screen.findByText(/image\.png/);
+  fireEvent.change(input(), { target: { value: '图片' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await screen.findByText('上传失败');
   expect(host.command).not.toHaveBeenCalled();
-  await screen.findByText('image.png');
+  await screen.findByText(/image\.png/);
   const pending = deferred<Attachment>();
   host.upload = vi.fn(() => pending.promise);
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await screen.findByText('取消上传');
   fireEvent.click(screen.getByText('取消上传'));
-  await screen.findByText('image.png');
+  await screen.findByText(/image\.png/);
   await act(async () =>
     pending.resolve({ id: 'asset', name: 'image.png', url: '/asset', contentType: 'image/png' }),
   );
@@ -139,7 +157,7 @@ it('topic switches discard slow list and old subscriptions; workshop source is r
   }));
   fireEvent.click(screen.getByText('b'));
   await screen.findByText('请回来源页继续对话。');
-  expect((screen.getByLabelText('消息') as HTMLTextAreaElement).disabled).toBe(true);
+  expect(input().disabled).toBe(true);
 });
 
 it('agent picker switches agents; failed creation stays actionable', async () => {
@@ -207,7 +225,7 @@ it('progress and stable message parts update; fork navigates to host ID, stop/re
   fireEvent.click(screen.getByText('工具调用'));
   expect(await screen.findByText('工具结果')).toBeTruthy();
   expect(await screen.findByText('正文')).toBeTruthy();
-  const node = document.querySelector('[data-part-id=p]');
+  const node = document.querySelector('[data-message-id="1"]');
   act(() =>
     subscriptions.get('a')!.receive({
       seq: 4,
@@ -218,7 +236,8 @@ it('progress and stable message parts update; fork navigates to host ID, stop/re
       },
     }),
   );
-  expect(document.querySelector('[data-part-id=p]')).toBe(node);
+  expect(await screen.findByText('更新正文')).toBeTruthy();
+  expect(document.querySelector('[data-message-id="1"]')).toBe(node);
   fireEvent.click(screen.getByText('停止运行'));
   await waitFor(() => expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'stop' }));
   fireEvent.click(screen.getByText('恢复运行'));
@@ -226,14 +245,14 @@ it('progress and stable message parts update; fork navigates to host ID, stop/re
   host.command = vi.fn(async () => ({
     resource: { kind: 'conversation' as const, scope: { key: 'x' }, id: 'child' },
   }));
-  clickMenu('会话操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '开分支…' }));
+  openMenu('会话操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: /开分支…/ }));
   fireEvent.click(await screen.findByRole('button', { name: '运行过程中的保存点 1' }));
   await screen.findByRole('heading', { name: 'child' });
   host.command = vi.fn(async () => ({}));
-  clickMenu('会话操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '删除会话' }));
-  fireEvent.click(await screen.findByRole('button', { name: '删除会话' }));
+  openMenu('会话操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: /删除会话/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
   await screen.findByText('从一个问题开始');
 });
 it('source navigation and custom domain rendering stay in host', async () => {
@@ -271,17 +290,17 @@ it('enqueue and priority are host commands, and a pending fork cannot navigate a
   }));
   await open(host);
   for (const mode of ['enqueue', 'priority']) {
-    fireEvent.change(screen.getByLabelText('发送方式'), { target: { value: mode } });
-    fireEvent.change(screen.getByLabelText('消息'), { target: { value: mode } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    fireEvent.change(input(), { target: { value: mode } });
+    if (mode === 'enqueue') fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+    else await sendVia('排到队首');
     await waitFor(() =>
       expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode })),
     );
   }
   const pending = deferred<{ resource: { kind: 'conversation'; scope: { key: string }; id: string } }>();
   host.command = vi.fn(() => pending.promise);
-  clickMenu('会话操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '开分支…' }));
+  openMenu('会话操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: /开分支…/ }));
   fireEvent.click(await screen.findByRole('button', { name: '运行过程中的保存点 1' }));
   fireEvent.click(await screen.findByText('b'));
   await screen.findByRole('heading', { name: 'b' });
@@ -296,16 +315,16 @@ it('sending by click restores the message input focus after the request complete
   const pending = deferred<{}>();
   host.command = vi.fn(() => pending.promise);
   await open(host);
-  const input = screen.getByLabelText('消息') as HTMLTextAreaElement;
-  fireEvent.change(input, { target: { value: '连续任务' } });
+  const box = input();
+  fireEvent.change(box, { target: { value: '连续任务' } });
   const send = screen.getByRole('button', { name: '发送' });
   send.focus();
   fireEvent.click(send);
   await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
-  expect(document.activeElement).not.toBe(input);
+  expect(document.activeElement).not.toBe(box);
   await act(async () => pending.resolve({}));
-  await waitFor(() => expect(document.activeElement).toBe(input));
-  expect(input.value).toBe('');
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  expect(box.value).toBe('');
 });
 
 it('tool cards display the name returned by the plugin catalog', async () => {

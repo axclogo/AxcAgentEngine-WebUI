@@ -1,5 +1,7 @@
-// @axc/agent-workbench — Agent Studio SDK.
+// @axclogo/agent-workbench — Agent Studio SDK.
 // Full app: <AgentStudio client={createHttpClient()} />. Single surfaces: wrap in <StudioProvider>.
+// SDK stylesheet; tsup extracts it with every component's CSS into dist/index.css. / 样式随组件 CSS 一起输出到 dist/index.css。
+import './styles.css';
 export { AgentStudio } from './studio';
 export type { AgentStudioProps, SectionId } from './studio';
 export { StudioProvider, useStudio } from './provider';
@@ -46,7 +48,3 @@ export type {
   SimulationDefinition,
   Mode,
 } from './core';
-
-export { TaskManager } from './studio/tasks';
-export { createTaskClient, TaskRequestError } from './tasks';
-export type { TaskClient, ProjectTask, ProjectEvent, TaskStatus } from './tasks';

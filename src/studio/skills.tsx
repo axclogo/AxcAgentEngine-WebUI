@@ -1,52 +1,32 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { MoreHorizontal, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
-import { useStudio } from '../provider';
-import { skillInputSchema, type Skill, type SkillInput } from './schema';
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import {
-  Badge,
   Button,
   Empty,
-  Field,
-  Input,
+  Form,
+  Space,
   Switch,
-  TagInput,
-  Textarea,
-  Table,
-  THead,
-  TBody,
-  Tr,
-  Th,
-  Td,
-} from '../ui/primitives';
-import {
-  Confirm,
-  Dialog,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  SheetContent,
+  TabPane,
   Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '../ui/overlay';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  SearchBox,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  matches,
-} from './page';
+  Tag,
+  Typography,
+  Upload,
+} from '@douyinfe/semi-ui';
+import type { FormApi } from '@douyinfe/semi-ui/lib/es/form/interface';
+import { IconDelete, IconEdit, IconPlus, IconStar, IconUpload } from '@douyinfe/semi-icons';
+import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { Drawer } from '@axclogo/uikit/drawer';
+import { Dialog, notify } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/list/styles.css';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
+import { useStudio } from '../provider';
+import { skillInputSchema, type Skill, type SkillInput } from './schema';
+import { Page, PageBody, PageHeader, LoadState, keys, formatTime, matches } from './page';
 import { Markdown } from '../markdown';
+import { errorText } from '../state';
+import './skills.css';
 
 const blank: SkillInput = {
   name: '',
@@ -58,252 +38,270 @@ const blank: SkillInput = {
 };
 const toInput = ({ id: _i, createdAt: _c, updatedAt: _u, ...rest }: Skill): SkillInput => rest;
 
+/** Mutation that refreshes skill data and reports through UIKit toasts. / 刷新技能数据并以 UIKit 提示反馈。 */
+function useSkillAction<V, R>(
+  fn: (v: V) => Promise<R>,
+  invalidate: QueryKey[],
+  success?: string | ((r: R) => string),
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (r) => {
+      for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
+      if (success) notify.success(typeof success === 'function' ? success(r) : success);
+    },
+    onError: (e) => notify.error(errorText(e)),
+  });
+}
+
 export function SkillManager() {
   const { client } = useStudio();
   const q = useQuery({ queryKey: keys.skills, queryFn: ({ signal }) => client.skills.list(signal) });
   const [keyword, setKeyword] = React.useState('');
-  const [editing, setEditing] = React.useState<Skill | null | undefined>();
+  const [editor, setEditor] = React.useState<{ open: boolean; skill: Skill | null; key: number }>({
+    open: false,
+    skill: null,
+    key: 0,
+  });
   const [deleting, setDeleting] = React.useState<Skill>();
-  const file = React.useRef<HTMLInputElement>(null);
-  const importer = useAction((f: File) => client.skills.import(f), {
-    invalidate: [keys.skills],
-    success: (s) => `已导入技能「${s.name}」`,
-  });
-  const toggle = useAction((s: Skill) => client.skills.update(s.id, { ...toInput(s), enabled: !s.enabled }), {
-    invalidate: [keys.skills, keys.agents],
-  });
-  const remove = useAction((s: Skill) => client.skills.remove(s.id), {
-    invalidate: [keys.skills, keys.agents],
-    success: '已删除',
-  });
+  const edit = (skill: Skill | null) => setEditor((e) => ({ open: true, skill, key: e.key + 1 }));
+  const importer = useSkillAction(
+    (f: File) => client.skills.import(f),
+    [keys.skills],
+    (s) => `已导入技能「${s.name}」`,
+  );
+  const toggle = useSkillAction(
+    (s: Skill) => client.skills.update(s.id, { ...toInput(s), enabled: !s.enabled }),
+    [keys.skills, keys.agents],
+  );
+  const remove = useSkillAction(
+    (s: Skill) => client.skills.remove(s.id),
+    [keys.skills, keys.agents],
+    '已删除',
+  );
   const rows = (q.data ?? []).filter((s) => matches(keyword, s.name, s.description, ...s.triggerKeywords));
+  const columns: DataColumn<Skill>[] = [
+    {
+      key: 'name',
+      title: '名称',
+      render: ({ row }) => (
+        <button type="button" className="axc-skills-link" onClick={() => edit(row)}>
+          <Typography.Text strong>{row.name}</Typography.Text>
+          <Typography.Text type="tertiary" size="small" ellipsis className="axc-skills-sub">
+            {row.description || '—'}
+          </Typography.Text>
+        </button>
+      ),
+    },
+    {
+      key: 'whenToUse',
+      title: '适用场景',
+      ellipsis: true,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {row.whenToUse || '—'}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'triggerKeywords',
+      title: '触发词',
+      render: ({ row }) => (
+        <Space wrap spacing={4}>
+          {row.triggerKeywords.slice(0, 5).map((k) => (
+            <Tag key={k}>{k}</Tag>
+          ))}
+        </Space>
+      ),
+    },
+    {
+      key: 'enabled',
+      title: '启用',
+      width: 80,
+      render: ({ row }) => (
+        <Switch
+          size="small"
+          checked={row.enabled}
+          aria-label={`启用 ${row.name}`}
+          onChange={() => toggle.mutate(row)}
+        />
+      ),
+    },
+    {
+      key: 'updatedAt',
+      title: '更新时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.updatedAt)}
+        </Typography.Text>
+      ),
+    },
+  ];
+  const actions: TableAction<Skill>[] = [
+    { key: 'edit', label: '编辑', icon: <IconEdit />, onClick: (s) => edit(s) },
+    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (s) => setDeleting(s) },
+  ];
   return (
     <Page>
       <PageHeader
         title="Skills"
         description="可复用的技能说明（SKILL.md）。绑定到 Agent 后，模型按需加载并遵循其中的指令。"
-        actions={
-          <>
-            <input
-              ref={file}
-              type="file"
-              accept=".md,.zip,text/markdown,application/zip"
-              className="hidden"
-              aria-label="导入技能文件"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) importer.mutate(f);
-                e.target.value = '';
-              }}
-            />
-            <Button variant="outline" loading={importer.isPending} onClick={() => file.current?.click()}>
-              <Upload />
-              导入 SKILL.md / zip
-            </Button>
-            <Button onClick={() => setEditing(null)}>
-              <Plus />
-              新建技能
-            </Button>
-          </>
-        }
-      >
-        <SearchBox value={keyword} onChange={setKeyword} placeholder="搜索名称、描述或触发词" />
-      </PageHeader>
-      <PageBody>
+      />
+      <PageBody className="axc-skills-body">
         <LoadState loading={q.isLoading} error={q.error} />
-        {q.data && rows.length === 0 && (
-          <Empty icon={<Sparkles />} title={q.data.length ? '没有匹配的技能' : '还没有技能'}>
-            {!q.data.length && '新建技能，或导入一个 SKILL.md（YAML frontmatter + 指令正文）。'}
-          </Empty>
-        )}
-        {rows.length > 0 && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">名称</Th>
-                <Th>适用场景</Th>
-                <Th>触发词</Th>
-                <Th>启用</Th>
-                <Th>更新时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {rows.map((s) => (
-                <Tr key={s.id}>
-                  <Td className="max-w-xs pl-6">
-                    <button type="button" className="cursor-pointer text-left" onClick={() => setEditing(s)}>
-                      <span className="block font-medium hover:underline">{s.name}</span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        {s.description || '—'}
-                      </span>
-                    </button>
-                  </Td>
-                  <Td className="max-w-xs truncate text-[12px] text-muted-foreground">
-                    {s.whenToUse || '—'}
-                  </Td>
-                  <Td>
-                    <div className="flex max-w-64 flex-wrap gap-1">
-                      {s.triggerKeywords.slice(0, 5).map((k) => (
-                        <Badge key={k} variant="secondary" className="font-normal">
-                          {k}
-                        </Badge>
-                      ))}
-                    </div>
-                  </Td>
-                  <Td>
-                    <Switch
-                      checked={s.enabled}
-                      aria-label={`启用 ${s.name}`}
-                      onCheckedChange={() => toggle.mutate(s)}
-                    />
-                  </Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(s.updatedAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <Menu>
-                      <MenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`${s.name} 操作`}>
-                          <MoreHorizontal />
-                        </Button>
-                      </MenuTrigger>
-                      <MenuContent>
-                        <MenuItem onSelect={() => setEditing(s)}>
-                          <Pencil />
-                          编辑
-                        </MenuItem>
-                        <MenuSeparator />
-                        <MenuItem destructive onSelect={() => setDeleting(s)}>
-                          <Trash2 />
-                          删除
-                        </MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+        {q.data && (
+          <DataCrudTable<Skill>
+            rows={rows}
+            rowKey="id"
+            columns={columns}
+            actions={actions}
+            actionOverflow={1}
+            onActionError={(e) => notify.error(errorText(e))}
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            searchPlaceholder="搜索名称、描述或触发词"
+            primaryActions={
+              <Space>
+                {/* Files are handed to the API ourselves; Semi never uploads. / 文件交给接口处理，Semi 不直接上传。 */}
+                <Upload
+                  action=""
+                  accept=".md,.zip,text/markdown,application/zip"
+                  showUploadList={false}
+                  limit={1}
+                  aria-label="导入技能文件"
+                  beforeUpload={({ file }) => {
+                    if (file.fileInstance) importer.mutate(file.fileInstance);
+                    return false;
+                  }}
+                >
+                  <Button icon={<IconUpload />} loading={importer.isPending}>
+                    导入 SKILL.md / zip
+                  </Button>
+                </Upload>
+                <Button theme="solid" icon={<IconPlus />} onClick={() => edit(null)}>
+                  新建技能
+                </Button>
+              </Space>
+            }
+            empty={
+              <Empty
+                image={<IconStar size="extra-large" />}
+                title={q.data.length ? '没有匹配的技能' : '还没有技能'}
+                description={
+                  q.data.length ? undefined : '新建技能，或导入一个 SKILL.md（YAML frontmatter + 指令正文）。'
+                }
+              />
+            }
+          />
         )}
       </PageBody>
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        {editing !== undefined && <SkillEditor skill={editing} onDone={() => setEditing(undefined)} />}
-      </Dialog>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
-        title={`删除技能「${deleting?.name}」？`}
-        description="已绑定该技能的 Agent 会自动解除绑定。"
-        onConfirm={() => remove.mutateAsync(deleting!)}
+      <SkillEditor
+        key={editor.key}
+        open={editor.open}
+        skill={editor.skill}
+        onClose={() => setEditor((e) => ({ ...e, open: false }))}
       />
+      <Dialog
+        visible={!!deleting}
+        title={`删除技能「${deleting?.name}」？`}
+        okType="danger"
+        onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
+        onClose={() => setDeleting(undefined)}
+      >
+        已绑定该技能的 Agent 会自动解除绑定。
+      </Dialog>
     </Page>
   );
 }
 
-function SkillEditor({ skill, onDone }: { skill: Skill | null; onDone: () => void }) {
+function SkillEditor({ open, skill, onClose }: { open: boolean; skill: Skill | null; onClose: () => void }) {
   const { client } = useStudio();
-  const form = useForm<SkillInput>({
-    resolver: zodResolver(skillInputSchema),
-    defaultValues: skill ? toInput(skill) : blank,
-  });
-  const save = useAction(
+  const initial = skill ? toInput(skill) : blank;
+  const formApi = React.useRef<FormApi<SkillInput>>();
+  const [instructions, setInstructions] = React.useState(initial.instructions);
+  const save = useSkillAction(
     (v: SkillInput) => (skill ? client.skills.update(skill.id, v) : client.skills.create(v)),
-    {
-      invalidate: [keys.skills, keys.agents],
-      success: skill ? '已保存' : '已创建技能',
-    },
+    [keys.skills, keys.agents],
+    skill ? '已保存' : '已创建技能',
   );
-  const errors = form.formState.errors;
-  const [tab, setTab] = React.useState('edit');
+  const submit = () => {
+    const parsed = skillInputSchema.safeParse({ ...initial, ...(formApi.current?.getValues() ?? {}) });
+    if (!parsed.success) {
+      // Show the first issue per field. / 每个字段只显示第一条错误。
+      const seen = new Set<string>();
+      for (const issue of parsed.error.issues) {
+        const field = issue.path[0];
+        if (typeof field !== 'string' || seen.has(field)) continue;
+        seen.add(field);
+        formApi.current?.setError(field as keyof SkillInput, issue.message);
+      }
+      return;
+    }
+    void save.mutateAsync(parsed.data).then(onClose, () => undefined);
+  };
   return (
-    <SheetContent
-      width="max-w-3xl"
+    <Drawer
+      open={open}
+      size="large"
       title={skill ? `编辑 ${skill.name}` : '新建技能'}
-      description="保存为 SKILL.md，与引擎技能插件的目录格式一致。"
+      onClose={onClose}
       footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then(onDone))}
-          >
+        <Space>
+          <Button onClick={onClose}>取消</Button>
+          <Button theme="solid" loading={save.isPending} onClick={submit}>
             保存
           </Button>
-        </>
+        </Space>
       }
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <Field
-            label="名称"
-            htmlFor="s-name"
-            required
-            error={errors.name?.message}
-            hint="作为目录名，建议英文短横线命名"
-          >
-            <Input id="s-name" placeholder="weekly-report" {...form.register('name')} />
-          </Field>
-          <Field label="启用" htmlFor="s-enabled">
-            <Controller
-              control={form.control}
-              name="enabled"
-              render={({ field }) => (
-                <Switch
-                  id="s-enabled"
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  className="mt-2"
-                />
-              )}
-            />
-          </Field>
-        </div>
-        <Field label="描述" htmlFor="s-desc" hint="模型据此判断是否加载该技能">
-          <Input id="s-desc" {...form.register('description')} />
-        </Field>
-        <Field label="适用场景" htmlFor="s-when">
-          <Input id="s-when" placeholder="当用户要求整理周报时" {...form.register('whenToUse')} />
-        </Field>
-        <Field label="触发词" htmlFor="s-kw" hint="回车或逗号分隔">
-          <Controller
-            control={form.control}
-            name="triggerKeywords"
-            render={({ field }) => (
-              <TagInput id="s-kw" value={field.value} onChange={field.onChange} placeholder="周报、总结" />
-            )}
+      <Typography.Text type="tertiary" size="small">
+        保存为 SKILL.md，与引擎技能插件的目录格式一致。
+      </Typography.Text>
+      <Form<SkillInput>
+        labelPosition="top"
+        initValues={initial}
+        getFormApi={(api) => (formApi.current = api)}
+        onValueChange={(v) => setInstructions(v.instructions ?? '')}
+        onSubmit={submit}
+      >
+        <div className="axc-skills-head">
+          <Form.Input
+            field="name"
+            label={{ text: '名称', required: true }}
+            placeholder="weekly-report"
+            extraText="作为目录名，建议英文短横线命名"
           />
-        </Field>
-        <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-medium">
-              指令 <span className="text-destructive">*</span>
-            </span>
-            <TabsList>
-              <TabsTrigger value="edit">编辑</TabsTrigger>
-              <TabsTrigger value="preview">预览</TabsTrigger>
-            </TabsList>
-          </div>
-          <TabsContent value="edit">
-            <Textarea
+          <Form.Switch field="enabled" label="启用" />
+        </div>
+        <Form.Input field="description" label="描述" extraText="模型据此判断是否加载该技能" />
+        <Form.Input field="whenToUse" label="适用场景" placeholder="当用户要求整理周报时" />
+        <Form.TagInput
+          field="triggerKeywords"
+          label="触发词"
+          extraText="回车或逗号分隔"
+          separator={[',', '，']}
+          placeholder="周报、总结"
+        />
+        <Tabs type="button" size="small" defaultActiveKey="edit">
+          <TabPane tab="编辑" itemKey="edit">
+            <Form.TextArea
+              field="instructions"
+              label={{ text: '指令', required: true }}
               aria-label="指令"
               rows={16}
-              className="font-mono text-[12px]"
-              aria-invalid={!!errors.instructions}
+              className="axc-skills-mono"
               placeholder={'# 步骤\n1. …'}
-              {...form.register('instructions')}
             />
-            {errors.instructions && (
-              <p className="mt-1 text-xs text-destructive">{errors.instructions.message}</p>
-            )}
-          </TabsContent>
-          <TabsContent value="preview" className="min-h-60 rounded-lg border p-4">
-            <Markdown text={form.watch('instructions') || '（空）'} />
-          </TabsContent>
+          </TabPane>
+          <TabPane tab="预览" itemKey="preview">
+            <div className="axc-skills-preview">
+              <Markdown text={instructions || '（空）'} />
+            </div>
+          </TabPane>
         </Tabs>
-      </form>
-    </SheetContent>
+      </Form>
+    </Drawer>
   );
 }

@@ -2,7 +2,8 @@
 import json
 
 import pytest
-from axc_agent_engine import Engine, LLMStreamChunk
+from axc_agent_engine.host import HostServices, WorkspaceCommandExecutor, create_host
+from axc_agent_engine.host import LLMStreamChunk
 
 from server.crypto import SecretBox
 from server.db import Database
@@ -46,13 +47,14 @@ def create(service, name):
 
 @pytest.mark.asyncio
 async def test_shell_uses_distinct_persistent_agent_workspaces(service):
-    engine = Engine(plugin_registry=service.registry)
+    engine = create_host(plugin_registry=service.registry, services=HostServices(
+        command_executor=WorkspaceCommandExecutor(str(service.data / 'workspaces'))))
     a, b = create(service, 'A'), create(service, 'B')
     try:
         for row in (a, b):
             path = service.data / 'workspaces' / row['id']
             instance = await service.instance(engine, row['id'], ShellCaller(), False)
-            events = [event async for event in instance.stream('执行 pwd', session_id=row['id'])]
+            events = [event async for event in instance.stream_run('执行 pwd', session_id=row['id'])]
             result = '\n'.join(event.content or '' for event in events)
             assert str(path) in result
             assert 'requires a configured workspace' not in result

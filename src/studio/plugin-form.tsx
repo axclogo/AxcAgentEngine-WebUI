@@ -1,173 +1,78 @@
-// Renders an engine PluginConfigSchema as a form. Values not set stay out of agent.yaml (engine defaults apply).
-// 按引擎插件 config_schema 渲染配置表单；未设置的值不写入 agent.yaml，沿用引擎默认。
+// Renders an engine PluginConfigSchema with the UIKit parameter editor. Values not set stay out of agent.yaml
+// (engine defaults apply). / 用 UIKit 参数编辑器渲染引擎插件 config_schema；未设置的值不写入 agent.yaml，沿用引擎默认。
 import * as React from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Collapse, Typography } from '@douyinfe/semi-ui';
+import {
+  ParamObjectEditor,
+  type JsonField,
+  type JsonFieldDefinition,
+  type JsonObject,
+  type JsonValue,
+} from '@axclogo/uikit/json-editor';
+import '@axclogo/uikit/json-editor/styles.css';
 import type { PluginField } from './schema';
-import { Input, Switch, Textarea, TagInput, NativeSelect, Label } from '../ui/primitives';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/overlay';
-import { cn } from '../lib/utils';
-
+import './plugin-form.css';
 type Config = Record<string, unknown>;
-const show = (v: unknown) =>
-  v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-
-function FieldControl({
-  field,
-  value,
-  onChange,
-  id,
-}: {
-  field: PluginField;
-  value: unknown;
-  onChange: (v: unknown) => void;
-  id: string;
-}) {
-  const placeholder =
-    field.default === undefined || field.default === null ? '' : `默认 ${show(field.default)}`;
-  if (field.type === 'boolean')
-    return (
-      <Switch
-        id={id}
-        checked={(value ?? field.default ?? false) as boolean}
-        onCheckedChange={(v) => onChange(v === (field.default ?? false) ? undefined : v)}
-      />
-    );
-  if (field.enum.length)
-    return (
-      <NativeSelect id={id} value={show(value)} onChange={(e) => onChange(e.target.value || undefined)}>
-        <option value="">{placeholder || '默认'}</option>
-        {field.enum.map((o) => (
-          <option key={String(o)} value={String(o)}>
-            {String(o)}
-          </option>
-        ))}
-      </NativeSelect>
-    );
-  if (field.type === 'integer' || field.type === 'number')
-    return (
-      <Input
-        id={id}
-        type="number"
-        step={field.type === 'integer' ? 1 : 'any'}
-        placeholder={placeholder}
-        value={show(value)}
-        onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-      />
-    );
-  if (field.type === 'array' && (!field.itemSchema || field.itemSchema.type === 'string'))
-    return (
-      <TagInput
-        id={id}
-        value={Array.isArray(value) ? (value as string[]) : []}
-        onChange={(v) => onChange(v.length ? v : undefined)}
-        placeholder={placeholder || '回车添加'}
-      />
-    );
-  if (field.type === 'object' || field.type === 'array')
-    return <JsonControl id={id} value={value} onChange={onChange} placeholder={placeholder} />;
-  return (
-    <Input
-      id={id}
-      placeholder={placeholder}
-      value={show(value)}
-      onChange={(e) => onChange(e.target.value || undefined)}
-    />
-  );
+/** Engine field → UIKit field metadata. integer uses the number control; the engine validates integrality. */
+function toDefinition(f: PluginField): JsonFieldDefinition {
+  return {
+    label: f.label ? `${f.label}（${f.key}）` : f.key,
+    description: f.description || undefined,
+    type: f.type === 'integer' ? 'number' : f.type,
+    required: f.required,
+    default: f.default === undefined ? undefined : (f.default as JsonValue),
+    options: f.enum.length ? f.enum.map((value) => ({ value: value as JsonValue })) : undefined,
+    fields: f.type === 'object' && f.children.length ? f.children.map(toField) : undefined,
+    items: f.itemSchema ? toDefinition(f.itemSchema) : undefined,
+  };
 }
-function JsonControl({
-  id,
-  value,
-  onChange,
-  placeholder,
-}: {
-  id: string;
-  value: unknown;
-  onChange: (v: unknown) => void;
-  placeholder: string;
-}) {
-  const [text, setText] = React.useState(value === undefined ? '' : JSON.stringify(value, null, 2));
-  const [bad, setBad] = React.useState(false);
-  return (
-    <>
-      <Textarea
-        id={id}
-        className="font-mono text-[12px]"
-        rows={4}
-        aria-invalid={bad}
-        placeholder={placeholder || 'JSON'}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => {
-          if (!text.trim()) {
-            setBad(false);
-            onChange(undefined);
-            return;
-          }
-          try {
-            onChange(JSON.parse(text));
-            setBad(false);
-          } catch {
-            setBad(true);
-          }
-        }}
-      />
-      {bad && <p className="text-xs text-destructive">JSON 格式不正确</p>}
-    </>
-  );
-}
-
-export function PluginConfigForm({
-  plugin,
+const toField = (f: PluginField): JsonField => ({ name: f.key, ...toDefinition(f) });
+function Group({
   fields,
   value,
   onChange,
 }: {
-  plugin: string;
   fields: PluginField[];
   value: Config;
   onChange: (v: Config) => void;
 }) {
-  const set = (key: string, v: unknown) => {
-    const next = { ...value };
-    if (v === undefined) delete next[key];
-    else next[key] = v;
-    onChange(next);
-  };
+  const names = fields.map((f) => f.key);
+  const meta = React.useMemo(() => fields.map(toField), [fields]);
+  const own = Object.fromEntries(Object.entries(value).filter(([k]) => names.includes(k))) as JsonObject;
+  return (
+    <ParamObjectEditor
+      value={own}
+      fields={meta}
+      allowExtraParams={false}
+      onChange={(next) => {
+        const rest = Object.fromEntries(Object.entries(value).filter(([k]) => !names.includes(k)));
+        onChange({ ...rest, ...(next as JsonObject) });
+      }}
+    />
+  );
+}
+export function PluginConfigForm({
+  fields,
+  value,
+  onChange,
+}: {
+  fields: PluginField[];
+  value: Config;
+  onChange: (v: Config) => void;
+}) {
   const basic = fields.filter((f) => !f.advanced && f.key !== 'enabled');
   const advanced = fields.filter((f) => f.advanced && f.key !== 'enabled');
-  const render = (list: PluginField[]) => (
-    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-      {list.map((f) => {
-        const id = `${plugin}-${f.key}`;
-        const wide = f.type === 'object' || f.type === 'array';
-        return (
-          <div key={f.key} className={cn('flex min-w-0 flex-col gap-1.5', wide && 'sm:col-span-2')}>
-            <Label htmlFor={id} title={f.key}>
-              {f.label || f.key}
-              <code className="ml-1 font-mono text-[10px] font-normal text-muted-foreground">{f.key}</code>
-            </Label>
-            <FieldControl field={f} value={value[f.key]} onChange={(v) => set(f.key, v)} id={id} />
-            {f.description && (
-              <p className="text-xs leading-relaxed text-muted-foreground">{f.description}</p>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
   if (!basic.length && !advanced.length)
-    return <p className="text-sm text-muted-foreground">该插件没有可配置项。</p>;
+    return <Typography.Text type="tertiary">该插件没有可配置项。</Typography.Text>;
   return (
-    <div className="flex flex-col gap-4">
-      {basic.length > 0 && render(basic)}
+    <div className="axc-plugin-form">
+      {basic.length > 0 && <Group fields={basic} value={value} onChange={onChange} />}
       {advanced.length > 0 && (
-        <Collapsible>
-          <CollapsibleTrigger className="group flex cursor-pointer items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
-            高级配置（{advanced.length}）
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">{render(advanced)}</CollapsibleContent>
-        </Collapsible>
+        <Collapse>
+          <Collapse.Panel itemKey="advanced" header={`高级配置（${advanced.length}）`}>
+            <Group fields={advanced} value={value} onChange={onChange} />
+          </Collapse.Panel>
+        </Collapse>
       )}
     </div>
   );

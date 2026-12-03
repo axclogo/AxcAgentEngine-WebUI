@@ -38,7 +38,7 @@ async def update_agent(request: Request, ident: str, body: AgentInput):
 async def delete_agent(request: Request, ident: str):
     host = host_of(request)
     host.agents_svc.items.get(ident)
-    if host.busy(ident) or await host.project_tasks.agent_busy(ident):
+    if host.busy(ident) or await host.host_tasks.agent_busy(ident):
         raise ValueError('Agent 正在运行，无法删除')
     await host.unload_agent(ident)
     host.agents_svc.delete(ident)

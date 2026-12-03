@@ -104,7 +104,6 @@ export const runtimeSchema = z.object({
   stepTimeout: z.number().positive().nullable(),
   totalTimeout: z.number().positive().nullable(),
   parallelToolCalls: z.boolean(),
-  humanInTheLoop: z.boolean(),
   /** sessions plugin: let the agent read and operate other conversations. / 允许操作其他会话。 */
   sessionOperations: z.boolean(),
   /** Automatic wake-ups by completion notices before waiting for the user (0 = unlimited). / 自动唤醒上限。 */
@@ -120,7 +119,7 @@ export const agentInputSchema = z.object({
   description: z.string(),
   enabled: z.boolean(),
   systemPrompt: z.string(),
-  strategy: z.enum(['react', 'por']),
+  strategy: z.string().min(1),
   runtime: runtimeSchema,
   models: z.object({
     main: z.string().nullable(),

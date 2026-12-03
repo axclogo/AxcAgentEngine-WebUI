@@ -53,7 +53,7 @@ def test_simulation_form_http_parity(tmp_path):
 def test_list_filters_and_edit_permissions(tmp_path):
     host = HostService(tmp_path, FixtureModel(), db=':memory:', seed=True)
     with TestClient(create_app(host)) as client:
-        chat = client.post('/api/conversation', json={'scope': {'key': 'local'}, 'agentId': GENERAL_ID}).json()
+        client.post('/api/conversation', json={'scope': {'key': 'local'}, 'agentId': GENERAL_ID})
         for filters in ['{"keyword":"不存在"}', '{"agentId":"'+PLANNER_ID+'"}', '{"status":"completed"}']:
             assert client.get('/api/conversation', params={'scope': SCOPE, 'filter': filters}).json() == []
         other_topic = '{"key":"topic:2","shortcut":{"shortcut_key":"example.topic","context":{"topic_id":2}}}'

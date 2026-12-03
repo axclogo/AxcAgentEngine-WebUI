@@ -1,7 +1,6 @@
 // StudioClient: the single seam between the SDK and a host. Implement it directly, or use createHttpClient.
 // StudioClient：SDK 与宿主之间唯一的接口。可直接实现，也可使用 createHttpClient。
 import { z } from 'zod';
-import { createTaskClient, type TaskClient } from './tasks';
 import {
   snapshotSchema,
   eventSchema,
@@ -22,7 +21,6 @@ export interface Crud<T, I> {
   remove(id: string): Promise<void>;
 }
 export interface StudioClient extends Host {
-  tasks?: TaskClient;
   /** Stream a summary of an archived conversation; resolves when it is stored. / 流式提取归档会话摘要。 */
   summarize(
     r: Resource,
@@ -194,7 +192,6 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) onText(chunk.value);
   }
   return {
-    tasks: createTaskClient(options),
     summarize,
     // ----- conversations & simulations -----
     catalog: (scope, signal) =>

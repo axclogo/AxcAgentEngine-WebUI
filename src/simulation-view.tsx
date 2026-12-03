@@ -1,19 +1,39 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
-  FileText,
-  ListOrdered,
-  MessagesSquare,
-  MoreHorizontal,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  Square,
-  Trash2,
-} from 'lucide-react';
+  Button,
+  Checkbox,
+  Empty,
+  Form,
+  Input,
+  Select,
+  Space,
+  TabPane,
+  Tabs,
+  Tag,
+  TextArea,
+  Typography,
+} from '@douyinfe/semi-ui';
+import type { TagColor } from '@douyinfe/semi-ui/lib/es/tag/interface';
+import {
+  IconArrowLeft,
+  IconComment,
+  IconDelete,
+  IconEdit,
+  IconFile,
+  IconOrderedList,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconRefresh,
+  IconStop,
+} from '@douyinfe/semi-icons';
+import { DataTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { Drawer } from '@axclogo/uikit/drawer';
+import { Dialog, notify } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
 import {
   definitionSchema,
   modes,
@@ -29,36 +49,8 @@ import { useResource, errorText } from './state';
 import { Markdown } from './markdown';
 import { modeLabel, modeLabels, phaseLabel, statusLabel } from './labels';
 import { useStudio } from './provider';
-import { cn } from './lib/utils';
-import {
-  Badge,
-  Button,
-  Empty,
-  Field,
-  Input,
-  Textarea,
-  NativeSelect,
-  Table,
-  THead,
-  TBody,
-  Tr,
-  Th,
-  Td,
-  Checkbox,
-} from './ui/primitives';
-import {
-  Confirm,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from './ui/overlay';
 import { Page, PageBody, PageHeader, SearchBox, keys, formatTime } from './studio/page';
+import './simulation-view.css';
 
 export interface SimulationDetailProps {
   scope: Scope;
@@ -66,15 +58,47 @@ export interface SimulationDetailProps {
   readOnly?: boolean;
   onBack?: () => void;
 }
-const tone = (s: string) =>
-  s === 'failed'
-    ? 'destructive'
-    : s === 'running' || s === 'completed'
-      ? 'default'
-      : s === 'idle'
-        ? 'secondary'
-        : 'warning';
-const SPEAKER = ['#2f7d6d', '#5a6fb0', '#b0702c', '#8a5aa6', '#2f8396', '#a2506a'];
+const tone = (s: string): TagColor =>
+  s === 'failed' ? 'red' : s === 'running' || s === 'completed' ? 'blue' : s === 'idle' ? 'grey' : 'orange';
+// Semi palette tokens, so speaker colours follow dark mode. / 用 Semi 色板变量，随暗色模式切换。
+const SPEAKER = ['teal', 'indigo', 'orange', 'purple', 'cyan', 'pink'].map(
+  (c) => `rgba(var(--semi-${c}-6), 1)`,
+);
+
+/** Semi Select ignores aria-label and only forwards aria-labelledby. / Semi Select 只透传 aria-labelledby。 */
+function LabelledSelect({
+  label,
+  value,
+  onSelect,
+  options,
+  id,
+  className,
+}: {
+  label: string;
+  value: string;
+  onSelect: (v: string) => void;
+  options: { value: string; label: string }[];
+  id?: string;
+  className?: string;
+}) {
+  const labelId = React.useId();
+  return (
+    <>
+      <span id={labelId} hidden>
+        {label}
+      </span>
+      <Select
+        id={id}
+        aria-labelledby={labelId}
+        className={className}
+        value={value}
+        optionList={options}
+        // Controlled single Select reports onChange only after its close animation. / 受控单选用 onSelect 立即生效。
+        onSelect={(v) => onSelect(String(v))}
+      />
+    </>
+  );
+}
 
 /** Read-only or operable simulation detail; shared by the manager and standalone embeds. / 推演详情，管理页与独立嵌入共用。 */
 export function SimulationDetail(props: SimulationDetailProps) {
@@ -106,15 +130,12 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
   const act = (c: Command) => void command(c).catch(() => {});
   if (!s)
     return (
-      <section className="flex h-full flex-col items-center justify-center gap-3 p-6">
-        <p
-          role={error ? 'alert' : 'status'}
-          className={cn('text-sm', error ? 'text-destructive' : 'text-muted-foreground')}
-        >
+      <section className="axc-sim-loading">
+        <Typography.Text role={error ? 'alert' : 'status'} type={error ? 'danger' : 'tertiary'}>
           {error || '正在读取推演…'}
-        </p>
+        </Typography.Text>
         {onBack && (
-          <Button variant="outline" size="sm" onClick={onBack}>
+          <Button size="small" onClick={onBack}>
             返回
           </Button>
         )}
@@ -126,71 +147,62 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
   const controls = (['start', 'pause', 'resume', 'stop'] as const).filter(
     (a) => !readOnly && s.meta.capabilities[a],
   );
-  const icon = { start: Play, pause: Pause, resume: Play, stop: Square };
+  const icon = { start: <IconPlay />, pause: <IconPause />, resume: <IconPlay />, stop: <IconStop /> };
   return (
-    <section className="@container flex h-full min-h-0 flex-col" aria-label="推演详情">
-      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3 @2xl:px-6">
+    <section className="axc-sim-detail" aria-label="推演详情">
+      <header className="axc-sim-header">
         {onBack && (
-          <Button variant="ghost" size="sm" onClick={onBack}>
-            <ArrowLeft />
+          <Button theme="borderless" size="small" icon={<IconArrowLeft />} onClick={onBack}>
             返回
           </Button>
         )}
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-semibold" title={s.meta.title}>
+        <div className="axc-sim-header-title">
+          <Typography.Title heading={5} ellipsis title={s.meta.title}>
             {s.meta.title}
-          </h2>
-          <p className="truncate text-[12px] text-muted-foreground">
+          </Typography.Title>
+          <Typography.Text type="tertiary" size="small" ellipsis>
             {modeLabel(d.mode)} · {participants.join('、')}
-          </p>
+          </Typography.Text>
         </div>
-        <Badge role="status" variant={tone(s.meta.status)} className="font-normal">
-          {statusLabel(s.meta.status)}
-          {s.meta.round > 0 && ` · 第 ${s.meta.round} 轮`}
-        </Badge>
-        {controls.map((a) => {
-          const Icon = icon[a];
-          return (
-            <Button
-              key={a}
-              size="sm"
-              variant={a === 'start' ? 'default' : a === 'stop' ? 'outline' : 'outline'}
-              className={a === 'stop' ? 'text-destructive' : undefined}
-              disabled={busy}
-              onClick={() => act({ type: a })}
-            >
-              <Icon className="!size-3.5" />
-              {{ start: '启动', pause: '暂停', resume: '恢复', stop: '停止' }[a]}
-            </Button>
-          );
-        })}
+        <span role="status">
+          <Tag color={tone(s.meta.status)}>
+            {statusLabel(s.meta.status)}
+            {s.meta.round > 0 && ` · 第 ${s.meta.round} 轮`}
+          </Tag>
+        </span>
+        {controls.map((a) => (
+          <Button
+            key={a}
+            size="small"
+            theme={a === 'start' ? 'solid' : 'light'}
+            type={a === 'stop' ? 'danger' : 'primary'}
+            icon={icon[a]}
+            disabled={busy}
+            onClick={() => act({ type: a })}
+          >
+            {{ start: '启动', pause: '暂停', resume: '恢复', stop: '停止' }[a]}
+          </Button>
+        ))}
       </header>
       {error && (
-        <p role="alert" className="border-b bg-destructive/10 px-6 py-2 text-sm text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="axc-sim-error">
+          <Typography.Text type="danger">{error}</Typography.Text>
+        </div>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] @4xl:grid-cols-[minmax(0,1fr)_320px] @4xl:grid-rows-1">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as 'process')} className="flex min-h-0 flex-col">
-          <div className="flex items-center gap-2 border-b px-4 py-2 @2xl:px-6">
-            <TabsList aria-label="阅读视图">
-              <TabsTrigger value="process">
-                <ListOrdered className="size-3.5" />
-                过程
-              </TabsTrigger>
-              <TabsTrigger value="report">
-                <FileText className="size-3.5" />
-                报告
-                {s.report !== null && (
-                  <span className="size-1.5 rounded-full bg-primary" aria-label="已生成" />
-                )}
-              </TabsTrigger>
-            </TabsList>
-            {!readOnly && s.meta.capabilities.report && (
+      <div className="axc-sim-body">
+        <Tabs
+          className="axc-sim-tabs"
+          activeKey={tab}
+          onChange={(k) => setTab(k as 'process')}
+          keepDOM
+          aria-label="阅读视图"
+          tabBarExtraContent={
+            !readOnly &&
+            s.meta.capabilities.report && (
               <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto text-primary"
+                theme="borderless"
+                size="small"
+                icon={s.report === null ? <IconFile /> : <IconRefresh />}
                 disabled={busy}
                 onClick={() =>
                   void command({ type: 'generateReport' })
@@ -198,72 +210,83 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
                     .catch(() => {})
                 }
               >
-                {s.report === null ? <FileText /> : <RefreshCw />}
                 {s.report === null ? '生成报告' : '重新生成报告'}
               </Button>
-            )}
-          </div>
-          <TabsContent
-            value="process"
-            forceMount
-            hidden={tab !== 'process'}
-            className="min-h-0 flex-1 overflow-auto"
-            aria-label="推演事件流"
-          >
-            <div className="mx-auto max-w-3xl px-4 py-5 @2xl:px-6">
-              {s.messages.length === 0 && (
-                <Empty icon={<MessagesSquare />} title={s.meta.status === 'idle' ? '尚未开始' : '暂无事件'}>
-                  {s.meta.status === 'idle' && '启动后，参与者的发言和系统进度会按轮次显示在这里。'}
-                </Empty>
-              )}
-              {rounds.map((r) => (
-                <section key={r.key} aria-label={r.title ?? '准备阶段'} className="mb-2">
-                  {r.title && (
-                    <h3 className="sticky -top-5 z-10 flex items-center gap-3 bg-background py-2 text-[12px] font-medium text-muted-foreground after:h-px after:flex-1 after:bg-border">
-                      {r.title}
-                    </h3>
-                  )}
-                  {r.messages.map((m) => (
-                    <React.Fragment key={m.id}>
-                      {simEvent(
-                        m,
-                        d.agents.indexOf(m.actor) >= 0
-                          ? d.agents.indexOf(m.actor)
-                          : participants.indexOf(m.actor),
-                      )}
-                    </React.Fragment>
-                  ))}
-                </section>
-              ))}
-            </div>
-          </TabsContent>
-          <TabsContent
-            value="report"
-            forceMount
-            hidden={tab !== 'report'}
-            className="min-h-0 flex-1 overflow-auto"
-            aria-label="推演报告"
-          >
-            <article className="mx-auto max-w-3xl px-4 py-6 @2xl:px-6">
-              {s.report === null ? (
-                <Empty icon={<FileText />} title="尚未生成">
-                  推演结束后可生成报告，在这里完整阅读。
-                </Empty>
-              ) : (
-                <Markdown text={s.report} Link={Link} />
-              )}
-            </article>
-          </TabsContent>
-        </Tabs>
-        <aside
-          className="flex min-h-0 flex-col gap-5 overflow-auto border-t bg-sidebar p-4 @4xl:max-h-none @4xl:border-t-0 @4xl:border-l @max-4xl:max-h-[45%]"
-          aria-label="采访与设置"
+            )
+          }
         >
+          <TabPane
+            itemKey="process"
+            tab={
+              <span className="axc-sim-tab">
+                <IconOrderedList size="small" />
+                过程
+              </span>
+            }
+          >
+            <div className="axc-sim-pane" role="region" aria-label="推演事件流">
+              <div className="axc-sim-column">
+                {s.messages.length === 0 && (
+                  <Empty
+                    image={<IconComment size="extra-large" />}
+                    title={s.meta.status === 'idle' ? '尚未开始' : '暂无事件'}
+                    description={
+                      s.meta.status === 'idle'
+                        ? '启动后，参与者的发言和系统进度会按轮次显示在这里。'
+                        : undefined
+                    }
+                  />
+                )}
+                {rounds.map((r) => (
+                  <section key={r.key} aria-label={r.title ?? '准备阶段'} className="axc-sim-round">
+                    {r.title && <h3 className="axc-sim-round-title">{r.title}</h3>}
+                    {r.messages.map((m) => (
+                      <React.Fragment key={m.id}>
+                        {simEvent(
+                          m,
+                          d.agents.indexOf(m.actor) >= 0
+                            ? d.agents.indexOf(m.actor)
+                            : participants.indexOf(m.actor),
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </section>
+                ))}
+              </div>
+            </div>
+          </TabPane>
+          <TabPane
+            itemKey="report"
+            tab={
+              <span className="axc-sim-tab">
+                <IconFile size="small" />
+                报告
+                {s.report !== null && <span className="axc-sim-dot" aria-label="已生成" />}
+              </span>
+            }
+          >
+            <div className="axc-sim-pane" role="region" aria-label="推演报告">
+              <article className="axc-sim-column">
+                {s.report === null ? (
+                  <Empty
+                    image={<IconFile size="extra-large" />}
+                    title="尚未生成"
+                    description="推演结束后可生成报告，在这里完整阅读。"
+                  />
+                ) : (
+                  <Markdown text={s.report} Link={Link} />
+                )}
+              </article>
+            </div>
+          </TabPane>
+        </Tabs>
+        <aside className="axc-sim-aside" aria-label="采访与设置">
           {!readOnly && s.meta.capabilities.interview && (
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
+            <Form
+              labelPosition="top"
+              className="axc-sim-interview"
+              onSubmit={() => {
+                if (busy || !question.trim()) return;
                 void command({ type: 'interview', requestId: crypto.randomUUID(), target, question })
                   .then(() => {
                     setQuestion('');
@@ -272,40 +295,37 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
                   .catch(() => {});
               }}
             >
-              <h3 className="text-sm font-semibold">采访</h3>
-              <Field label="采访对象" htmlFor="sim-target">
-                <NativeSelect
+              <Typography.Title heading={6}>采访</Typography.Title>
+              <Form.Slot label={{ text: '采访对象', name: 'sim-target' }}>
+                <LabelledSelect
                   id="sim-target"
-                  aria-label="采访对象"
+                  label="采访对象"
+                  className="axc-sim-full"
                   value={target}
-                  onChange={(e) => setTarget(e.target.value)}
-                >
-                  <option value="all">全体参与者</option>
-                  {d.agents.map((a) => (
-                    <option key={a} value={a}>
-                      {name(a)}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-              <Field label="问题" htmlFor="sim-question">
-                <Textarea
+                  onSelect={setTarget}
+                  options={[
+                    { value: 'all', label: '全体参与者' },
+                    ...d.agents.map((a) => ({ value: a, label: name(a) })),
+                  ]}
+                />
+              </Form.Slot>
+              <Form.Slot label={{ text: '问题', name: 'sim-question', required: true }}>
+                <TextArea
                   id="sim-question"
                   aria-label="问题"
                   rows={3}
-                  required
                   value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
+                  onChange={(v) => setQuestion(v)}
                 />
-              </Field>
-              <Button type="submit" size="sm" className="self-start" disabled={busy || !question.trim()}>
+              </Form.Slot>
+              <Button htmlType="submit" theme="solid" size="small" disabled={busy || !question.trim()}>
                 提交采访
               </Button>
-            </form>
+            </Form>
           )}
-          <section className="flex flex-col gap-2 text-sm">
-            <h3 className="text-sm font-semibold">任务设置</h3>
-            <dl className="flex flex-col gap-2">
+          <section className="axc-sim-settings">
+            <Typography.Title heading={6}>任务设置</Typography.Title>
+            <dl>
               {(
                 [
                   ['目标', d.objective],
@@ -324,8 +344,8 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
                 .filter(([, v]) => v)
                 .map(([k, v]) => (
                   <div key={k}>
-                    <dt className="text-xs text-muted-foreground">{k}</dt>
-                    <dd className="whitespace-pre-wrap">{v}</dd>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
                   </div>
                 ))}
             </dl>
@@ -342,16 +362,13 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
       return (
         <div
           data-message-id={m.id}
-          className={cn(
-            'my-1.5 flex items-baseline gap-2 text-[12px] text-muted-foreground',
-            failed && 'text-destructive',
-          )}
+          className={failed ? 'axc-sim-phase axc-sim-phase-failed' : 'axc-sim-phase'}
         >
-          <Badge variant={failed ? 'destructive' : 'secondary'} className="font-normal">
+          <Tag size="small" color={failed ? 'red' : 'grey'}>
             {failed ? m.actor : (label ?? '系统')}
-          </Badge>
+          </Tag>
           {!label && (
-            <span className="min-w-0 [&_.axc-md]:text-[12px]">
+            <span className="axc-sim-phase-text">
               {renderMessage?.(m) ?? <Markdown text={m.text} Link={Link} />}
             </span>
           )}
@@ -360,30 +377,22 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
     }
     if (m.kind === 'interview')
       return (
-        <article data-message-id={m.id} className="my-3 rounded-xl border border-dashed bg-card p-4">
-          <header className="mb-1 flex items-center gap-2 text-sm">
-            <Badge variant="outline" className="font-normal">
+        <article data-message-id={m.id} className="axc-sim-card axc-sim-card-interview">
+          <header className="axc-sim-card-head">
+            <Tag size="small" type="ghost">
               采访
-            </Badge>
+            </Tag>
             <strong>{m.target === 'all' ? '全体参与者' : name(m.target ?? '')}</strong>
           </header>
-          <p className="mb-1.5 font-medium">问：{m.question}</p>
+          <p className="axc-sim-question">问：{m.question}</p>
           {renderMessage?.(m) ?? <Markdown text={m.text} streaming={m.streaming} Link={Link} />}
         </article>
       );
     const color = SPEAKER[(tone >= 0 ? tone : 0) % SPEAKER.length];
     return (
-      <article
-        data-message-id={m.id}
-        className="my-3 rounded-xl border bg-card px-4 pt-3 pb-2"
-        style={{ borderLeft: `3px solid ${color}` }}
-      >
-        <header className="mb-1 flex items-center gap-2 text-sm">
-          <span
-            className="flex size-6 items-center justify-center rounded-md text-xs font-bold text-white"
-            style={{ background: color }}
-            aria-hidden
-          >
+      <article data-message-id={m.id} className="axc-sim-card" style={{ borderLeftColor: color }}>
+        <header className="axc-sim-card-head">
+          <span className="axc-sim-avatar" style={{ background: color }} aria-hidden>
             {m.actor.slice(0, 1).toUpperCase()}
           </span>
           <strong style={{ color }}>{m.actor}</strong>
@@ -437,39 +446,54 @@ export function SimulationForm({
 }) {
   const [v, setV] = React.useState(initial ?? blank);
   const [error, setError] = React.useState('');
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
+  const row = (
+    key: string,
+    label: string,
+    children: React.ReactNode,
+    opts: { hint?: string; wide?: boolean } = {},
+  ) => (
+    <Form.Slot
+      key={key}
+      className={opts.wide ? 'axc-sim-form-wide' : undefined}
+      label={{ text: label, name: `sf-${key}` }}
+      error={{ error: errors[key], helpText: opts.hint, validateStatus: errors[key] ? 'error' : 'default' }}
+    >
+      {children}
+    </Form.Slot>
+  );
   const text = (
     key: keyof SimulationDefinition,
     label: string,
     opts: { multiline?: boolean; hint?: string; wide?: boolean } = {},
-  ) => (
-    <Field
-      key={key}
-      label={label}
-      htmlFor={`sf-${key}`}
-      hint={opts.hint}
-      className={opts.wide || opts.multiline ? 'sm:col-span-2' : undefined}
-    >
-      {opts.multiline ? (
-        <Textarea
+  ) =>
+    row(
+      key,
+      label,
+      opts.multiline ? (
+        <TextArea
           id={`sf-${key}`}
           aria-label={label}
           rows={3}
           value={String(v[key])}
-          onChange={(e) => setV({ ...v, [key]: e.target.value })}
+          onChange={(x) => setV({ ...v, [key]: x })}
         />
       ) : (
         <Input
           id={`sf-${key}`}
           aria-label={label}
           value={String(v[key])}
-          onChange={(e) => setV({ ...v, [key]: e.target.value })}
+          validateStatus={errors[key] ? 'error' : 'default'}
+          onChange={(x) => setV({ ...v, [key]: x })}
         />
-      )}
-    </Field>
-  );
-  const num = (key: 'maxRounds' | 'maxSteps', label: string) => (
-    <Field label={label} htmlFor={`sf-${key}`}>
+      ),
+      { hint: opts.hint, wide: opts.wide || opts.multiline },
+    );
+  const num = (key: 'maxRounds' | 'maxSteps', label: string) =>
+    row(
+      key,
+      label,
       <Input
         id={`sf-${key}`}
         aria-label={label}
@@ -477,87 +501,85 @@ export function SimulationForm({
         min={1}
         max={200}
         value={String(v[key])}
-        onChange={(e) => setV({ ...v, [key]: Number(e.target.value) })}
-      />
-    </Field>
-  );
+        onChange={(x) => setV({ ...v, [key]: Number(x) })}
+      />,
+    );
+  const submit = () => {
+    if (busy) return;
+    setError('');
+    const parsed = definitionSchema.safeParse({ ...v, topic: v.topic.trim() || v.objective });
+    if (!parsed.success) {
+      const map: Record<string, string> = {};
+      for (const i of parsed.error.issues) map[i.path.join('.')] ??= i.message;
+      setErrors(map);
+      setError(parsed.error.issues.map((i) => i.message).join('；'));
+      return;
+    }
+    setErrors({});
+    setBusy(true);
+    void onSave(parsed.data)
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
   return (
-    <form
-      className="flex min-h-0 flex-1 flex-col"
-      aria-label="推演任务表单"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (busy) return;
-        setError('');
-        const parsed = definitionSchema.safeParse({ ...v, topic: v.topic.trim() || v.objective });
-        if (!parsed.success) {
-          setError(parsed.error.issues.map((i) => i.message).join('；'));
-          return;
-        }
-        setBusy(true);
-        void onSave(parsed.data)
-          .catch((e) => setError(errorText(e)))
-          .finally(() => setBusy(false));
-      }}
-    >
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-7">
-          <h2 className="text-lg font-semibold">{initial ? '编辑推演' : '新建推演'}</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
+    <Form labelPosition="top" className="axc-sim-form" aria-label="推演任务表单" onSubmit={submit}>
+      <div className="axc-sim-form-scroll">
+        <div className="axc-sim-form-inner">
+          <Typography.Title heading={5}>{initial ? '编辑推演' : '新建推演'}</Typography.Title>
+          <div className="axc-sim-form-grid">
             {text('name', '任务名称')}
-            <Field label="模式" htmlFor="sf-mode">
-              <NativeSelect
+            {row(
+              'mode',
+              '模式',
+              <LabelledSelect
                 id="sf-mode"
-                aria-label="模式"
+                label="模式"
+                className="axc-sim-full"
                 value={v.mode}
-                onChange={(e) => setV({ ...v, mode: e.target.value as SimulationDefinition['mode'] })}
-              >
-                {Object.keys(modes).map((m) => (
-                  <option key={m} value={m}>
-                    {modeLabel(m)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
+                onSelect={(m) => setV({ ...v, mode: m as SimulationDefinition['mode'] })}
+                options={Object.keys(modes).map((m) => ({ value: m, label: modeLabel(m) }))}
+              />,
+            )}
             {text('objective', '目标', { multiline: true })}
             {['group_chat', 'supervisor', 'discussion'].includes(v.mode) &&
               text('topic', '讨论议题', { hint: '留空时使用目标', wide: true })}
-            <fieldset className="sm:col-span-2">
-              <legend className="mb-2 text-[12px] font-medium">
+            <fieldset className="axc-sim-form-wide axc-sim-agents">
+              <legend>
                 参与者{' '}
-                <span className="font-normal text-muted-foreground">
+                <Typography.Text type="tertiary" size="small">
                   至少 {modes[v.mode]} 名 · 已选 {v.agents.length}
-                </span>
+                </Typography.Text>
               </legend>
-              <div className="flex flex-wrap gap-2">
+              <Space wrap>
                 {agents.map((a) => {
                   const on = v.agents.includes(a.id);
                   return (
-                    <label
+                    <Checkbox
                       key={a.id}
-                      className={cn(
-                        'flex cursor-pointer items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50',
-                        on && 'border-primary bg-accent text-accent-foreground',
-                      )}
+                      aria-label={a.name}
+                      type="pureCard"
+                      checked={on}
+                      onChange={(e) =>
+                        setV({
+                          ...v,
+                          agents: e.target.checked
+                            ? [...v.agents, a.id]
+                            : v.agents.filter((id) => id !== a.id),
+                        })
+                      }
                     >
-                      <Checkbox
-                        aria-label={a.name}
-                        checked={on}
-                        onCheckedChange={(c) =>
-                          setV({
-                            ...v,
-                            agents: c === true ? [...v.agents, a.id] : v.agents.filter((id) => id !== a.id),
-                          })
-                        }
-                      />
-                      {a.avatar && <span aria-hidden>{a.avatar}</span>}
+                      {a.avatar && <span aria-hidden>{a.avatar} </span>}
                       {a.name}
-                    </label>
+                    </Checkbox>
                   );
                 })}
-                {agents.length === 0 && <p className="text-sm text-muted-foreground">没有可用的 Agent</p>}
-              </div>
+                {agents.length === 0 && <Typography.Text type="tertiary">没有可用的 Agent</Typography.Text>}
+              </Space>
+              {errors.agents && (
+                <Typography.Text type="danger" size="small">
+                  {errors.agents}
+                </Typography.Text>
+              )}
             </fieldset>
             {v.mode === 'redblue' ? (
               <>
@@ -569,34 +591,34 @@ export function SimulationForm({
             )}
             {text('background', '背景', { multiline: true })}
           </div>
-          <fieldset className="border-t border-dashed pt-4">
-            <legend className="sr-only">运行参数</legend>
-            <p className="mb-3 text-[12px] text-muted-foreground">运行参数</p>
-            <div className="grid max-w-md grid-cols-2 gap-4">
+          <fieldset className="axc-sim-form-params">
+            <legend className="axc-sim-sr-only">运行参数</legend>
+            <Typography.Text type="tertiary" size="small">
+              运行参数
+            </Typography.Text>
+            <div className="axc-sim-form-grid axc-sim-form-narrow">
               {num('maxRounds', '最大轮次')}
               {num('maxSteps', '最大步骤')}
             </div>
           </fieldset>
         </div>
       </div>
-      <footer className="border-t bg-background">
-        <div className="mx-auto flex max-w-3xl items-center gap-2 px-6 py-3">
-          {error ? (
-            <p role="alert" className="flex-1 text-sm text-destructive">
-              {error}
-            </p>
-          ) : (
-            <span className="flex-1" />
-          )}
-          <Button variant="ghost" onClick={onCancel}>
-            取消
-          </Button>
-          <Button type="submit" loading={busy} className="min-w-20">
+      <footer className="axc-sim-form-footer">
+        {error ? (
+          <Typography.Text role="alert" type="danger" className="axc-sim-grow">
+            {error}
+          </Typography.Text>
+        ) : (
+          <span className="axc-sim-grow" />
+        )}
+        <Space>
+          <Button onClick={onCancel}>取消</Button>
+          <Button htmlType="submit" theme="solid" loading={busy}>
             保存
           </Button>
-        </div>
+        </Space>
       </footer>
-    </form>
+    </Form>
   );
 }
 
@@ -614,7 +636,9 @@ function Manager({ scope }: SimulationManagerProps) {
   const [selected, setSelected] = React.useState<string>();
   const [editing, setEditing] = React.useState<Meta | null | undefined>();
   const [deleting, setDeleting] = React.useState<Meta>();
-  const [error, setError] = React.useState('');
+  // Keep the last title while the drawer animates closed. / 抽屉收起动画期间保留上次标题。
+  const lastEditing = React.useRef<Meta | null>(null);
+  if (editing !== undefined) lastEditing.current = editing;
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
@@ -637,21 +661,69 @@ function Manager({ scope }: SimulationManagerProps) {
         }}
       />
     );
-  if (editing !== undefined)
-    return (
-      <Page>
-        <SimulationForm
-          initial={editing?.definition}
-          agents={catalog.data?.agents ?? []}
-          onCancel={() => setEditing(undefined)}
-          onSave={async (d) => {
-            await client.saveSimulation(scope, d, editing?.id);
-            setEditing(undefined);
-            reload();
-          }}
-        />
-      </Page>
-    );
+  const columns: DataColumn<Meta>[] = [
+    {
+      key: 'title',
+      title: '任务',
+      render: ({ row }) => (
+        <button type="button" className="axc-sim-link" onClick={() => setSelected(row.id)}>
+          <Typography.Text strong>{row.title}</Typography.Text>
+        </button>
+      ),
+    },
+    {
+      key: 'mode',
+      title: '类型',
+      width: 110,
+      render: ({ row }) => <Tag type="ghost">{modeLabel(row.definition?.mode)}</Tag>,
+    },
+    {
+      key: 'agents',
+      title: '参与者',
+      ellipsis: true,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {row.definition?.agents.map(name).join('、')}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'status',
+      title: '状态',
+      width: 100,
+      render: ({ row }) => <Tag color={tone(row.status)}>{statusLabel(row.status)}</Tag>,
+    },
+    { key: 'round', title: '轮次', width: 70, render: ({ row }) => row.round || '—' },
+    {
+      key: 'createdAt',
+      title: '创建时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.createdAt)}
+        </Typography.Text>
+      ),
+    },
+  ];
+  const actions: TableAction<Meta>[] = [
+    { key: 'open', label: '打开', icon: <IconComment />, onClick: (m) => setSelected(m.id) },
+    {
+      key: 'edit',
+      label: '编辑',
+      icon: <IconEdit />,
+      visible: (m) => m.capabilities.edit,
+      onClick: (m) => setEditing(m),
+    },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete />,
+      type: 'danger',
+      visible: (m) => m.capabilities.delete,
+      onClick: (m) => setDeleting(m),
+    },
+  ];
+  const fault = catalog.error || list.error;
   return (
     <Page>
       <PageHeader
@@ -659,8 +731,7 @@ function Manager({ scope }: SimulationManagerProps) {
         description="让多个 Agent 围绕一个目标讨论、对抗或模拟，观察过程、随时采访并生成报告。"
         actions={
           catalog.data?.createSimulation && (
-            <Button onClick={() => setEditing(null)}>
-              <Plus />
+            <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
               新建推演
             </Button>
           )
@@ -671,127 +742,82 @@ function Manager({ scope }: SimulationManagerProps) {
           onChange={(keyword) => setFilter({ ...filter, keyword })}
           placeholder="搜索推演"
         />
-        <NativeSelect
-          aria-label="类型筛选"
-          className="w-32"
+        <LabelledSelect
+          label="类型筛选"
+          className="axc-sim-filter"
           value={filter.mode}
-          onChange={(e) => setFilter({ ...filter, mode: e.target.value as Filter['mode'] })}
-        >
-          <option value="">全部类型</option>
-          {Object.keys(modes).map((m) => (
-            <option key={m} value={m}>
-              {modeLabels[m]}
-            </option>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="状态筛选"
-          className="w-32"
+          onSelect={(mode) => setFilter({ ...filter, mode: mode as Filter['mode'] })}
+          options={[
+            { value: '', label: '全部类型' },
+            ...Object.keys(modes).map((m) => ({ value: m, label: modeLabels[m] })),
+          ]}
+        />
+        <LabelledSelect
+          label="状态筛选"
+          className="axc-sim-filter"
           value={filter.status}
-          onChange={(e) => setFilter({ ...filter, status: e.target.value })}
-        >
-          <option value="">全部状态</option>
-          {['idle', 'running', 'paused', 'completed', 'cancelled', 'failed'].map((s) => (
-            <option key={s} value={s}>
-              {statusLabel(s)}
-            </option>
-          ))}
-        </NativeSelect>
+          onSelect={(status) => setFilter({ ...filter, status })}
+          options={[
+            { value: '', label: '全部状态' },
+            ...['idle', 'running', 'paused', 'completed', 'cancelled', 'failed'].map((s) => ({
+              value: s,
+              label: statusLabel(s),
+            })),
+          ]}
+        />
       </PageHeader>
-      {(error || catalog.error || list.error) && (
-        <p role="alert" className="border-b bg-destructive/10 px-6 py-2 text-sm text-destructive">
-          {error || errorText(catalog.error || list.error)}
-        </p>
+      {fault && (
+        <div role="alert" className="axc-sim-error">
+          <Typography.Text type="danger">{errorText(fault)}</Typography.Text>
+        </div>
       )}
-      <PageBody>
-        {list.data?.length === 0 && <Empty icon={<MessagesSquare />} title="暂无推演任务" />}
+      <PageBody className="axc-sim-list">
+        {list.data?.length === 0 && <Empty image={<IconComment size="extra-large" />} title="暂无推演任务" />}
         {!!list.data?.length && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">任务</Th>
-                <Th>类型</Th>
-                <Th>参与者</Th>
-                <Th>状态</Th>
-                <Th>轮次</Th>
-                <Th>创建时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {list.data.map((m) => (
-                <Tr key={m.id}>
-                  <Td className="max-w-sm pl-6">
-                    <button
-                      type="button"
-                      className="cursor-pointer text-left font-medium hover:underline"
-                      onClick={() => setSelected(m.id)}
-                    >
-                      {m.title}
-                    </button>
-                  </Td>
-                  <Td>
-                    <Badge variant="outline" className="font-normal">
-                      {modeLabel(m.definition?.mode)}
-                    </Badge>
-                  </Td>
-                  <Td className="max-w-56 truncate text-[12px] text-muted-foreground">
-                    {m.definition?.agents.map(name).join('、')}
-                  </Td>
-                  <Td>
-                    <Badge variant={tone(m.status)} className="font-normal">
-                      {statusLabel(m.status)}
-                    </Badge>
-                  </Td>
-                  <Td className="tabular-nums">{m.round || '—'}</Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(m.createdAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <Menu>
-                      <MenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`${m.title} 操作`}>
-                          <MoreHorizontal />
-                        </Button>
-                      </MenuTrigger>
-                      <MenuContent>
-                        <MenuItem onSelect={() => setSelected(m.id)}>
-                          <MessagesSquare />
-                          打开
-                        </MenuItem>
-                        {m.capabilities.edit && (
-                          <MenuItem onSelect={() => setEditing(m)}>
-                            <Pencil />
-                            编辑
-                          </MenuItem>
-                        )}
-                        {m.capabilities.delete && (
-                          <>
-                            <MenuSeparator />
-                            <MenuItem destructive onSelect={() => setDeleting(m)}>
-                              <Trash2 />
-                              删除 {m.title}
-                            </MenuItem>
-                          </>
-                        )}
-                      </MenuContent>
-                    </Menu>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+          <DataTable<Meta>
+            rows={list.data}
+            rowKey="id"
+            columns={columns}
+            actions={actions}
+            actionOverflow={3}
+            onActionError={(e) => notify.error(errorText(e))}
+          />
         )}
       </PageBody>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
+      <Drawer
+        open={editing !== undefined}
+        size="medium"
+        title={lastEditing.current ? '编辑推演' : '新建推演'}
+        onClose={() => setEditing(undefined)}
+      >
+        {editing !== undefined && (
+          <SimulationForm
+            key={editing?.id ?? 'new'}
+            initial={editing?.definition}
+            agents={catalog.data?.agents ?? []}
+            onCancel={() => setEditing(undefined)}
+            onSave={async (d) => {
+              await client.saveSimulation(scope, d, editing?.id);
+              setEditing(undefined);
+              reload();
+            }}
+          />
+        )}
+      </Drawer>
+      <Dialog
+        visible={!!deleting}
         title={`删除推演「${deleting?.title}」？`}
-        onConfirm={() =>
+        okText="删除"
+        okType="danger"
+        onClose={() => setDeleting(undefined)}
+        onOk={() =>
           client
             .command({ kind: 'simulation', scope, id: deleting!.id }, { type: 'delete' })
-            .then(reload)
-            .catch((e) => setError(errorText(e)))
+            .then(() => {
+              notify.success('已删除');
+              reload();
+            })
+            .catch((e) => notify.error(errorText(e)))
         }
       />
     </Page>

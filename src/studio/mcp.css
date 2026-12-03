@@ -1,0 +1,40 @@
+.axc-mcp-body {
+  padding: 16px;
+}
+.axc-mcp-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 320px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-mcp-test {
+  width: 100%;
+}
+.axc-mcp-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-mcp-tools > li {
+  padding: 8px 12px;
+}
+.axc-mcp-tools > li + li {
+  border-top: 1px solid var(--semi-color-border);
+}
+.axc-mcp-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: 16px;
+}
+.axc-mono,
+.axc-mono input,
+.axc-mono textarea {
+  font-family: var(--semi-font-family-mono, ui-monospace, monospace);
+}

@@ -1,0 +1,15 @@
+.axc-memory-agent {
+  width: 176px;
+}
+.axc-memory-content {
+  max-width: 576px;
+  line-height: 1.6;
+}
+.axc-memory-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.axc-memory-empty {
+  padding: 48px 24px;
+}

@@ -5,7 +5,7 @@ import time
 import zipfile
 import httpx
 import pytest
-from axc_agent_engine import LLMStreamChunk
+from axc_agent_engine.host import LLMStreamChunk
 from fastapi.testclient import TestClient
 from server.app import create_app
 from server.models import FixtureModel
@@ -150,7 +150,7 @@ def test_agent_crud_validate_export_and_model_status(client):
     assert not bad['ok'] and {e['path'] for e in bad['errors']} == {'name', 'runtime.maxRounds'}
     engine_bad = client.post('/api/agents/validate', json=agent_body('坏', plugins={'por': {'enabled': True, 'config': {'mode': 'bogus'}}},
                                                                      strategy='por')).json()
-    assert not engine_bad['ok'] and engine_bad['errors'][0]['path'] == 'plugins'
+    assert not engine_bad['ok'] and engine_bad['errors'][0]['path'] == 'plugins.por'
 
     export = client.get(f'/api/agents/{GENERAL_ID}/export')
     assert export.headers['content-type'].startswith('text/yaml') and 'attachment' in export.headers['content-disposition']
@@ -296,7 +296,8 @@ def test_plugin_catalog_shape(client):
     # Engine declarations: Chinese tool names and capability risks. / 引擎声明：工具中文名与能力风险。
     collaboration = plugins['collaboration']
     assert {t['name']: t['displayName'] for t in collaboration['tools']}['delegate_task'] == '委派契约任务'
-    assert collaboration['capabilities'] == [{'name': 'agent_call', 'riskLevel': 'safe'}]
+    assert collaboration['capabilities'] == [{'name': 'agent_call', 'riskLevel': 'safe'},
+                                             {'name': 'task_reconcile', 'riskLevel': 'moderate'}]
     assert collaboration['dependsOn'] == [] and plugins['mcp']['dynamicTools']
     compress = {f['key']: f for f in plugins['compress']['fields']}
     assert compress['tool_result']['type'] == 'object' and compress['tool_result']['children']
@@ -398,7 +399,7 @@ def test_every_reply_is_forkable_and_archive_keeps_the_fork_tree(client):
 def test_unexpected_errors_report_their_reason(tmp_path, monkeypatch):
     """An engine failure (e.g. a plugin that cannot initialize) returns its message, not a bare 500.
     引擎失败（如插件初始化失败）返回具体原因，而不是只有 500。"""
-    from axc_agent_engine.core.errors import PluginInitError
+    from axc_agent_engine.host import PluginInitError
     host = HostService(tmp_path, FixtureModel(), seed=True)
 
     async def broken(*args, **kwargs):
@@ -431,12 +432,12 @@ def test_summary_endpoint_streams_text_and_stores_it(client):
 def test_plugin_catalog_matches_every_engine_declaration(client):
     registry = client.host.registry
     plugins = {p['name']: p for p in client.get('/api/plugins').json()}
-    assert set(plugins) == set(registry.names())
+    assert set(plugins) == set(registry.list_plugin_ids())
     for name, plugin in plugins.items():
         declaration = registry.get_plugin_declaration(name)
         assert plugin['displayName'] == declaration.display_name
         assert plugin['tools'] == [dict(name=t.name, displayName=t.display_name, capability=t.capability,
-                                        riskLevel=t.risk_level) for t in declaration.tools]
+                                        riskLevel=t.risk_level, loadable=t.loadable) for t in declaration.tools]
         assert plugin['capabilities'] == [dict(name=c.name, riskLevel=c.risk_level) for c in declaration.capabilities]
         assert plugin['dependsOn'] == registry.get_plugin_dependencies(name)
         assert plugin['dynamicTools'] == declaration.dynamic_tools

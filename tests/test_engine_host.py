@@ -94,9 +94,14 @@ async def test_por_live_inputs_stop_resume_and_parallel_steps(tmp_path):
         await asyncio.wait_for(model.entered.wait(),5)
         for ident,text in [('one','先看中文'),('two','再看英文')]:
             await host.command('conversation',m['id'],SCOPE,dict(type='send',mode='insert',requestId=ident,text=text,attachments=[]))
+        steps=lambda:[a for a in host.snapshot('conversation',m['id'],SCOPE)['activities'] if a['kind']=='step']
+        for _ in range(250):  # Step events reach the host after the first step starts streaming. / 步骤事件稍后到达。
+            if len(steps())>=2:
+                break
+            await asyncio.sleep(.02)
         state=host.snapshot('conversation',m['id'],SCOPE)
         assert [q['id'] for q in state['queue']]==['one','two']
-        assert len([a for a in state['activities'] if a['kind']=='step'])>=2
+        assert len(steps())>=2
         await host.command('conversation',m['id'],SCOPE,dict(type='stop'))
         model.release.set()
         await asyncio.wait_for(host.tasks['conversation:'+m['id']],5)

@@ -1,0 +1,49 @@
+/* Page frame shared by every studio section. / 各分区共用的页面框架。 */
+.axc-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.axc-page-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.axc-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.axc-page-header-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.axc-page-header-title {
+  flex: 1;
+  min-width: 0;
+}
+.axc-page-header-title .semi-typography-paragraph {
+  margin-top: 2px;
+}
+.axc-page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.axc-page-search {
+  width: 256px;
+  max-width: 100%;
+}
+.axc-page-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
+}

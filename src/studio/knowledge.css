@@ -1,0 +1,57 @@
+.axc-knowledge-body {
+  padding: 16px;
+}
+.axc-knowledge-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 420px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-knowledge-docs,
+.axc-knowledge-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.axc-knowledge-docs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.axc-knowledge-empty {
+  padding: 24px 0;
+  text-align: center;
+}
+.axc-knowledge-doc {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.axc-knowledge-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--semi-border-radius-medium);
+  color: var(--semi-color-text-2);
+}
+.axc-knowledge-icon:hover {
+  background: var(--semi-color-fill-0);
+}
+.axc-knowledge-label {
+  margin-bottom: -6px;
+  color: var(--semi-color-text-0);
+  font-weight: 600;
+  font-size: 14px;
+}
+.axc-knowledge-required::before {
+  content: '*';
+  margin-right: 2px;
+  color: var(--semi-color-danger);
+}

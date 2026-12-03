@@ -9,7 +9,6 @@ import {
   type StudioClient,
 } from '../src/index';
 import { noCapabilities, type Snapshot, type ResourceEvent } from '../src/core';
-import '../src/styles.css';
 const scope = { key: 'qa' };
 const state: Snapshot = {
   seq: 1,
@@ -77,7 +76,7 @@ function App() {
       client={host as StudioClient}
       theme={dark ? 'dark' : 'light'}
       Link={Link}
-      className="!h-auto"
+      style={{ height: 'auto' }}
     >
       <button onClick={() => setDark(!dark)}>切换主题</button>
       <button

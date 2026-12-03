@@ -5,10 +5,5 @@ body,
   margin: 0;
 }
 body {
-  background: #f8faf8;
-}
-@media (prefers-color-scheme: dark) {
-  body {
-    background: #1a2224;
-  }
+  background: var(--semi-color-bg-0);
 }

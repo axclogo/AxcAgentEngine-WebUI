@@ -30,3 +30,6 @@ Element.prototype.scrollTo = vi.fn();
 window.matchMedia = vi
   .fn()
   .mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+// The Semi UI entry loads lottie-web, which draws on a 2D canvas at import time; jsdom has no canvas.
+// Semi UI 入口会加载 lottie-web，导入时即调用 2D canvas；jsdom 没有 canvas 实现。
+HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ fillRect: vi.fn() })) as never;

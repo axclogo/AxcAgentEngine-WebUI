@@ -1,0 +1,219 @@
+.axc-agents-body {
+  padding: 16px;
+}
+.axc-agents-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-agents-name-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.axc-agents-avatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-fill-0);
+  font-size: 18px;
+}
+.axc-agents-bindings {
+  display: flex;
+  gap: 6px;
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+.axc-agents-bindings > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.axc-agents-status {
+  width: 128px;
+}
+.axc-agents-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.axc-agents-grow {
+  flex: 1;
+  min-width: 0;
+}
+.axc-agents-form {
+  margin-top: 8px;
+}
+.axc-agents-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+}
+.axc-agents-avatar-button {
+  font-size: 18px;
+}
+.axc-agents-avatars {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  padding: 8px;
+}
+.axc-agents-avatars .semi-dropdown-item {
+  justify-content: center;
+  font-size: 18px;
+}
+.axc-agents-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.axc-agents-span {
+  grid-column: 1 / -1;
+}
+.axc-agents-fill {
+  width: 100%;
+}
+.axc-agents-stack,
+.axc-agents-stack-tight,
+.axc-agents-plugins {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.axc-agents-stack-tight {
+  gap: 6px;
+}
+.axc-agents-notice {
+  padding: 16px;
+  border: 1px dashed var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-agents-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-agents-setting-text {
+  display: flex;
+  flex-direction: column;
+}
+.axc-agents-number {
+  width: 96px;
+  flex-shrink: 0;
+}
+.axc-agents-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-agents-grants,
+.axc-agents-caps,
+.axc-agents-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.axc-agents-grants > li,
+.axc-agents-caps > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.axc-agents-level {
+  width: 128px;
+}
+.axc-agents-validation {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.axc-agents-yaml {
+  max-height: 60vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-fill-0);
+  color: var(--semi-color-text-0);
+  font-family: var(--semi-font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.axc-agents-plugin {
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-agents-plugin.is-on {
+  border-color: var(--semi-color-primary);
+}
+.axc-agents-plugin-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.axc-agents-plugin-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-agents-plugin-toggle:disabled {
+  cursor: default;
+}
+.axc-agents-plugin-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.axc-agents-chevron {
+  flex-shrink: 0;
+  color: var(--semi-color-text-2);
+  transition: transform 0.15s;
+}
+.axc-agents-chevron.is-open {
+  transform: rotate(90deg);
+}
+.axc-agents-chevron.is-hidden {
+  visibility: hidden;
+}
+.axc-agents-plugin-caps {
+  padding: 0 16px 12px;
+}
+.axc-agents-plugin-caps:empty {
+  display: none;
+}
+.axc-agents-plugin-config {
+  padding: 16px;
+  border-top: 1px solid var(--semi-color-border);
+}

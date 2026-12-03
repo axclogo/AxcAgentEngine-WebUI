@@ -1,10 +1,13 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Brain, Trash2 } from 'lucide-react';
+import { Button, Empty, Select, Tag, Typography } from '@douyinfe/semi-ui';
+import { IconDelete } from '@douyinfe/semi-icons';
+import { DataTable, type DataColumn } from '@axclogo/uikit/table';
+import { Dialog } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import type { Memory } from './schema';
-import { Badge, Button, Empty, NativeSelect, Table, THead, TBody, Tr, Th, Td } from '../ui/primitives';
-import { Confirm } from '../ui/overlay';
 import {
   Page,
   PageBody,
@@ -17,6 +20,7 @@ import {
   matches,
 } from './page';
 import { useAgents } from './agents';
+import './memory.css';
 
 const layerLabel: Record<string, string> = {
   identity: '身份',
@@ -47,6 +51,60 @@ export function MemoryManager() {
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const withMemory = agents.data?.filter((a) => a.plugins.memory?.enabled) ?? [];
   const rows = (q.data ?? []).filter((m) => matches(keyword, m.content, m.factType));
+  const agentLabel = React.useId();
+  const columns: DataColumn<Memory>[] = [
+    {
+      key: 'content',
+      title: '内容',
+      render: ({ row }) => (
+        <Typography.Paragraph className="axc-memory-content">{row.content}</Typography.Paragraph>
+      ),
+    },
+    {
+      key: 'agent',
+      title: 'Agent',
+      width: 140,
+      render: ({ row }) => <Typography.Text size="small">{agentName(row.agentId)}</Typography.Text>,
+    },
+    {
+      key: 'layer',
+      title: '类型',
+      width: 160,
+      render: ({ row }) => (
+        <span className="axc-memory-tags">
+          <Tag>{layerLabel[row.layer] ?? row.layer}</Tag>
+          {row.factType && <Tag type="ghost">{row.factType}</Tag>}
+        </span>
+      ),
+    },
+    { key: 'importance', title: '重要度', width: 90, render: ({ row }) => row.importance.toFixed(2) },
+    { key: 'accessCount', title: '使用次数', width: 90, render: ({ row }) => row.accessCount },
+    {
+      key: 'createdAt',
+      title: '记下时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.createdAt)}
+        </Typography.Text>
+      ),
+    },
+    {
+      key: 'delete',
+      title: '',
+      width: 56,
+      render: ({ row }) => (
+        <Button
+          theme="borderless"
+          type="tertiary"
+          size="small"
+          icon={<IconDelete />}
+          aria-label="删除这条记忆"
+          onClick={() => setDeleting(row)}
+        />
+      ),
+    },
+  ];
   return (
     <Page>
       <PageHeader
@@ -54,88 +112,46 @@ export function MemoryManager() {
         description="Agent 在对话中记住的事实与偏好（引擎记忆插件）。在 Agent 的「插件」里开启「记忆系统」后才会写入。"
       >
         <SearchBox value={keyword} onChange={setKeyword} placeholder="搜索记忆内容" />
-        <NativeSelect
-          aria-label="Agent"
-          className="w-44"
+        <span id={agentLabel} hidden>
+          Agent
+        </span>
+        <Select
+          aria-labelledby={agentLabel}
+          className="axc-memory-agent"
           value={agentId}
-          onChange={(e) => setAgentId(e.target.value)}
-        >
-          <option value="">全部 Agent</option>
-          {agents.data?.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.avatar} {a.name}
-            </option>
-          ))}
-        </NativeSelect>
+          onSelect={(v) => setAgentId(String(v))}
+          optionList={[
+            { value: '', label: '全部 Agent' },
+            ...(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.avatar} ${a.name}` })),
+          ]}
+        />
       </PageHeader>
       <PageBody>
         <LoadState loading={q.isLoading} error={q.error} />
         {q.data && rows.length === 0 && (
-          <Empty icon={<Brain />} title={q.data.length ? '没有匹配的记忆' : '还没有记忆'}>
-            {!q.data.length &&
+          <Empty
+            className="axc-memory-empty"
+            title={q.data.length ? '没有匹配的记忆' : '还没有记忆'}
+            description={
+              !q.data.length &&
               (withMemory.length
                 ? `已开启记忆的 Agent：${withMemory.map((a) => a.name).join('、')}。和它们对话后，这里会出现记下的内容。引擎默认只保留 50 字以上的事实，中文对话建议在插件配置里把「最小内容长度」调小。`
-                : '还没有 Agent 开启记忆系统。')}
-          </Empty>
+                : '还没有 Agent 开启记忆系统。')
+            }
+          />
         )}
-        {rows.length > 0 && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">内容</Th>
-                <Th>Agent</Th>
-                <Th>类型</Th>
-                <Th>重要度</Th>
-                <Th>使用次数</Th>
-                <Th>记下时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {rows.map((m) => (
-                <Tr key={m.id}>
-                  <Td className="max-w-xl pl-6 text-[13px] leading-relaxed">{m.content}</Td>
-                  <Td className="text-[12px] whitespace-nowrap">{agentName(m.agentId)}</Td>
-                  <Td>
-                    <div className="flex flex-wrap gap-1">
-                      <Badge variant="secondary" className="font-normal">
-                        {layerLabel[m.layer] ?? m.layer}
-                      </Badge>
-                      {m.factType && (
-                        <Badge variant="outline" className="font-normal">
-                          {m.factType}
-                        </Badge>
-                      )}
-                    </div>
-                  </Td>
-                  <Td className="tabular-nums">{m.importance.toFixed(2)}</Td>
-                  <Td className="tabular-nums">{m.accessCount}</Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(m.createdAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="删除这条记忆"
-                      onClick={() => setDeleting(m)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
-        )}
+        {rows.length > 0 && <DataTable<Memory> rows={rows} rowKey="id" columns={columns} />}
       </PageBody>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
+      <Dialog
+        visible={!!deleting}
         title="删除这条记忆？"
-        description={deleting?.content}
-        onConfirm={() => remove.mutateAsync(deleting!)}
-      />
+        okText="删除"
+        okType="danger"
+        onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
+        onClose={() => setDeleting(undefined)}
+      >
+        {deleting?.content}
+      </Dialog>
     </Page>
   );
 }

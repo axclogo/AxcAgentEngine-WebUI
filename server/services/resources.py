@@ -11,7 +11,8 @@ import json
 import logging
 from pathlib import Path
 import time
-from axc_agent_engine import Engine
+from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, RunOptions, WorkspaceCommandExecutor, create_host,
+                                   task_runtime_plugin)
 from axc_agent_engine.sidecar.multi_agent import MultiAgentSession, SessionMode, SessionConfig
 from axc_agent_engine.sidecar.simulation import SIMULATION_MODE_ADAPTERS, AgentPolicyAdapter, AgentProfile
 from ..crypto import SecretBox
@@ -26,14 +27,14 @@ from .interaction import PromptChannel, expire_pending
 from .knowledge import KnowledgeService
 from .mcp import McpService
 from .memories import MemoryService
-from .migrations import migrate
 from .providers import ProviderService
 from .runs import RunLog, ToolFailures
 from .sessions import SessionsService, new_conversation_fields
 from .turns import Turn
 from .seed import seed as seed_demo
 from .skills import SkillService
-from .task_projects import ProjectTasks
+from .task_runtime import HostTasks
+from .video import VideoProjects
 
 CAPS = ('send insert enqueue priority cancelRequest stop resume delete archive upload fork start pause interview '
         'report edit respond editMessage wake grants sendQueued approvalMode summarize').split()
@@ -61,6 +62,10 @@ def scoped(scope):
     return 'local'
 
 
+# The workbench is one local user: every run names that tenant and user, which the engine's default memory
+# scope (tenant_id, user_id, agent_name) and forks require. / 工作台是单个本机用户：每次运行声明该租户与用户。
+LOCAL_IDENTITY = {'tenant_id': 'local', 'user_id': 'local'}
+
 class HostService:
     def __init__(self, data, model=None, *, db=None, seed=False):
         # Absolute: skill symlinks and agent.yaml paths must not depend on the working directory.
@@ -68,15 +73,22 @@ class HostService:
         self.data = Path(data).resolve()
         self.data.mkdir(parents=True, exist_ok=True)
         self.db = Database(str(db or self.data / 'workbench.db'))
-        migrate(self.db)
         self.checkpoints = Checkpoints(self.db)
         self.registry = build_registry()
         self.kv = KVStore(self.db)
         self.tool_failures = ToolFailures()
-        self.project_tasks = ProjectTasks(self.data)
-        self.project_tasks.host = self
-        self.engine = Engine(task_resources=self.project_tasks.resources, plugin_registry=self.registry, checkpoint_store=self.checkpoints,
-                             message_persistence=Messages(self.db), kv_store=self.kv, audit_sink=self.tool_failures)
+        self.host_tasks = HostTasks(self.data)
+        self.host_tasks.host = self
+        workspaces = self.data / 'workspaces'
+        workspaces.mkdir(parents=True, exist_ok=True)
+        self.video = VideoProjects(self.db, self.data)
+        self.engine = create_host(
+            plugin_registry=self.registry,
+            runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
+            # Commands run inside {data}/workspaces; each agent's runtime.workspace is a folder there. Not an OS sandbox.
+            # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
+            services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
+                                  audit_sink=self.tool_failures, command_executor=WorkspaceCommandExecutor(str(workspaces))))
         # Shared model override (tests / fixture mode); None resolves each agent's providers.
         # 共享模型覆盖（测试或 fixture 模式）；None 表示按 Agent 解析提供商。
         self.model = model if model is not None else configured_model()
@@ -91,7 +103,7 @@ class HostService:
         self.agents_svc = AgentService(self.db, self.data, self.registry, self.providers, self.skills,
                                        self.knowledge, self.graphs, self.mcp, self.runs)
         self.agents_svc.sessions = self.sessions
-        self.agents_svc.task_resources = self.project_tasks.resources
+        self.agents_svc.task_resources = self.host_tasks.resources
         self.evals = EvalService(self.db, self.agents_svc)
         self.analytics = AnalyticsService(self.runs, self.providers)
         self.memories = MemoryService(self.kv)
@@ -132,9 +144,9 @@ class HostService:
     async def agent(self, agent_id):
         """Engine agent for an agent id, rebuilt when its definition changed. / 获取（必要时重建）引擎 Agent。"""
         self.agent_row(agent_id)
-        await self.project_tasks.initialize()
+        await self.host_tasks.initialize()
         async with self.agent_lock:
-            busy = self.busy(agent_id) or await self.project_tasks.agent_busy(agent_id)
+            busy = self.busy(agent_id) or await self.host_tasks.agent_busy(agent_id)
             return await self.agents_svc.instance(self.engine, agent_id, self.model, busy)
 
     async def unload_agent(self, agent_id):
@@ -146,7 +158,7 @@ class HostService:
         reload from storage; a busy one keeps its cache until its next rebuild.
         删除记忆；memory 插件按作用域缓存，空闲的所属 Agent 会被卸载以便重新加载。"""
         agent_id = await self.memories.delete(memory_id)
-        if agent_id and not self.busy(agent_id) and not await self.project_tasks.agent_busy(agent_id):
+        if agent_id and not self.busy(agent_id) and not await self.host_tasks.agent_busy(agent_id):
             await self.unload_agent(agent_id)
 
     def plugins(self):
@@ -178,7 +190,7 @@ class HostService:
             # 排队到下一轮（运行中可用）；优先发送 = 排到队首。
             enqueue=chat and running and not source_block, priority=chat and running and not source_block,
             cancelRequest=chat and bool(queued), sendQueued=chat and not running and not source_block and bool(queued),
-            approvalMode=chat and not source_block and self.asks_user(m['agentId']),
+            approvalMode=chat and not source_block,
             summarize=chat and bool(m.get('archived')),
             stop=status in ('running', 'paused'), resume=(chat and resumable and not source_block and status in ('cancelled', 'interrupted')) or status == 'paused',
             # Conversations are archived first and only archived ones can be deleted. / 会话须先归档才能删除。
@@ -194,11 +206,6 @@ class HostService:
             wake=chat and not source_block and not running and any(x.get('held') for x in row['snapshot']['messages']),
             grants=chat)
         return {k: values.get(k, False) for k in CAPS}
-
-    def asks_user(self, agent_id):
-        """The agent can ask the user (tool approvals or session access). / Agent 会向用户发起审批或会话授权。"""
-        agent = self.agents_svc.items.find(agent_id)
-        return bool(agent) and (agent['runtime']['humanInTheLoop'] or agent['runtime']['sessionOperations'])
 
     def resumable(self, run):
         """The run has a checkpoint and no write whose outcome is unknown; the engine refuses to resume those
@@ -309,7 +316,6 @@ class HostService:
                 or not target.get('runId'):
             raise ValueError('这条消息不能编辑')
         deleted = [x for x in s['messages'] if x['order'] >= target['order']]
-        deleted_ids = {x['id'] for x in deleted}
         runs = {target['runId']} | {x['runId'] for x in deleted if x.get('runId')}
         voided = {cp['id'] for cp in m['checkpoints']
                   if (saved := self.db.get('checkpoint', cp['id'])) and saved['run_id'] in runs}
@@ -318,11 +324,8 @@ class HostService:
             if r['kind'] != 'conversation':
                 continue
             cm = r['snapshot']['meta']
-            if cm.get('parentId') == m['id']:
-                fork = cm.get('forkCheckpointId')
-                legacy = not fork and any(x['id'] in deleted_ids for x in r['snapshot']['messages'])
-                if (fork and fork in voided) or legacy:
-                    branches += [k, *[d for d in self.descendants(k) if d not in branches]]
+            if cm['parentId'] == m['id'] and cm['forkCheckpointId'] in voided:
+                branches += [k, *[d for d in self.descendants(k) if d not in branches]]
             p = cm['provenance']
             if p['parentSessionId'] == m['id'] and p['parentRunId'] in runs:
                 sessions += [k, *self.descendants(k)]
@@ -352,7 +355,7 @@ class HostService:
         while frontier:
             parent = frontier.pop()
             for k, r in rows:
-                if r['snapshot']['meta'].get('parentId') == parent and k not in out:
+                if r['snapshot']['meta']['parentId'] == parent and k not in out:
                     out.append(k)
                     frontier.append(r['snapshot']['meta']['id'])
         return out
@@ -459,7 +462,7 @@ class HostService:
                 await (await self.agent(m['agentId'])).send_message(m['runId'], text, session_id=m['id'], message_id=c['requestId'])
                 self.emit(key, 'queue', dict(id=c['requestId'], order=row['snapshot']['seq'] + 1, text=text,
                                              status='accepted', runId=m['runId']))
-                if m.get('autoWakeups'):
+                if m['autoWakeups']:
                     self.meta(key, autoWakeups=0)
                 return {'events': [self.live_message(key, text, '你', 'chat', ident=c['requestId'], runId=m['runId'])]}
             turn = Turn(personal=True, attachments=tuple(attachments), message=dict(ident=c['requestId']))
@@ -472,8 +475,10 @@ class HostService:
             return {'events': [self.meta(key, approvalMode=c['approvalMode'])]}
         if action == 'stop':
             if row['kind'] == 'conversation':
-                if not self.engine.cancel_run(m['runId']):
-                    raise ValueError('运行尚未就绪或已结束，请刷新后重试')
+                try:
+                    self.engine.cancel_run(m['runId'], reason='user_stop')
+                except NotFoundError as exc:
+                    raise ValueError('运行尚未就绪或已结束，请刷新后重试') from exc
             else:
                 self.tasks[key].cancel()
                 await asyncio.gather(self.tasks[key], return_exceptions=True)
@@ -532,7 +537,7 @@ class HostService:
             answers = []
             for target in targets:
                 agent = await self.agent(target)
-                answer = await agent.chat(f"任务目标：{d['objective']}\n采访问题：{c['question']}", session_id=f"interview:{m['id']}:{target}")
+                answer = await agent.run(f"任务目标：{d['objective']}\n采访问题：{c['question']}", session_id=f"interview:{m['id']}:{target}")
                 answers.append(f'{self.display(target)}: {answer}')
             event = self.message(key, '\n\n'.join(answers), '采访', kind='interview', ident=c['requestId'], target=c['target'], question=c['question'])
             return {'events': [event]}
@@ -597,7 +602,10 @@ class HostService:
         for _ in range(int(HALT_TIMEOUT / 0.05)):
             if self.db.get('resource', key)['snapshot']['meta']['status'] != 'running':
                 return
-            self.engine.cancel_run(m['runId'])
+            try:
+                self.engine.cancel_run(m['runId'], reason='host_halt')
+            except NotFoundError:
+                pass  # Not registered yet or already ended; the loop re-checks the status. / 循环会重新检查状态。
             await asyncio.sleep(0.05)
         raise RuntimeError(f'会话未能在 {HALT_TIMEOUT} 秒内停止：{m["title"]}')
 
@@ -613,16 +621,16 @@ class HostService:
         # 引擎按切点写入分支会话历史；来源链由宿主注入。
         provenance = deepcopy(m['provenance'])
         child = await (await self.agent(m['agentId'])).fork_run(
-            saved['run_id'], checkpoint_id, metadata={'session_provenance': self.engine_provenance(provenance)})
+            saved['run_id'], checkpoint_id,
+            metadata={**LOCAL_IDENTITY, 'session_provenance': self.engine_provenance(provenance)})
         self.create('conversation', row['scopeObject'], m['agentId'], ident=child.session_id, parent_id=m['id'])
         child_key = self.key('conversation', child.session_id)
         cut = self.db.get('cut', checkpoint_id)
-        if cut:
-            child_row = self.db.get('resource', child_key)
-            child_row['snapshot']['messages'] = cut['messages']
-            # New messages are ordered by seq: start after the copied ones. / 新消息按 seq 排序，从复制的消息之后开始。
-            child_row['snapshot']['seq'] = max((x['order'] for x in cut['messages']), default=0)
-            self.db.put('resource', child_key, child_row)
+        child_row = self.db.get('resource', child_key)
+        child_row['snapshot']['messages'] = cut['messages']
+        # New messages are ordered by seq: start after the copied ones. / 新消息按 seq 排序，从复制的消息之后开始。
+        child_row['snapshot']['seq'] = max((x['order'] for x in cut['messages']), default=0)
+        self.db.put('resource', child_key, child_row)
         self.sessions.record_run(child.run_id, child.session_id, provenance)
         self.meta(child_key, status='cancelled', runId=child.run_id, title=m['title']+' · 分支',
                   provenance=provenance, forkCheckpointId=checkpoint_id)
@@ -738,8 +746,8 @@ class HostService:
         attachments = self.owned_attachments(key, c['attachments'])
         scope = self.edit_scope(key, c['messageId'])
         agent = await self.agent(m['agentId'])
-        if not await agent.can_rewind(m['id'], scope['target']['runId']):
-            raise ValueError('这条消息产生于旧版本引擎，无法编辑')
+        if not await agent.can_rewind(m['id'], before_run_id=scope['target']['runId']):
+            raise ValueError('这条消息所在的运行无法回退，不能编辑')
         targets = [*scope['branches'], *scope['sessions']]
         edited = {'conversationId': m['id'], 'messageId': scope['target']['id']}
         # Hold every affected conversation's lock so nothing is sent to it between stop and archive; stop running
@@ -769,13 +777,10 @@ class HostService:
         agent_row = self.agent_row(m['agentId'])
         actor = self.display(m['agentId'])
         reply = self.replies[key] = _Reply(self, key, actor, run)
-        # runtime.humanInTheLoop hands the engine approval queues; runtime.sessionOperations only needs host prompts.
-        # 人工交互开关决定是否把审批队列交给引擎；会话操作开关只需要宿主提示通道。
-        hitl = agent_row['runtime']['humanInTheLoop']
-        sessions_on = agent_row['runtime']['sessionOperations']
-        channel = self.channels[key] = PromptChannel(self, key, run) if hitl or sessions_on else None
-        options = channel.run_options() if channel and hitl else None
-        metadata = self.run_metadata(m, run, origin)
+        # Every run gets the prompt channel: engine approvals and questions, and host session-access prompts.
+        # 每次运行都有提示通道：引擎的审批与提问，以及宿主的会话授权提示。
+        channel = self.channels[key] = PromptChannel(self, key, run)
+        options = RunOptions(run_id=run, interaction_channel=channel.engine, metadata=self.run_metadata(m, run, origin))
         settled_status = None  # Terminal status once the run settled. / 运行结束后的终态。
         task = text if text is not None else next(
             (x['text'] for x in reversed(row['snapshot']['messages']) if x['role'] == 'user'), '')
@@ -786,12 +791,10 @@ class HostService:
         try:
             agent = await self.agent(m['agentId'])
             if text is None:
-                stream = agent.resume_stream(run, run_options=options, metadata=metadata)
-            elif attachments:
-                stream = agent.stream_with_messages([{'role': 'user', 'content': self.content_parts(text, attachments)}],
-                                                    session_id=m['id'], metadata=metadata, run_options=options)
+                stream = agent.stream_resume_run(run, options=options)
             else:
-                stream = agent.stream(text, session_id=m['id'], metadata=metadata, run_options=options)
+                prompt = [LLMMessage(role='user', content=self.content_parts(text, attachments))] if attachments else text
+                stream = agent.stream_run(prompt, session_id=m['id'], options=options)
             async for event in stream:
                 typ = event.type.value
                 tool_error = None
@@ -838,10 +841,9 @@ class HostService:
     async def close_run(self, channel, reply, record):
         """Release what a run held; a newer run may own the conversation by now.
         释放运行占用的通道与回复；此时新一轮可能已占用该会话。"""
-        if channel is not None:
-            await channel.close()
-            if self.channels.get(reply.key) is channel:
-                self.channels.pop(reply.key)
+        await channel.close()
+        if self.channels.get(reply.key) is channel:
+            self.channels.pop(reply.key)
         if self.replies.get(reply.key) is reply:
             self.replies.pop(reply.key)
         self.runs.record(record)
@@ -856,13 +858,8 @@ class HostService:
 
     def run_metadata(self, m, run, origin):
         """Run metadata the sessions plugin reads (W3.4). / sessions 插件读取的运行 metadata。"""
-        provenance = self.sessions.run_provenance(run)
-        if not provenance:
-            # A run started before 3.3.0 (resumed now) takes the conversation's provenance.
-            # 3.3.0 之前开始、现在恢复的运行，取会话的来源链。
-            provenance = m['provenance']
-            self.sessions.record_run(run, m['id'], provenance)
-        return {'run_id': run, 'session_title': m['title'], 'turn_origin': origin,
+        provenance = self.sessions.run_record(run)
+        return {**LOCAL_IDENTITY, 'session_title': m['title'], 'turn_origin': origin,
                 'session_provenance': self.engine_provenance(provenance)}
 
     def terminal(self, reply, record, event, typ):
@@ -921,7 +918,7 @@ class HostService:
         if starter is None or starter.get('rewindable'):
             return
         agent = await self.agent(row['snapshot']['meta']['agentId'])
-        if await agent.can_rewind(row['snapshot']['meta']['id'], run):
+        if await agent.can_rewind(row['snapshot']['meta']['id'], before_run_id=run):
             self.emit(key, 'message', {**starter, 'rewindable': True})
 
     async def sync_checkpoints(self, key, run, final=False):
@@ -929,7 +926,7 @@ class HostService:
         Mid-run cuts are seen before the reply finishes, so at the end of a run the latest cut is re-anchored
         to the finished assistant reply: every reply then offers 「从这里分叉」.
         记录切点及其对应的回复；运行结束时把最后一个切点绑定到刚完成的助手回复，使每条回复都能分叉。"""
-        cuts = [cp for cp in await self.checkpoints.list(run) if cp.forkable]
+        cuts = [cp for cp in await self.checkpoints.list_checkpoints(run) if cp.forkable]
         listed = []
         for i, cp in enumerate(cuts):
             cut = self.db.get('cut', cp.id)
@@ -967,7 +964,7 @@ class HostService:
         try:
             agents = [await self.agent(agent_id) for agent_id in d['agents']]
             if d['mode'] in ('group_chat', 'supervisor'):
-                factory = await self.project_tasks.discussion(f"{m['id']}-{uid()}", d)
+                factory = await self.host_tasks.discussion(f"{m['id']}-{uid()}", d)
                 session = MultiAgentSession(
                     agents=agents[1:] if d['mode'] == 'supervisor' else agents,
                     runtime=self.engine.tasks, contract_factory=factory,
@@ -1028,7 +1025,7 @@ class HostService:
 
     async def recover(self):
         """Startup: deliver notices of runs that settled but were not notified (N5). / 启动时补发未投递的完成通知。"""
-        await self.project_tasks.start()
+        await self.host_tasks.start()
         await self.sessions.replay()
 
     def clear_streaming(self, key):
@@ -1066,15 +1063,10 @@ class HostService:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-        await self.engine.tasks.close()
-        if self.project_tasks.worker is not None:
-            results = await asyncio.gather(self.project_tasks.worker, return_exceptions=True)
-            for result in results:
-                if isinstance(result, Exception):
-                    logger.error('Task worker stopped with an error: %s', result, exc_info=result)
         for agent_id in list(self.agents_svc.cache):
             await self.agents_svc.unload(self.engine, agent_id)
         await self.engine.close()
+        self.video.close()  # Agents borrowed the store until the engine closed. / 引擎关闭后才释放借出的存储。
         self.agents_svc.runtime_directory.cleanup()
         if self.model is not None:
             await self.model.close()

@@ -1,23 +1,27 @@
 import * as React from 'react';
+import { Empty, Tooltip, Typography } from '@douyinfe/semi-ui';
 import {
-  Bot,
-  BookOpen,
-  ClipboardCheck,
-  Cpu,
-  MessageSquare,
-  MessagesSquare,
-  Moon,
-  Archive,
-  BarChart3,
-  Plug,
-  Brain,
-  Puzzle,
-  Share2,
-  Sparkles,
-  Sun,
-  PanelLeftClose,
-  PanelLeftOpen,
-} from 'lucide-react';
+  IconArchive,
+  IconBookOpenStroked,
+  IconCheckList,
+  IconComment,
+  IconCommentStroked,
+  IconDoubleChevronLeft,
+  IconDoubleChevronRight,
+  IconHistogram,
+  IconMoon,
+  IconPuzzle,
+  IconServer,
+  IconSetting,
+  IconShareStroked,
+  IconStar,
+  IconSun,
+  IconUser,
+  IconBulb,
+  IconCode,
+  IconPlayCircle,
+  IconVideo,
+} from '@douyinfe/semi-icons';
 import { StudioProvider, type StudioProviderProps, type Theme } from './provider';
 import { NavContext, type NavTarget, type SectionId } from './studio/nav';
 import { Workbench } from './workbench';
@@ -27,7 +31,6 @@ import { SkillManager } from './studio/skills';
 import { KnowledgeManager } from './studio/knowledge';
 import { GraphManager } from './studio/graphs';
 import { ToolCatalog } from './studio/tools';
-import { TaskManager } from './studio/tasks';
 import { EvalManager } from './studio/evals';
 import { ArchiveManager } from './studio/archive';
 import { AnalyticsManager } from './studio/analytics';
@@ -35,30 +38,31 @@ import { McpManager } from './studio/mcp';
 import { MemoryManager } from './studio/memory';
 import { SimulationManager } from './simulation-view';
 import type { Scope } from './core';
-import { cn } from './lib/utils';
-import { Tip } from './ui/overlay';
+import './studio.css';
 
 export type { SectionId } from './studio/nav';
 const SECTIONS: {
   id: SectionId;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: typeof IconComment;
   group: string;
 }[] = [
-  { id: 'chat', label: '对话', icon: MessageSquare, group: '工作' },
-  { id: 'archive', label: '归档', icon: Archive, group: '工作' },
-  { id: 'simulation', label: '推演', icon: MessagesSquare, group: '工作' },
-  { id: 'tasks', label: '工程任务', icon: ClipboardCheck, group: '工作' },
-  { id: 'evals', label: '评估', icon: ClipboardCheck, group: '工作' },
-  { id: 'analytics', label: '分析', icon: BarChart3, group: '工作' },
-  { id: 'agents', label: 'Agent', icon: Bot, group: '配置' },
-  { id: 'models', label: '模型', icon: Cpu, group: '配置' },
-  { id: 'skills', label: 'Skills', icon: Sparkles, group: '资源' },
-  { id: 'knowledge', label: '知识库', icon: BookOpen, group: '资源' },
-  { id: 'graphs', label: '图谱', icon: Share2, group: '资源' },
-  { id: 'mcp', label: 'MCP 服务', icon: Plug, group: '资源' },
-  { id: 'memory', label: '记忆', icon: Brain, group: '资源' },
-  { id: 'tools', label: '工具目录', icon: Puzzle, group: '资源' },
+  { id: 'chat', label: '对话', icon: IconComment, group: '工作' },
+  { id: 'video', label: '视频', icon: IconVideo, group: '工作' },
+  { id: 'code', label: '代码', icon: IconCode, group: '工作' },
+  { id: 'game', label: '游戏', icon: IconPlayCircle, group: '工作' },
+  { id: 'simulation', label: '推演', icon: IconCommentStroked, group: '工作' },
+  { id: 'archive', label: '归档', icon: IconArchive, group: '工作' },
+  { id: 'evals', label: '评估', icon: IconCheckList, group: '工作' },
+  { id: 'analytics', label: '分析', icon: IconHistogram, group: '工作' },
+  { id: 'agents', label: 'Agent', icon: IconUser, group: '配置' },
+  { id: 'models', label: '模型', icon: IconSetting, group: '配置' },
+  { id: 'skills', label: 'Skills', icon: IconStar, group: '资源' },
+  { id: 'knowledge', label: '知识库', icon: IconBookOpenStroked, group: '资源' },
+  { id: 'graphs', label: '图谱', icon: IconShareStroked, group: '资源' },
+  { id: 'mcp', label: 'MCP 服务', icon: IconServer, group: '资源' },
+  { id: 'memory', label: '记忆', icon: IconBulb, group: '资源' },
+  { id: 'tools', label: '工具目录', icon: IconPuzzle, group: '资源' },
 ];
 
 export interface AgentStudioProps extends Omit<StudioProviderProps, 'children'> {
@@ -87,8 +91,10 @@ export function AgentStudio({
   scope = { key: 'local' },
   brand = (
     <>
-      <span className="font-bold tracking-wide text-primary">AXC</span>
-      <span className="text-muted-foreground">Agent Studio</span>
+      <Typography.Text strong className="axc-shell-brand-mark">
+        AXC
+      </Typography.Text>
+      <Typography.Text type="tertiary">Agent Studio</Typography.Text>
     </>
   ),
   onThemeChange,
@@ -119,12 +125,14 @@ export function AgentStudio({
             manageAgents={sections.includes('agents')}
           />
         );
+      case 'video':
+      case 'code':
+      case 'game':
+        return <PendingMode mode={current.section} />;
       case 'archive':
         return <ArchiveManager key={k} scope={scope} initialAgentId={current.id} />;
       case 'simulation':
         return <SimulationManager scope={scope} />;
-      case 'tasks':
-        return <TaskManager />;
       case 'evals':
         return <EvalManager />;
       case 'agents':
@@ -150,26 +158,13 @@ export function AgentStudio({
   return (
     <StudioProvider {...provider}>
       <NavContext.Provider value={navigate}>
-        <div className="@container flex h-full min-h-0">
-          <nav
-            aria-label="工坊导航"
-            className={cn(
-              'flex shrink-0 flex-col border-r bg-sidebar transition-[width]',
-              collapsed ? 'w-14' : 'w-14 @5xl:w-48',
-            )}
-          >
-            <div
-              className={cn(
-                'flex h-12 items-center gap-1.5 overflow-hidden px-4 text-[13.5px] whitespace-nowrap',
-                collapsed ? 'hidden' : 'hidden @5xl:flex',
-              )}
-            >
-              {brand}
-            </div>
-            <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto px-2 py-2">
+        <div className={collapsed ? 'axc-shell axc-shell-collapsed' : 'axc-shell'}>
+          <nav aria-label="工坊导航" className="axc-shell-nav">
+            <div className="axc-shell-brand">{brand}</div>
+            <ul className="axc-shell-list">
               {groups.map((g, gi) => (
                 <React.Fragment key={g}>
-                  {gi > 0 && <li aria-hidden className="mx-2 my-1.5 h-px bg-border" />}
+                  {gi > 0 && <li aria-hidden className="axc-shell-divider" />}
                   {visible
                     .filter((s) => s.group === g)
                     .map((s) => {
@@ -180,60 +175,75 @@ export function AgentStudio({
                           type="button"
                           aria-current={active ? 'page' : undefined}
                           onClick={() => navigate({ section: s.id })}
-                          className={cn(
-                            'flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-                            active &&
-                              'bg-accent font-medium text-accent-foreground hover:bg-accent hover:text-accent-foreground',
-                          )}
+                          className={active ? 'axc-shell-item axc-shell-item-active' : 'axc-shell-item'}
                         >
-                          <Icon className="size-[16px] shrink-0" />
-                          <span
-                            className={cn('truncate', collapsed ? 'sr-only' : 'sr-only @5xl:not-sr-only')}
-                          >
-                            {s.label}
-                          </span>
+                          <Icon className="axc-shell-icon" />
+                          <span className="axc-shell-label">{s.label}</span>
                         </button>
                       );
-                      return <li key={s.id}>{collapsed ? <Tip content={s.label}>{button}</Tip> : button}</li>;
+                      return (
+                        <li key={s.id}>
+                          {collapsed ? (
+                            <Tooltip content={s.label} position="right">
+                              {button}
+                            </Tooltip>
+                          ) : (
+                            button
+                          )}
+                        </li>
+                      );
                     })}
                 </React.Fragment>
               ))}
             </ul>
-            <div className="flex flex-col gap-0.5 border-t px-2 py-2">
+            <div className="axc-shell-footer">
               {onThemeChange && (
                 <button
                   type="button"
                   onClick={() => onThemeChange(dark ? 'light' : 'dark')}
-                  className="flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="axc-shell-item"
                 >
-                  {dark ? (
-                    <Sun className="size-[16px] shrink-0" />
-                  ) : (
-                    <Moon className="size-[16px] shrink-0" />
-                  )}
-                  <span className={cn(collapsed ? 'sr-only' : 'sr-only @5xl:not-sr-only')}>
-                    {dark ? '浅色' : '深色'}
-                  </span>
+                  {dark ? <IconSun className="axc-shell-icon" /> : <IconMoon className="axc-shell-icon" />}
+                  <span className="axc-shell-label">{dark ? '浅色' : '深色'}</span>
                 </button>
               )}
               <button
                 type="button"
                 aria-label={collapsed ? '展开导航' : '收起导航'}
                 onClick={() => setCollapsed((v) => !v)}
-                className="hidden h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:bg-muted hover:text-foreground @5xl:flex"
+                className="axc-shell-item axc-shell-toggle"
               >
                 {collapsed ? (
-                  <PanelLeftOpen className="size-[16px]" />
+                  <IconDoubleChevronRight className="axc-shell-icon" />
                 ) : (
-                  <PanelLeftClose className="size-[16px]" />
+                  <IconDoubleChevronLeft className="axc-shell-icon" />
                 )}
                 {!collapsed && <span>收起</span>}
               </button>
             </div>
           </nav>
-          <div className="min-w-0 flex-1">{page}</div>
+          <div className="axc-shell-main">{page}</div>
         </div>
       </NavContext.Provider>
     </StudioProvider>
+  );
+}
+
+// Work modes whose pages are not built yet; each becomes its own business domain with its own agents.
+// 尚未接入的工作模式；每个模式是独立业务域，有自己的 Agent。
+const PENDING: Record<'video' | 'code' | 'game', { title: string; description: string }> = {
+  video: {
+    title: '视频',
+    description: '上方视频编辑器、下方 Agent 对话，人和 Agent 编辑同一份项目。正在接入。',
+  },
+  code: { title: '代码', description: '代码类执行策略（CodeAct、PTC）与应用开发插件。尚未接入。' },
+  game: { title: '游戏', description: '引擎游戏工作室插件。尚未接入。' },
+};
+function PendingMode({ mode }: { mode: keyof typeof PENDING }) {
+  const { title, description } = PENDING[mode];
+  return (
+    <div className="axc-shell-pending">
+      <Empty title={`${title}模式尚未接入`} description={description} />
+    </div>
   );
 }

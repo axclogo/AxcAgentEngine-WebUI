@@ -6,15 +6,13 @@ import logging
 
 import pytest
 
-from axc_agent_engine import LLMStreamChunk
+from axc_agent_engine.host import LLMStreamChunk
 
-from server.db import Database
 from server.schemas import AgentInput, ProviderInput
 from server.services import resources as resources_mod
 from server.services import sessions as sessions_mod
 from server.services.interaction import PromptChannel
-from server.services.migrations import migrate
-from test_sessions import SCOPE, Script, agent, new, running, say, settle, snap, until
+from test_sessions import SCOPE, Script, agent, cancel_active, new, running, say, settle, snap, until
 
 pytestmark = pytest.mark.asyncio
 
@@ -178,7 +176,7 @@ async def test_insert_resets_wakeups_and_turn_needs_text(host):
     conv = new(host, agent(host, 'A'))
     await running(host, conv)
     host.meta(f'conversation:{conv}', autoWakeups=3)
-    await until(lambda: host.engine._run_control.token(snap(host, conv)['meta']['runId']))
+    await until(lambda: host.engine.is_run_active(snap(host, conv)['meta']['runId']))
     await host.command('conversation', conv, SCOPE, dict(type='send', mode='insert', requestId='i-1', text='插话',
                                                          attachments=[]))
     assert snap(host, conv)['meta']['autoWakeups'] == 0
@@ -199,17 +197,6 @@ async def test_fork_and_edit_rejections(host):
     with pytest.raises(ValueError, match='消息不能为空'):
         await host.command('conversation', conv, SCOPE, dict(type='editMessage', messageId=user['id'], text='  ',
                                                              requestId='e', attachments=[]))
-
-
-async def test_fork_without_recorded_cut(host):
-    conv = new(host, agent(host, 'A'))
-    host.model.release()
-    await say(host, conv, '一', request='c-1')
-    await settle(host, conv)
-    cp = snap(host, conv)['meta']['checkpoints'][-1]['id']
-    host.db.remove('cut', cp)
-    branch = (await host.command('conversation', conv, SCOPE, dict(type='fork', checkpointId=cp)))['resource']['id']
-    assert snap(host, branch)['messages'] == []
 
 
 async def test_edit_skips_archived_branch_and_forgets_watches(host):
@@ -296,12 +283,10 @@ async def test_failure_of_displaced_run_keeps_newer_status(host):
     assert snap(host, conv)['meta']['status'] == 'running' and record['error'] == 'boom'
 
 
-async def test_legacy_run_without_provenance_takes_conversation_provenance(host):
+async def test_run_without_provenance_record_is_an_error(host):
     conv = new(host, agent(host, 'A'))
-    m = snap(host, conv)['meta']
-    metadata = host.run_metadata(m, 'legacy-run', 'user')
-    assert metadata['session_provenance'] == {'depth': 0, 'chain': []}
-    assert host.sessions.run_provenance('legacy-run')['sessionId'] == conv
+    with pytest.raises(ValueError, match='运行缺少来源链记录'):
+        host.run_metadata(snap(host, conv)['meta'], 'never-recorded', 'user')
 
 
 async def test_mark_rewindable_guards(host, monkeypatch):
@@ -314,7 +299,7 @@ async def test_mark_rewindable_guards(host, monkeypatch):
     host.emit(f'conversation:{conv}', 'message', {**user, 'rewindable': False})
     instance = await host.agent(snap(host, conv)['meta']['agentId'])
 
-    async def cannot(*args):
+    async def cannot(*args, **kwargs):
         return False
     monkeypatch.setattr(instance, 'can_rewind', cannot)
     await host.mark_rewindable(f'conversation:{conv}', user['runId'])
@@ -336,30 +321,6 @@ async def test_mount_requires_session_service(host):
     host.agents_svc.sessions = None
     with pytest.raises(ValueError, match='宿主未提供会话服务'):
         await host.agent(a)
-
-
-# ---------- migrations ----------
-async def test_v3_to_v6_migrate_old_rows(tmp_path):
-    db = Database(str(tmp_path / 'old.db'))
-    db.put('meta', 'schemaVersion', 2)
-    db.put('agent', 'a', {'runtime': {}, 'bindings': {'graph': 'g'}})
-    db.put('agent', 'b', {'runtime': {'sessionOperations': True}, 'bindings': {'graph': None}})
-    db.put('resource', 'conversation:c', {'kind': 'conversation', 'snapshot': {'meta': {}, 'queue': []}})
-    db.put('resource', 'simulation:s', {'kind': 'simulation', 'snapshot': {'meta': {}, 'queue': []}})
-    db.put('resource', 'conversation:q', {'kind': 'conversation', 'snapshot': {'meta': {}, 'queue': [
-        {'id': 'x', 'attachments': None}, {'id': 'y', 'attachments': [{'id': 'f'}]}, {'id': 'z'}]}})
-    migrate(db)
-    assert db.get('agent', 'a')['runtime'] == {'sessionOperations': False, 'maxWakeups': 100, 'sessionGrants': []}
-    assert db.get('agent', 'a')['capabilityGrants'] == {'graph': ['graph_write', 'graph_delete']}
-    assert db.get('agent', 'b')['capabilityGrants'] == {'sessions': ['session_operate']}
-    meta = db.get('resource', 'conversation:c')['snapshot']['meta']
-    assert meta['provenance']['depth'] == 0 and meta['autoWakeups'] == 0 and meta['editedFrom'] is None
-    assert db.get('resource', 'simulation:s')['snapshot']['meta'] == {}
-    assert db.get('resource', 'conversation:q')['snapshot']['queue'] == [
-        {'id': 'x'}, {'id': 'y', 'attachments': [{'id': 'f'}]}, {'id': 'z'}]
-    assert meta['approvalMode'] == 'auto' and meta['summary'] is None
-    assert db.get('meta', 'schemaVersion') == 7
-    db.close()
 
 
 async def test_answer_to_live_insert_shows_after_it(host):
@@ -428,7 +389,7 @@ async def test_queued_message_is_read_only_after_the_turn_finishes(host):
 async def test_priority_reorder_cancel_and_steer(host):
     conv = new(host, agent(host, 'A'))
     await running(host, conv, '#hold 跑')
-    await until(lambda: host.engine._run_control.token(snap(host, conv)['meta']['runId']))
+    await until(lambda: host.engine.is_run_active(snap(host, conv)['meta']['runId']))
     for text in ('一', '二'):
         await enqueue(host, conv, text)
     await enqueue(host, conv, '急', mode='priority')
@@ -474,7 +435,7 @@ async def test_failed_or_stopped_turn_pauses_the_queue(host):
     await running(host, conv, '#hold 会被停止')
     run = snap(host, conv)['meta']['runId']
     await enqueue(host, conv, '等着')
-    await until(lambda: host.engine.cancel_run(run))
+    await until(lambda: cancel_active(host, run))
     await settle(host, conv)
     s = host.snapshot('conversation', conv, SCOPE)
     assert s['meta']['status'] == 'cancelled' and queued(host, conv) == ['等着']
@@ -507,31 +468,13 @@ async def test_edit_and_archive_clear_the_queue(host):
 
 
 # ---------- approval mode ----------
-async def test_approval_mode_decides_which_tool_approvals_reach_the_user(host):
+async def test_approval_mode_decides_which_tool_approvals_reach_the_user():
     from server.services.interaction import needs_user
     assert [needs_user('ask', r) for r in ('moderate', 'dangerous')] == [True, True]
     assert [needs_user('auto', r) for r in ('moderate', 'dangerous', 'blocked')] == [False, True, True]
     assert [needs_user('full', r) for r in ('moderate', 'blocked')] == [False, False]
-    conv = new(host, agent(host, 'A'))
-    key = f'conversation:{conv}'
-    channel = PromptChannel(host, key, 'r1')
-    request = dict(type='request', tool_name='shell', arguments={'command': 'rm x'})
-    answers = []
-    put = channel.approval.put
-
-    async def spy(item):
-        if item.get('type') == 'response':
-            answers.append(item)
-        await put(item)
-    channel.approval.put = spy
-    await channel.approval.put({**request, 'request_id': 'q1', 'risk_level': 'moderate'})  # auto: approved
-    await until(lambda: answers)
-    assert answers[0] == {'type': 'response', 'request_id': 'q1', 'approved': True}
-    assert not snap(host, conv)['prompts']
-    host.meta(key, approvalMode='ask')
-    await channel.approval.put({**request, 'request_id': 'q2', 'risk_level': 'moderate'})
-    await until(lambda: any(p['id'] == 'q2' for p in snap(host, conv)['prompts']))
-    await channel.close()
+    # The prompt flow itself runs through real engine runs in test_studio_features.py (hitl tests).
+    # 提示流程本身由 test_studio_features.py 的真实运行覆盖。
 
 
 async def test_full_access_skips_session_consent_but_not_a_denial(host):
@@ -545,20 +488,6 @@ async def test_full_access_skips_session_consent_but_not_a_denial(host):
     assert host.sessions.grants(conv)[0]['targetId'] == t2  # nothing stored for t1 / t1 不写记录
 
 
-async def test_approval_mode_needs_an_asking_agent(host):
-    quiet = new(host, agent(host, 'Q', sessions=False))
-    assert not host.snapshot('conversation', quiet, SCOPE)['meta']['capabilities']['approvalMode']
-    with pytest.raises(ValueError, match='动作不可用'):
-        await host.command('conversation', quiet, SCOPE, dict(type='setApprovalMode', approvalMode='ask'))
-    m = host.snapshot('conversation', new(host, agent(host, 'S')), SCOPE)['meta']
-    assert m['approvalMode'] == 'auto' and m['capabilities']['approvalMode']
-    hitl = AgentInput.model_validate({'name': 'H', 'models': {}, 'plugins': {}, 'bindings': {},
-                                      'runtime': {'humanInTheLoop': True}})
-    row = host.agents_svc.save(hitl)
-    assert host.agents_svc.render(row, row['id'], host.test_path)['plugins']['human_in_the_loop']['risk_threshold'] == 'moderate'
-
-
-# ---------- archived-conversation summary ----------
 async def test_summary_validation(host):
     conv = new(host, agent(host, 'A'))
     with pytest.raises(ValueError, match='只能为已归档'):

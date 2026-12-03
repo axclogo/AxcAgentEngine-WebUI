@@ -13,3 +13,4 @@ async def host(tmp_path):
     yield h
     h.model.release()
     await h.close()
+

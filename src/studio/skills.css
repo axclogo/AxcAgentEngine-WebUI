@@ -1,0 +1,35 @@
+.axc-skills-body {
+  padding: 16px;
+}
+.axc-skills-link {
+  display: flex;
+  flex-direction: column;
+  max-width: 320px;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.axc-skills-link:hover .semi-typography-strong {
+  text-decoration: underline;
+}
+.axc-skills-sub {
+  max-width: 320px;
+}
+.axc-skills-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+}
+.axc-skills-mono textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.axc-skills-preview {
+  min-height: 240px;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+}

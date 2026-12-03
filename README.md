@@ -27,16 +27,16 @@ app/        独立应用入口（工坊、嵌入示例、富文本回归页）
 src/        SDK 源码
   core.ts       会话 / 推演协议、快照与事件合并（无 React 依赖）
   client.ts     StudioClient 接口与默认 HTTP 实现
-  provider.tsx  StudioProvider：样式作用域、主题、浮层容器、数据缓存
+  provider.tsx  StudioProvider：Semi 主题与语言、数据缓存
   studio.tsx    AgentStudio：完整工坊（导航 + 各分区）
   workbench.tsx 对话工作台（整页与窄抽屉共用）
   simulation-view.tsx 推演列表 / 表单 / 详情
   studio/       管理分区：agents、providers、skills、knowledge、graphs、mcp、memory、tools、evals、analytics、archive
-  ui/           Radix + shadcn 风格基础组件
-  styles.css    Tailwind v4 入口（编译后限定在 .axc-root 内）
+  select.tsx    基于 Semi Select 的可搜索单选 / 多选
+  styles.css    SDK 基础样式（只用 Semi token）；各组件的 CSS 放在组件旁
 server/     示例宿主（FastAPI + SQLite），直接使用引擎公开 API
   routers/      HTTP 路由
-  services/     业务逻辑：会话与推演、人工交互、运行记录、Agent、提供商、技能、知识库、图谱、MCP、记忆、评估、分析、数据迁移、示例数据
+  services/     业务逻辑：会话与推演、人工交互、运行记录、Agent、提供商、技能、知识库、图谱、MCP、记忆、评估、分析、示例数据
 examples/   嵌入示例（专题抽屉、独立推演详情）
 tests/      前端（vitest）与服务端（pytest）测试
 scripts/    浏览器端到端检查、真实模型验收、打包检查
@@ -45,7 +45,7 @@ docs/       协议与架构说明
 
 ## 启动
 
-需要 Node 22+、Python 和包含新版 TaskRuntime 的 AxcAgentEngine 源码。当前未提交工作区已完成破坏性 A2A 替换；已发布的 `3.3.2` 不提供所需接口，`server/requirements.txt` 按要求暂不改版本。本地验收使用 Python 3.13 和相邻引擎仓库的 editable 安装。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
+需要 Node 22+、Python 和包含新版 TaskRuntime 的 AxcAgentEngine 源码。已发布的 `3.3.2` 不提供所需接口，`server/requirements.txt` 按要求暂不改版本。本地验收使用 Python 3.13 和相邻引擎仓库的 editable 安装。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```sh
 npm ci
@@ -70,8 +70,8 @@ npm run dev        # http://127.0.0.1:5173 ，嵌入示例 /embed.html
 ## 作为 SDK 使用
 
 ```tsx
-import { AgentStudio, createHttpClient } from '@axc/agent-workbench';
-import '@axc/agent-workbench/styles.css';
+import { AgentStudio, createHttpClient } from '@axclogo/agent-workbench';
+import '@axclogo/agent-workbench/styles.css';
 
 const client = createHttpClient({ base: '/api', headers: () => ({ Authorization: `Bearer ${token}` }) });
 
@@ -89,7 +89,7 @@ const client = createHttpClient({ base: '/api', headers: () => ({ Authorization:
 ```
 
 - 宿主实现 `StudioClient` 接口即可接入自己的后端，不必走 HTTP；协议见 [docs/API.zh-CN.md](docs/API.zh-CN.md)。
-- 样式全部限定在 `.axc-root` 内，不影响宿主页面；在 `.axc-root` 上覆盖 CSS 变量即可换肤（`--primary`、`--background`、`--radius` 等）。
+- 界面基于 Semi UI 2.79 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`；暗色通过 `body[theme-mode="dark"]` 切换（`theme` 属性会写入），配色跟随 Semi token。样式不做隔离，嵌入页与 SDK 共用同一套 Semi 全局样式。
 - 组件按自身容器宽度响应，窄抽屉里会把会话列表收成可打开的面板。
 
 ## 测试

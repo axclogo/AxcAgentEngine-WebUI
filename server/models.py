@@ -5,9 +5,10 @@ import os
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 import httpx
-from axc_agent_engine import LLMMessage, LLMResponse, LLMStreamChunk, LLMConfig, LLMUsage
-from axc_agent_engine.llm.client import OpenAIClient
-
+from axc_agent_engine.host import LLMConfig, LLMMessage, LLMResponse, LLMStreamChunk, LLMUsage, OpenAIClient
+# Task contracts are only readable from the task prompt; the engine exposes no public form of it.
+# 任务契约只能从任务提示中读取，引擎没有公开形式。
+from axc_agent_engine.plugins.runtime.task_runtime.domain.context import TASK_PROMPT_PREFIX
 MODES = dict(group_chat=2, supervisor=2, debate=2, redblue=2, discussion=1, interview=1, social=1, retrospective=1, backcast=1, sandbox=1)
 
 class TopicContext(BaseModel):
@@ -52,25 +53,33 @@ class FixtureModel:
     model = 'deterministic-fixture'
     tool_name_mapping = None
 
-    async def chat(self, messages, tools=None, **options):
+    async def chat(self, messages, tools=None, *, context=None, **options):
+        purpose = context.purpose if context else ''
         text = json.dumps({'goal': '验证工作台', 'steps': [
             {'step_id': 1, 'description': '检查输入', 'depends_on': []},
             {'step_id': 2, 'description': '核对范围', 'depends_on': []},
         ]}, ensure_ascii=False)
         if '结构化仿真场景' in str(messages):
             text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
+        prompt = str(messages[-1]['content'])
+        if purpose == 'memory.plugin':
+            text = '[]'  # Memory extraction: no facts. / 记忆抽取：没有事实。
+        elif purpose == 'planning.observer':
+            last = prompt.split('剩余步骤数：')[1].split('\n')[0].strip() == '0'
+            text = json.dumps({'step_ok': True, 'goal_achieved': last, 'action': 'done' if last else 'continue',
+                               'reason': '确定性验收'})
         return LLMResponse(message=LLMMessage(content=text))
 
-    async def stream(self, messages, tools=None, **options):
+    async def stream(self, messages, tools=None, *, context=None, **options):
         prompt = str(messages[-1]['content'])
         if '结构化仿真场景' in prompt:
             text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
         else:
             text = '真实引擎已执行：中文流式输出。\n\n|检查|结果|\n|---|---|\n|状态|通过|'
         required = next((m['content'] for m in messages if isinstance(m.get('content'), str)
-                         and m['content'].startswith('按不可变需求与约束执行；局部目标和候选声明不能覆盖它们。')), None)
+                         and m['content'].startswith(TASK_PROMPT_PREFIX)), None)
         if required:
-            body = json.loads(required.split('\n')[-1])
+            body = json.loads(required[len(TASK_PROMPT_PREFIX):])
             contract = body['contract']
             refs = [r['requirement_id'] for r in contract['requirements']]
             if prompt.startswith('将当前任务分解为可独立验收的子任务'):
@@ -82,6 +91,10 @@ class FixtureModel:
                 output = {'action': 'stop'} if contract['output_schema'].get('title') == 'SupervisorCommand' else text
                 text = json.dumps({'output': output, 'completed_requirements': refs,
                                    'unfulfilled_requirements': [], 'artifacts': []}, ensure_ascii=False)
+                yield LLMStreamChunk(tool_call_delta={'index': 0, 'id': 'submit', 'type': 'function',
+                    'function': {'name': 'submit_task_result', 'arguments': text}}, finish_reason='tool_calls')
+                yield LLMStreamChunk(usage=LLMUsage(input_tokens=len(prompt), output_tokens=len(text)))
+                return
         for i in range(0, len(text), 8):
             await asyncio.sleep(0.02)
             yield LLMStreamChunk(content_delta=text[i:i+8])

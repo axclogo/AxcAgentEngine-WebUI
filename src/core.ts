@@ -96,7 +96,8 @@ export const promptSchema = z.object({
   status: z.enum(['pending', 'answered', 'expired']),
   toolName: z.string().optional(),
   arguments: z.record(z.string(), z.unknown()).optional(),
-  riskLevel: z.string().optional(),
+  /** Present on every approval prompt. / 审批提示必带。 */
+  riskLevel: z.enum(['safe', 'moderate', 'dangerous', 'blocked']).optional(),
   question: z.string().optional(),
   options: z.array(z.string()).optional(),
   /** session_access: the requested level and the target conversation. / 会话授权的级别与目标。 */

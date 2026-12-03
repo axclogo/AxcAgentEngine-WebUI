@@ -40,7 +40,7 @@ async def test_every_state_passes_the_frontend_schema(host, tmp_path):
     att = host.upload('conversation', conv, SCOPE, 'a.txt', 'text/plain', b'x')
     await host.command('conversation', conv, SCOPE, dict(type='send', mode='enqueue', requestId='c-att', text='带附件',
                                                          attachments=[att]))
-    await until(lambda: host.engine._run_control.token(caller['run_id']))
+    await until(lambda: host.engine.is_run_active(caller['run_id']))
     await host.command('conversation', conv, SCOPE, dict(type='send', mode='insert', requestId='c-ins', text='插话',
                                                          attachments=[]))
     task = asyncio.create_task(host.sessions.authorize(caller, target, 'read', True))

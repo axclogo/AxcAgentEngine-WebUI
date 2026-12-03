@@ -1,56 +1,54 @@
 import * as React from 'react';
-import {
-  useAui,
-  AssistantRuntimeProvider,
-  useExternalStoreRuntime,
-  ThreadPrimitive,
-  MessagePrimitive,
-  ComposerPrimitive,
-  AttachmentPrimitive,
-  MessageNotSentError,
-  useAuiState,
-  type ThreadMessageLike,
-  type AppendMessage,
-} from '@assistant-ui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown,
-  Check,
-  ArrowUp,
-  Bot,
-  Brain,
-  ChevronRight,
-  GitBranch,
-  Info,
-  ListTree,
-  Loader2,
-  MoreHorizontal,
-  Paperclip,
-  Pencil,
-  Plus,
-  Square,
-  Play,
-  Trash2,
-  Archive,
-  ArchiveRestore,
-  Wrench,
-  X,
-  FileText,
-  PanelLeft,
-  Users,
-  ShieldAlert,
-  MessageCircleQuestion,
-  GripVertical,
-  Hand,
-  ShieldCheck,
-  ShieldOff,
-  ArrowUpToLine,
-  ChevronUp,
-  ChevronDown,
-  BellRing,
-  ExternalLink,
-  KeyRound,
-} from 'lucide-react';
+  Banner,
+  Button,
+  Collapse,
+  Descriptions,
+  Dropdown,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+} from '@douyinfe/semi-ui';
+import {
+  IconArchive,
+  IconBell,
+  IconBranch,
+  IconChevronRight,
+  IconClose,
+  IconDelete,
+  IconEdit,
+  IconExternalOpen,
+  IconFile,
+  IconHandle,
+  IconKey,
+  IconMore,
+  IconPlay,
+  IconPlus,
+  IconShield,
+  IconSidebar,
+  IconStop,
+  IconTick,
+  IconUndo,
+  IconUnlock,
+  IconUserGroup,
+} from '@douyinfe/semi-icons';
+import { ChatThread, type ChatSendPayload, type ChatQueueActions } from '@axclogo/uikit/chat';
+import type {
+  ChatActor,
+  ChatMessage,
+  ChatPart,
+  ChatPartStatus,
+  ChatPrompt,
+  ChatQueueItem,
+  ChatSendMode,
+} from '@axclogo/uikit/chat/core';
+import { Dialog } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/chat/styles.css';
+import '@axclogo/uikit/list/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
 import {
   type Scope,
   type Meta,
@@ -60,37 +58,20 @@ import {
   type Prompt,
   type AccessChoice,
   type Grant,
-  type EditPreview,
   type QueueItem,
   type ApprovalMode,
   resourceKey,
 } from './core';
 import { useResource, errorText } from './state';
-import { Markdown } from './markdown';
-import { attachmentBridge } from './attachments';
+import { attachmentUploader } from './attachments';
 import { statusLabel, partLabel, activityLabel } from './labels';
-import { StructuredResult } from './structured';
+import { StructuredResult, parseStructured } from './structured';
 import { useStudio } from './provider';
-import { cn } from './lib/utils';
-import { Badge, Button, CopyButton, NativeSelect, Textarea } from './ui/primitives';
-import {
-  Combobox,
-  Dialog,
-  DialogContent,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  Tip,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-  Confirm,
-} from './ui/overlay';
-import { keys, formatTime, formatTokens } from './studio/page';
+import { Combobox } from './select';
+import { keys, formatTime } from './studio/page';
 import { AgentEditor, agentToInput, blankAgent, usePlugins } from './studio/agents';
 import type { Agent } from './studio/schema';
+import './workbench.css';
 
 export interface WorkbenchProps {
   scope: Scope;
@@ -105,22 +86,10 @@ export interface WorkbenchProps {
   openSource?: (meta: Meta) => void;
 }
 
-const dot: Record<string, string> = {
-  running: 'bg-primary animate-pulse',
-  completed: 'bg-primary/60',
-  failed: 'bg-destructive',
-  interrupted: 'bg-amber-500',
-  cancelled: 'bg-muted-foreground/50',
-  idle: 'bg-muted-foreground/30',
-};
-const tone = (s: string) =>
-  s === 'failed'
-    ? 'destructive'
-    : s === 'running' || s === 'completed'
-      ? 'default'
-      : s === 'idle'
-        ? 'secondary'
-        : 'warning';
+type TagColor = 'red' | 'blue' | 'grey' | 'orange';
+const tone = (s: string): TagColor =>
+  s === 'failed' ? 'red' : s === 'running' || s === 'completed' ? 'blue' : s === 'idle' ? 'grey' : 'orange';
+const DOTS = new Set(['running', 'completed', 'failed', 'interrupted', 'cancelled', 'idle']);
 
 /**
  * Chat workbench: agent picker, conversation tree with unlimited fork depth, thread and composer.
@@ -203,14 +172,15 @@ function WorkbenchScope({
   };
   const listToggle = (
     <Button
-      variant="ghost"
-      size="sm"
-      className="@4xl:hidden"
+      theme="borderless"
+      type="tertiary"
+      size="small"
+      className="axc-wb-compact-only"
+      icon={<IconSidebar />}
       aria-expanded={listOpen}
       aria-controls="axc-conversation-list"
       onClick={() => setListOpen((v) => !v)}
     >
-      <PanelLeft />
       会话列表
     </Button>
   );
@@ -219,99 +189,94 @@ function WorkbenchScope({
     setEditor({ agent: a.find((x) => x.id === (chosen?.agentId ?? agent)) });
   };
   return (
-    <section
-      className={cn('@container relative flex h-full min-h-0 bg-background', className)}
-      aria-label="Agent 工作台"
-    >
+    <section className={className ? `axc-wb ${className}` : 'axc-wb'} aria-label="Agent 工作台">
       <aside
         id="axc-conversation-list"
         aria-label="会话侧栏"
-        className={cn(
-          'flex w-72 shrink-0 flex-col border-r bg-sidebar',
-          '@max-4xl:absolute @max-4xl:inset-y-0 @max-4xl:left-0 @max-4xl:z-30 @max-4xl:w-[min(20rem,88%)] @max-4xl:shadow-xl',
-          !listOpen && '@max-4xl:hidden',
-        )}
+        className={listOpen ? 'axc-wb-side is-open' : 'axc-wb-side'}
       >
-        <div className="flex flex-col gap-2 p-3">
-          <div className="flex items-center gap-1.5">
-            <Combobox
-              aria-label="Agent"
-              className="flex-1 bg-card"
-              value={chosen?.agentId ?? (agent || null)}
-              clearable={false}
-              onChange={(v) => {
-                if (!v) return;
-                setAgentId(v);
-                setSelected(undefined);
-              }}
-              placeholder="选择 Agent"
-              searchPlaceholder="搜索 Agent"
-              groups={[
-                {
-                  label: 'Agent',
-                  options: agents.map((a) => ({ value: a.id, label: `${a.avatar ?? '🤖'} ${a.name}` })),
-                },
-              ]}
-            />
+        <div className="axc-wb-side-top">
+          <div className="axc-wb-row">
+            <div className="axc-wb-grow">
+              <Combobox
+                aria-label="Agent"
+                value={chosen?.agentId ?? (agent || null)}
+                clearable={false}
+                onChange={(v) => {
+                  if (!v) return;
+                  setAgentId(v);
+                  setSelected(undefined);
+                }}
+                placeholder="选择 Agent"
+                groups={[
+                  {
+                    label: 'Agent',
+                    options: agents.map((a) => ({ value: a.id, label: `${a.avatar ?? '🤖'} ${a.name}` })),
+                  },
+                ]}
+              />
+            </div>
             {manageAgents && (
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="Agent 管理">
-                    <MoreHorizontal />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent>
-                  <MenuItem onSelect={() => setEditor({})}>
-                    <Plus />
-                    新建 Agent
-                  </MenuItem>
-                  <MenuItem disabled={!agent} onSelect={() => void editAgent()}>
-                    <Pencil />
-                    编辑当前 Agent
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
+              <Dropdown
+                trigger="click"
+                position="bottomRight"
+                render={
+                  <Dropdown.Menu>
+                    <Dropdown.Item icon={<IconPlus />} onClick={() => setEditor({})}>
+                      新建 Agent
+                    </Dropdown.Item>
+                    <Dropdown.Item icon={<IconEdit />} disabled={!agent} onClick={() => void editAgent()}>
+                      编辑当前 Agent
+                    </Dropdown.Item>
+                  </Dropdown.Menu>
+                }
+              >
+                <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="Agent 管理" />
+              </Dropdown>
             )}
             <Button
-              variant="ghost"
-              size="icon-sm"
-              className="@4xl:hidden"
+              theme="borderless"
+              type="tertiary"
+              className="axc-wb-compact-only"
+              icon={<IconClose />}
               aria-label="收起会话列表"
               onClick={() => setListOpen(false)}
-            >
-              <X />
-            </Button>
+            />
           </div>
           {catalog.data?.create && (
-            <Button className="w-full" loading={creating} disabled={!agent} onClick={create}>
-              <Plus />
+            <Button
+              block
+              theme="solid"
+              icon={<IconPlus />}
+              loading={creating}
+              disabled={!agent}
+              onClick={create}
+            >
               新会话
             </Button>
           )}
           {(error || catalog.error || list.error) && (
-            <p role="alert" className="text-sm text-destructive">
+            <Typography.Text type="danger" role="alert">
               {error || errorText(catalog.error || list.error)}
-            </p>
+            </Typography.Text>
           )}
         </div>
-        <div className="px-4 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">历史会话</div>
-        <nav aria-label="会话列表" className="min-h-0 flex-1 overflow-auto px-2 pb-3">
+        <Typography.Text type="tertiary" size="small" className="axc-wb-side-title">
+          历史会话
+        </Typography.Text>
+        <nav aria-label="会话列表" className="axc-wb-side-list">
           {active?.length === 0 && (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">还没有会话</p>
+            <Typography.Paragraph type="tertiary" className="axc-wb-side-empty">
+              还没有会话
+            </Typography.Paragraph>
           )}
           {active && (
             <ConversationTree rows={active} selected={selected} onChoose={choose} onAction={rowAction} />
           )}
         </nav>
       </aside>
-      {listOpen && (
-        <div
-          aria-hidden
-          className="absolute inset-0 z-20 bg-black/30 @4xl:hidden"
-          onClick={() => setListOpen(false)}
-        />
-      )}
-      <main className="flex min-w-0 flex-1 flex-col">
+      {listOpen && <div aria-hidden className="axc-wb-mask" onClick={() => setListOpen(false)} />}
+      <main className="axc-wb-main">
         {selected ? (
           <Conversation
             key={resourceKey({ kind: 'conversation', scope, id: selected })}
@@ -331,51 +296,49 @@ function WorkbenchScope({
             }}
           />
         ) : (
-          <div className="flex h-full flex-col">
-            <div className="flex h-12 items-center px-3 @4xl:hidden">{listToggle}</div>
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-              <div className="flex size-12 items-center justify-center rounded-2xl bg-accent text-2xl">
-                {agents.find((a) => a.id === agent)?.avatar ?? (
-                  <Bot className="size-6 text-accent-foreground" />
-                )}
+          <div className="axc-wb-column">
+            <div className="axc-wb-compact-bar">{listToggle}</div>
+            <div className="axc-wb-welcome">
+              <div className="axc-wb-welcome-avatar">
+                {agents.find((a) => a.id === agent)?.avatar ?? '🤖'}
               </div>
-              <h1 className="text-xl font-semibold">从一个问题开始</h1>
-              <p className="max-w-sm text-sm text-muted-foreground">
+              <Typography.Title heading={4}>从一个问题开始</Typography.Title>
+              <Typography.Paragraph type="tertiary">
                 {agents.length
                   ? '选择 Agent 并新建会话，或打开一条历史会话。'
                   : '还没有可用的 Agent。先在「Agent」里新建并启用一个。'}
-              </p>
+              </Typography.Paragraph>
               {toolbar}
             </div>
           </div>
         )}
       </main>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
+      <Dialog
+        visible={!!deleting}
+        onClose={() => setDeleting(undefined)}
         title={`永久删除「${deleting?.title}」？`}
-        description="已归档会话的消息与附件会被删除，无法恢复；它的分支会保留。"
-        confirmText="永久删除"
-        onConfirm={() =>
+        okType="danger"
+        okText="永久删除"
+        onOk={() =>
           client.command({ kind: 'conversation', scope, id: deleting!.id }, { type: 'delete' }).then(() => {
             if (selected === deleting!.id) setSelected(undefined);
             reload();
           })
         }
-      />
-      <Dialog open={!!editor} onOpenChange={(o) => !o && setEditor(undefined)}>
-        {editor && (
-          <AgentEditor
-            agent={editor.agent}
-            initial={editor.agent ? agentToInput(editor.agent) : blankAgent}
-            onDone={(saved) => {
-              setEditor(undefined);
-              void qc.invalidateQueries({ queryKey: ['catalog'] });
-              if (saved && !editor.agent) setAgentId(saved.id);
-            }}
-          />
-        )}
+      >
+        已归档会话的消息与附件会被删除，无法恢复；它的分支会保留。
       </Dialog>
+      {editor && (
+        <AgentEditor
+          agent={editor.agent}
+          initial={editor.agent ? agentToInput(editor.agent) : blankAgent}
+          onDone={(saved) => {
+            setEditor(undefined);
+            void qc.invalidateQueries({ queryKey: ['catalog'] });
+            if (saved && !editor.agent) setAgentId(saved.id);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -435,17 +398,16 @@ function ConversationTree({
         aria-selected={selected === m.id}
       >
         <div
-          className={cn(
-            'group relative flex items-center rounded-lg pr-1 transition-colors hover:bg-muted',
-            selected === m.id && 'bg-accent hover:bg-accent',
-          )}
+          className={selected === m.id ? 'axc-wb-node is-selected' : 'axc-wb-node'}
           style={{ paddingLeft: 4 + depth * 14 }}
         >
           {kids.length > 0 ? (
-            <button
-              type="button"
+            <Button
+              size="small"
+              theme="borderless"
+              type="tertiary"
               aria-label={expanded ? `收起 ${m.title} 的分支` : `展开 ${m.title} 的 ${kids.length} 个分支`}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted"
+              icon={<IconChevronRight className={expanded ? 'axc-wb-caret is-open' : 'axc-wb-caret'} />}
               onClick={() =>
                 setOpen((prev) => {
                   const next = new Set(prev);
@@ -454,86 +416,71 @@ function ConversationTree({
                   return next;
                 })
               }
-            >
-              <ChevronRight className={cn('size-3.5 transition-transform', expanded && 'rotate-90')} />
-            </button>
+            />
           ) : (
-            <span className="flex size-6 shrink-0 items-center justify-center">
-              {depth > 0 && <GitBranch className="size-3 text-muted-foreground/60" />}
-            </span>
+            <span className="axc-wb-node-gap">{depth > 0 && <IconBranch size="small" />}</span>
           )}
           <button
             type="button"
             aria-current={selected === m.id}
             onClick={() => onChoose(m.id)}
-            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 py-1.5 pr-1 text-left"
+            className="axc-wb-node-main"
           >
-            <span
-              className={cn(
-                'w-full truncate text-[12.5px] leading-snug',
-                selected === m.id ? 'font-medium text-accent-foreground' : 'text-foreground/90',
-              )}
-            >
-              {m.title}
-            </span>
-            <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
-              <span className={cn('size-1.5 shrink-0 rounded-full', dot[m.status] ?? dot.idle)} />
-              <span className="truncate">
+            <span className="axc-wb-node-title">{m.title}</span>
+            <span className="axc-wb-node-meta">
+              <span className={`axc-wb-dot is-${DOTS.has(m.status) ? m.status : 'idle'}`} />
+              <span className="axc-wb-ellipsis">
                 {statusLabel(m.status)}
                 {m.createdAt && ` · ${formatTime(m.createdAt).slice(5)}`}
                 {kids.length > 0 && ` · ${kids.length} 个分支`}
               </span>
             </span>
           </button>
-          <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <span className="axc-wb-node-actions">
             {archived ? (
               <>
-                <Tip content="恢复">
-                  <button
-                    type="button"
+                <Tooltip content="恢复">
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    type="tertiary"
+                    icon={<IconUndo />}
                     aria-label={`恢复 ${m.title}`}
                     onClick={() => onAction(m, 'unarchive')}
-                    className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
-                  >
-                    <ArchiveRestore className="size-3.5" />
-                  </button>
-                </Tip>
-                <Tip content="永久删除">
-                  <button
-                    type="button"
+                  />
+                </Tooltip>
+                <Tooltip content="永久删除">
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    type="danger"
+                    icon={<IconDelete />}
                     aria-label={`删除 ${m.title}`}
                     onClick={() => onAction(m, 'delete')}
-                    className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </Tip>
+                  />
+                </Tooltip>
               </>
             ) : (
-              <Tip
+              <Tooltip
                 content={
                   m.capabilities.archive ? (kids.length ? '归档（含分支）' : '归档') : '运行中，结束后可归档'
                 }
               >
-                <button
-                  type="button"
+                <Button
+                  size="small"
+                  theme="borderless"
+                  type="tertiary"
+                  icon={<IconArchive />}
                   aria-label={`归档 ${m.title}`}
-                  aria-disabled={!m.capabilities.archive}
-                  onClick={() => m.capabilities.archive && onAction(m, 'archive')}
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
-                >
-                  <Archive className="size-3.5" />
-                </button>
-              </Tip>
+                  disabled={!m.capabilities.archive}
+                  onClick={() => onAction(m, 'archive')}
+                />
+              </Tooltip>
             )}
           </span>
         </div>
         {kids.length > 0 && expanded && (
-          <ul
-            role="group"
-            className="relative before:absolute before:top-0 before:bottom-2 before:w-px before:bg-border"
-            style={{ ['--d' as string]: depth }}
-          >
+          <ul role="group" className="axc-wb-tree-group">
             {kids.map((k) => render(k, depth + 1))}
           </ul>
         )}
@@ -541,7 +488,7 @@ function ConversationTree({
     );
   };
   return (
-    <ul role="tree" aria-label={archived ? '已归档会话' : '会话'} className="flex flex-col gap-0.5">
+    <ul role="tree" aria-label={archived ? '已归档会话' : '会话'} className="axc-wb-tree">
       {roots.map((r) => render(r, 0))}
     </ul>
   );
@@ -549,15 +496,6 @@ function ConversationTree({
 
 // ---------- Messages ----------
 type PresentationValue = {
-  messages: Message[];
-  forkAt: Map<string, string>;
-  fork: (checkpointId: string) => void;
-  canFork: boolean;
-  agentName: string;
-  avatar?: string;
-  /** Edit a user message and resend. / 编辑重发。 */
-  edit: (m: Message) => void;
-  canEdit: boolean;
   /** Open another conversation (session tool cards, notices). / 打开其他会话。 */
   open: (id: string) => void;
   /** Live meta of conversations referenced by session tools. / 会话工具引用的会话的实时信息。 */
@@ -580,112 +518,92 @@ function useToolNames(): ToolNames {
 // Always provided by Conversation. / 始终由 Conversation 提供。
 const Presentation = React.createContext<PresentationValue>(null as unknown as PresentationValue);
 
-function ChatMessage() {
-  const messageId = useAuiState((s) => s.message.id);
-  const p = React.useContext(Presentation);
-  const { Link, renderMessage } = useStudio();
-  const m = p.messages.find((x) => x.id === messageId);
-  if (!m) return null;
-  const checkpoint = p.forkAt.get(m.id);
+/** Host-only parts ChatThread has no type for, rendered through `renderPart`. / ChatThread 无对应类型的宿主部件。 */
+type CustomData =
+  | { kind: 'notice'; message: Message }
+  | { kind: 'host'; node: React.ReactNode }
+  | { kind: 'session-tool'; part: MessagePart }
+  | { kind: 'part'; part: MessagePart; streaming?: boolean };
+const custom = (id: string, data: CustomData): ChatPart => ({ id, type: 'custom', kind: data.kind, data });
+const partStatus = (s: string | undefined): ChatPartStatus =>
+  s === 'running'
+    ? 'running'
+    : s === 'failed'
+      ? 'error'
+      : s === 'cancelled' || s === 'interrupted'
+        ? 'aborted'
+        : s === 'pending'
+          ? 'pending'
+          : 'done';
+const actorOf = (m: Message) => `${m.role}:${m.actor}`;
+
+/** Host message -> ChatThread message (parts, actions, usage, attachments). / 宿主消息转换为 ChatThread 消息。 */
+function toChat(
+  m: Message,
+  o: {
+    sessions: Set<string>;
+    fork: boolean;
+    edit: boolean;
+    render?: (m: Message) => React.ReactNode;
+  },
+): ChatMessage {
+  const base = {
+    id: m.id,
+    actorId: actorOf(m),
+    createdAt: m.createdAt,
+    status: m.streaming ? ('streaming' as const) : ('done' as const),
+    ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+  };
   if (m.kind === 'notice')
-    return (
-      <MessagePrimitive.Root data-message-id={m.id} className="py-2">
-        <NoticeCard message={m} open={p.open} />
-      </MessagePrimitive.Root>
-    );
+    return { ...base, role: 'system', parts: [custom(`${m.id}:notice`, { kind: 'notice', message: m })] };
+  const hosted = o.render?.(m);
+  const parts: ChatPart[] =
+    hosted !== undefined && hosted !== null
+      ? [custom(`${m.id}:host`, { kind: 'host', node: hosted })]
+      : m.parts
+        ? m.parts.map((p): ChatPart => {
+            if (p.kind === 'text') return { id: p.id, type: 'text', text: p.text };
+            if (p.kind === 'thinking')
+              return {
+                id: p.id,
+                type: 'reasoning',
+                text: p.text,
+                status: m.streaming && !p.status ? 'running' : partStatus(p.status),
+                ...(p.title && p.title !== partLabel('thinking') ? { title: p.title } : {}),
+              };
+            if (p.kind === 'tool') {
+              if (o.sessions.has(p.title!)) return custom(p.id, { kind: 'session-tool', part: p });
+              const output = m.streaming ? undefined : parseStructured(p.text);
+              return {
+                id: p.id,
+                type: 'tool',
+                toolCallId: p.id,
+                toolName: p.title ?? partLabel('tool'),
+                status: partStatus(p.status),
+                ...(output !== undefined ? { output } : p.text ? { summary: p.text } : {}),
+              };
+            }
+            return custom(p.id, { kind: 'part', part: p, streaming: m.streaming });
+          })
+        : m.text
+          ? [{ id: `${m.id}:text`, type: 'text', text: m.text }]
+          : [];
   if (m.role === 'user')
-    return (
-      <MessagePrimitive.Root data-message-id={m.id} className="group flex flex-col items-end gap-1.5 py-2">
-        <span className={m.originSessionId ? 'text-[11px] text-muted-foreground' : 'sr-only'}>{m.actor}</span>
-        {m.attachments && m.attachments.length > 0 && <AttachmentList items={m.attachments} />}
-        {m.text && (
-          <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-accent-foreground [&_.axc-md]:text-[14px] [&_.axc-md]:leading-relaxed">
-            {renderMessage?.(m) ?? <Markdown text={m.text} streaming={m.streaming} Link={Link} />}
-          </div>
-        )}
-        {p.canEdit && m.kind === 'chat' && m.startsRun && m.rewindable && (
-          <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <Tip content="修改这条消息并重新发送；之后的回复会被删除">
-              <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => p.edit(m)}>
-                <Pencil />
-                编辑
-              </Button>
-            </Tip>
-          </div>
-        )}
-      </MessagePrimitive.Root>
-    );
-  return (
-    <MessagePrimitive.Root data-message-id={m.id} className="group flex flex-col gap-1.5 py-3">
-      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
-        <span className="flex size-6 items-center justify-center rounded-md bg-muted text-sm">
-          {m.role === 'system' ? <Info className="size-3.5" /> : (p.avatar ?? '🤖')}
-        </span>
-        <span className="font-medium text-foreground/80">{m.actor}</span>
-        {m.streaming && <Loader2 className="size-3.5 animate-spin" aria-label="生成中" />}
-      </div>
-      <div className={cn('min-w-0', m.role === 'system' && 'text-sm text-muted-foreground')}>
-        {renderMessage?.(m) ?? <MessageBody message={m} />}
-      </div>
-      {!m.streaming && m.role === 'assistant' && (
-        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <CopyButton text={m.text} />
-          {m.usage && (
-            <Tip content="这次运行的输入 / 输出 token">
-              <span className="px-1.5 text-[11px] text-muted-foreground tabular-nums">
-                {formatTokens(m.usage.inputTokens)} / {formatTokens(m.usage.outputTokens)} tokens
-              </span>
-            </Tip>
-          )}
-          {p.canFork && checkpoint && (
-            <Tip content="从这条回复之后开一个分支，原会话保持不变">
-              <Button
-                variant="ghost"
-                size="xs"
-                className="text-muted-foreground"
-                onClick={() => p.fork(checkpoint)}
-              >
-                <GitBranch />
-                从这里开分支
-              </Button>
-            </Tip>
-          )}
-        </div>
-      )}
-    </MessagePrimitive.Root>
-  );
+    return {
+      ...base,
+      role: 'user',
+      parts,
+      ...(o.edit && m.kind === 'chat' && m.startsRun && m.rewindable ? { actions: { edit: true } } : {}),
+    };
+  return {
+    ...base,
+    role: m.role,
+    parts,
+    ...(m.usage ? { usage: m.usage } : {}),
+    ...(m.role === 'assistant' ? { actions: { copy: true, fork: o.fork } } : {}),
+  };
 }
-function AttachmentList({ items }: { items: NonNullable<Message['attachments']> }) {
-  return (
-    <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
-      {items.map((a) =>
-        a.contentType.startsWith('image/') ? (
-          <a
-            key={a.id}
-            href={a.url}
-            target="_blank"
-            rel="noreferrer"
-            className="block overflow-hidden rounded-xl border"
-          >
-            <img src={a.url} alt={a.name} className="max-h-40 max-w-56 object-cover" />
-          </a>
-        ) : (
-          <a
-            key={a.id}
-            href={a.url}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm hover:bg-muted"
-          >
-            <FileText className="size-4 text-muted-foreground" />
-            <span className="max-w-48 truncate">{a.name}</span>
-          </a>
-        ),
-      )}
-    </div>
-  );
-}
-const partIcon = { thinking: Brain, tool: Wrench, agent: Users, artifact: FileText, text: FileText } as const;
+
 /**
  * Completion notice of a background conversation. The model receives it as a user message; the thread shows it
  * as a system card, never as the user's own words. / 后台会话完成通知：模型侧是 user 消息，界面显示为系统卡片。
@@ -697,34 +615,42 @@ function NoticeCard({ message: m, open }: { message: Message; open: (id: string)
     <section
       aria-label="后台会话通知"
       data-notice-held={m.held ? 'true' : undefined}
-      className="rounded-xl border border-dashed bg-muted/40 px-3.5 py-2.5 text-sm"
+      className="axc-wb-notice"
     >
-      <header className="flex items-center gap-2">
-        <BellRing className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 font-medium">{head}</span>
+      <header className="axc-wb-row">
+        <IconBell size="small" />
+        <Typography.Text strong className="axc-wb-grow">
+          {head}
+        </Typography.Text>
         {m.held && (
-          <Badge variant="outline" className="font-normal">
+          <Tag size="small" type="ghost">
             等待继续
-          </Badge>
+          </Tag>
         )}
         {m.sourceSessionId && <SessionStatus id={m.sourceSessionId} />}
         {m.sourceSessionId && (
-          <Button variant="ghost" size="xs" onClick={() => open(m.sourceSessionId!)}>
-            <ExternalLink />
+          <Button
+            size="small"
+            theme="borderless"
+            icon={<IconExternalOpen />}
+            onClick={() => open(m.sourceSessionId!)}
+          >
             打开会话
           </Button>
         )}
       </header>
-      {body && <p className="mt-1.5 line-clamp-4 pl-5.5 whitespace-pre-wrap text-muted-foreground">{body}</p>}
+      {body && <Typography.Paragraph className="axc-wb-notice-body">{body}</Typography.Paragraph>}
     </section>
   );
 }
 
 function StatusBadge({ meta }: { meta: Meta }) {
   return (
-    <Badge variant={tone(meta.status)} className="font-normal" aria-label="目标会话状态">
-      {meta.archived ? '已归档' : statusLabel(meta.status)}
-    </Badge>
+    <span aria-label="目标会话状态">
+      <Tag size="small" color={tone(meta.status)}>
+        {meta.archived ? '已归档' : statusLabel(meta.status)}
+      </Tag>
+    </span>
   );
 }
 function SessionStatus({ id }: { id: string }) {
@@ -768,33 +694,29 @@ function SessionToolCard({ part }: { part: MessagePart }) {
                     ? '等待超时'
                     : '';
   return (
-    <div
-      data-part-id={part.id}
-      data-session-tool={part.title}
-      className="my-2 flex items-center gap-2 rounded-lg border bg-card/60 px-3 py-2 text-sm"
-    >
-      <Users className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="text-muted-foreground">{p.tools.label(part.title!)}</span>
+    <div data-part-id={part.id} data-session-tool={part.title} className="axc-wb-card axc-wb-row">
+      <IconUserGroup size="small" />
+      <Typography.Text type="tertiary">{p.tools.label(part.title!)}</Typography.Text>
       {target && (
-        <span className="max-w-48 truncate text-[12.5px] font-medium">
+        <Typography.Text strong ellipsis className="axc-wb-session-target">
           {meta?.title ?? String(data.title || target)}
-        </span>
+        </Typography.Text>
       )}
       {meta && <StatusBadge meta={meta} />}
-      <span
-        className={cn(
-          'min-w-0 flex-1 truncate text-[12px]',
-          part.status === 'failed' ? 'text-destructive' : 'text-muted-foreground',
-        )}
+      <Typography.Text
+        size="small"
+        type={part.status === 'failed' ? 'danger' : 'tertiary'}
+        className="axc-wb-grow axc-wb-ellipsis"
       >
         {running ? '' : outcome}
-      </span>
+      </Typography.Text>
       {running ? (
-        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+        <Tag size="small" color="blue">
+          {statusLabel('running')}
+        </Tag>
       ) : (
         target && (
-          <Button variant="ghost" size="xs" onClick={() => p.open(target)}>
-            <ExternalLink />
+          <Button size="small" theme="borderless" icon={<IconExternalOpen />} onClick={() => p.open(target)}>
             打开
           </Button>
         )
@@ -803,71 +725,43 @@ function SessionToolCard({ part }: { part: MessagePart }) {
   );
 }
 
+/** Artifact and sub-agent parts: collapsed card with the structured result. / 产物与子 Agent 部件。 */
 function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean }) {
   const { Link } = useStudio();
-  const { tools } = React.useContext(Presentation);
-  if (part.kind === 'tool' && tools.sessions.has(part.title!)) return <SessionToolCard part={part} />;
-  const Icon = partIcon[part.kind];
-  const running = part.status === 'running' || (streaming && part.kind === 'thinking' && !part.status);
+  const running = part.status === 'running';
   return (
-    <Collapsible
-      data-part-id={part.id}
-      defaultOpen={false}
-      className="my-2 rounded-lg border bg-card/60 text-sm"
-    >
-      <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left">
-        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">
-          <span className="text-muted-foreground">{partLabel(part.kind)}</span>
-          {part.title &&
-            part.title !== partLabel(part.kind) &&
-            (part.kind === 'tool' && tools.label(part.title) !== part.title ? (
-              <span className="ml-1.5" title={part.title}>
-                {tools.label(part.title)}
-              </span>
-            ) : (
-              <span className="ml-1.5 font-mono text-[12px]">{part.title}</span>
-            ))}
-        </span>
-        {running ? (
-          <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-        ) : (
-          part.status && (
-            <Badge variant={part.status === 'failed' ? 'destructive' : 'secondary'} className="font-normal">
-              {statusLabel(part.status)}
-            </Badge>
-          )
-        )}
-      </CollapsibleTrigger>
-      <CollapsibleContent className="border-t px-3 py-2.5 text-[12.5px] [&_.axc-md]:text-[12.5px]">
-        {part.kind === 'tool' || part.kind === 'artifact' ? (
+    <div data-part-id={part.id} className="axc-wb-card axc-wb-part">
+      <Collapse>
+        <Collapse.Panel
+          itemKey="body"
+          header={
+            <span className="axc-wb-row axc-wb-grow">
+              <IconFile size="small" />
+              <Typography.Text type="tertiary">{partLabel(part.kind)}</Typography.Text>
+              {part.title && part.title !== partLabel(part.kind) && (
+                <Typography.Text code>{part.title}</Typography.Text>
+              )}
+              <span className="axc-wb-grow" />
+              {part.status && (
+                <Tag size="small" color={part.status === 'failed' ? 'red' : running ? 'blue' : 'grey'}>
+                  {statusLabel(part.status)}
+                </Tag>
+              )}
+            </span>
+          }
+        >
           <StructuredResult text={part.text} streaming={streaming} Link={Link} />
-        ) : (
-          <div className={cn(part.kind === 'thinking' && 'text-muted-foreground')}>
-            <Markdown text={part.text} streaming={streaming} Link={Link} />
-          </div>
-        )}
-      </CollapsibleContent>
-    </Collapsible>
+        </Collapse.Panel>
+      </Collapse>
+    </div>
   );
 }
-function MessageBody({ message: m }: { message: Message }) {
-  const { Link } = useStudio();
-  if (!m.parts) return <Markdown text={m.text} streaming={m.streaming} Link={Link} />;
-  return (
-    <>
-      {m.parts.map((part) =>
-        part.kind === 'text' ? (
-          <div key={part.id} data-part-id={part.id}>
-            <Markdown text={part.text} streaming={m.streaming} Link={Link} />
-          </div>
-        ) : (
-          <PartBlock key={part.id} part={part} streaming={m.streaming} />
-        ),
-      )}
-    </>
-  );
+function renderCustom(part: Extract<ChatPart, { type: 'custom' }>, open: (id: string) => void) {
+  const data = part.data as CustomData;
+  if (data.kind === 'notice') return <NoticeCard message={data.message} open={open} />;
+  if (data.kind === 'host') return <>{data.node}</>;
+  if (data.kind === 'session-tool') return <SessionToolCard part={data.part} />;
+  return <PartBlock part={data.part} streaming={data.streaming} />;
 }
 
 // ---------- Conversation ----------
@@ -890,7 +784,7 @@ function Conversation({
   onDelete: () => void;
   onUpdated: (meta: Meta) => void;
 }) {
-  const { client } = useStudio();
+  const { client, Link, renderMessage } = useStudio();
   const resource = React.useMemo(() => ({ kind: 'conversation' as const, scope, id }), [scope, id]);
   const { snapshot: s, error, busy, command } = useResource(client, resource);
   const catalog = useQuery({
@@ -907,27 +801,18 @@ function Conversation({
   React.useEffect(() => {
     if (s) onUpdated(s.meta);
   }, [s?.meta, onUpdated]);
-  const [sendError, setSendError] = React.useState('');
-  const [mode, setMode] = React.useState<'send' | 'insert' | 'enqueue' | 'priority'>('send');
-  const [sending, setSending] = React.useState(false);
+  const [uploadError, setUploadError] = React.useState('');
   const [forkOpen, setForkOpen] = React.useState(false);
   const [infoOpen, setInfoOpen] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
-  // Edit and resend: draft -> preview counts -> confirm. / 编辑重发：草稿 -> 影响预览 -> 确认。
-  const [editing, setEditing] = React.useState<Message | null>(null);
-  const [editText, setEditText] = React.useState('');
-  const [editPreview, setEditPreview] = React.useState<EditPreview | null>(null);
+  // One request id per edit, shared by preview and confirm. / 每次编辑一个请求 ID，预览与确认共用。
   const editReceipt = React.useRef('');
-  const sendLock = React.useRef(false);
-  const receipt = React.useRef({ fingerprint: '', id: '' });
   const canUpload = React.useRef(false);
-  // Adapter is stable from the first render so capability arrival never races a paste.
-  // 适配器从首帧起稳定，能力到达与粘贴不竞争。
-  const bridge = React.useMemo(
+  const upload = React.useMemo(
     () =>
-      attachmentBridge(
+      attachmentUploader(
         (file, signal) => client.upload!(resource, file, signal),
-        setSendError,
+        setUploadError,
         () => canUpload.current,
       ),
     [client, resource],
@@ -935,50 +820,20 @@ function Conversation({
   const blocked = !!s?.meta.source && !scope.shortcut;
   const c = s?.meta.capabilities;
   const running = s?.meta.status === 'running';
-  // While running, Enter queues for the next turn by default; insertion is an explicit choice.
-  // 运行中回车默认排队到下一轮；插话需要明确选择。
-  const selectedMode = running ? (mode === 'send' ? 'enqueue' : mode) : 'send';
-  const allowed = !blocked && !!c?.[selectedMode];
   canUpload.current = !!c?.upload && !blocked;
-  const onNew = async (message: AppendMessage) => {
-    if (sendLock.current) return;
-    sendLock.current = true;
-    setSending(true);
-    setSendError('');
-    const text = message.content
-      .filter((p) => p.type === 'text')
-      .map((p) => p.text)
-      .join('\n');
-    try {
-      const attachments = bridge.resolve(message.attachments ?? []);
-      const fingerprint = JSON.stringify([text, attachments, selectedMode]);
-      if (receipt.current.fingerprint !== fingerprint)
-        receipt.current = { fingerprint, id: crypto.randomUUID() };
-      await command({ type: 'send', requestId: receipt.current.id, text, attachments, mode: selectedMode });
-      receipt.current = { fingerprint: '', id: '' };
-    } catch (e) {
-      setSendError(errorText(e));
-      throw new MessageNotSentError(errorText(e));
-    } finally {
-      sendLock.current = false;
-      setSending(false);
-    }
-  };
-  // Host queues and live insertion submit immediately; never use a second runtime queue.
-  // 宿主排队与插话立即提交，不创建第二条运行时队列。
-  const runtime = useExternalStoreRuntime<Message>({
-    messages: s?.messages ?? [],
-    isRunning: false,
-    isDisabled: !allowed || sending,
-    adapters: { attachments: client.upload ? bridge.adapter : undefined },
-    convertMessage: (m): ThreadMessageLike => ({
-      id: m.id,
-      role: m.role,
-      content: [{ type: 'text', text: m.text }],
-      createdAt: new Date(m.createdAt),
-    }),
-    onNew,
-  });
+  // While running, the primary button queues for the next turn; insertion is an explicit choice.
+  // 运行中主按钮默认排队到下一轮；插话需要明确选择。
+  const runModes = (['enqueue', 'priority', 'insert'] as const).filter((m) => c?.[m]);
+  const sendModes: ChatSendMode[] = running && runModes.length ? [...runModes] : ['send'];
+  const disabledReason = blocked
+    ? '回来源页继续对话'
+    : running
+      ? runModes.length
+        ? undefined
+        : '运行中，暂不能发送'
+      : c?.send
+        ? undefined
+        : '当前不能发送消息';
   const act = (action: Command) => {
     void command(action)
       .then((result) => {
@@ -989,31 +844,9 @@ function Conversation({
       // Failures are already shown in the header via useResource's error state. / 失败已由 useResource 的 error 展示。
       .catch(() => {});
   };
-  const startEdit = (m: Message) => {
-    setEditing(m);
-    setEditText(m.text);
-    setEditPreview(null);
-    editReceipt.current = crypto.randomUUID();
-  };
-  const previewEdit = (m: Message) => {
-    void command({ type: 'editPreview', messageId: m.id })
-      .then((r) => {
-        if (mounted.current && r.preview) setEditPreview(r.preview);
-      })
-      .catch(() => {});
-  };
-  const confirmEdit = async (m: Message) => {
-    await command({
-      type: 'editMessage',
-      messageId: m.id,
-      requestId: editReceipt.current,
-      text: editText.trim(),
-      attachments: m.attachments ?? [],
-    });
-    if (mounted.current) {
-      setEditing(null);
-      setEditPreview(null);
-    }
+  const send = async ({ requestId, text, attachments, mode }: ChatSendPayload) => {
+    setUploadError('');
+    await command({ type: 'send', requestId, text, attachments, mode });
   };
   // Conversations referenced by session tools or notices, refreshed while any of them is running.
   // 会话工具或通知引用的会话；其中有运行中的会话时定期刷新。
@@ -1042,448 +875,430 @@ function Conversation({
     for (const cp of s?.meta.checkpoints ?? []) if (cp.messageId) map.set(cp.messageId, cp.id);
     return map;
   }, [s?.meta.checkpoints]);
+  const canFork = !!c?.fork && !busy;
+  const canEdit = !!c?.editMessage && !busy && !blocked;
+  const agentInfo = catalog.data?.agents.find((a) => a.id === s?.meta.agentId);
+  const messages = React.useMemo(
+    () =>
+      (s?.messages ?? []).map((m) =>
+        toChat(m, {
+          sessions: tools.sessions,
+          fork: canFork && forkAt.has(m.id),
+          edit: canEdit,
+          render: renderMessage,
+        }),
+      ),
+    [s?.messages, tools.sessions, canFork, canEdit, forkAt, renderMessage],
+  );
+  const actors = React.useMemo<ChatActor[]>(() => {
+    const seen = new Map<string, ChatActor>();
+    for (const m of s?.messages ?? [])
+      if (!seen.has(actorOf(m)))
+        seen.set(actorOf(m), {
+          id: actorOf(m),
+          name: m.actor,
+          ...(m.role === 'assistant' && agentInfo?.avatar && /^(https?:|\/)/.test(agentInfo.avatar)
+            ? { avatar: agentInfo.avatar }
+            : {}),
+        });
+    return [...seen.values()];
+  }, [s?.messages, agentInfo?.avatar]);
+  const pending = (s?.prompts ?? []).filter((p) => p.status === 'pending');
+  const prompts = React.useMemo(
+    () =>
+      pending.flatMap((p): ChatPrompt[] =>
+        p.kind === 'approval'
+          ? [
+              {
+                id: p.id,
+                type: 'approval',
+                title: 'Agent 想调用工具',
+                toolName: p.toolName ?? '',
+                ...(p.arguments && Object.keys(p.arguments).length ? { args: p.arguments } : {}),
+                ...(p.riskLevel ? { risk: `风险：${p.riskLevel}` } : {}),
+                allowReason: false,
+                status: p.status,
+              },
+            ]
+          : p.kind === 'question'
+            ? [
+                {
+                  id: p.id,
+                  type: 'question',
+                  question: p.question ?? '',
+                  options: p.options ?? [],
+                  allowFreeText: true,
+                  status: p.status,
+                },
+              ]
+            : [],
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [s?.prompts],
+  );
+  const queued = (s?.queue ?? []).filter((q) => q.mode === 'queue' && q.status === 'pending');
+  const queue = React.useMemo(
+    () => (s?.queue ?? []).flatMap((q): ChatQueueItem[] => toQueueItem(q)),
+    [s?.queue],
+  );
   if (!s)
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex h-12 items-center px-3 @4xl:hidden">{listToggle}</div>
-        <p className="px-6 py-10 text-center text-sm text-muted-foreground" role={error ? 'alert' : 'status'}>
+      <div className="axc-wb-column">
+        <div className="axc-wb-compact-bar">{listToggle}</div>
+        <Typography.Paragraph
+          type={error ? 'danger' : 'tertiary'}
+          className="axc-wb-loading"
+          role={error ? 'alert' : 'status'}
+        >
           {error || '正在读取会话…'}
-        </p>
+        </Typography.Paragraph>
       </div>
     );
-  const agentInfo = catalog.data?.agents.find((a) => a.id === s.meta.agentId);
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <Presentation.Provider
-        value={{
-          messages: s.messages,
-          forkAt,
-          fork: (checkpointId) => act({ type: 'fork', checkpointId }),
-          canFork: !!c?.fork && !busy,
-          agentName: agentInfo?.name ?? s.meta.agentId,
-          avatar: agentInfo?.avatar,
-          edit: startEdit,
-          canEdit: !!c?.editMessage && !busy && !blocked,
-          open: onSelect,
-          sessionMeta,
-          tools,
-        }}
-      >
-        <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 @2xl:px-5">
-            {listToggle}
-            <h2 className="min-w-0 truncate text-[13.5px] font-semibold" title={s.meta.title}>
-              {s.meta.title}
-            </h2>
-            <Badge role="status" variant={tone(s.meta.status)} className="font-normal">
-              {statusLabel(s.meta.status)}
-            </Badge>
-            {s.meta.archived && (
-              <Badge variant="outline" className="font-normal">
-                <Archive />
-                已归档
-              </Badge>
-            )}
-            {s.meta.parentId && (
-              <Tip content="这是一个分支会话">
-                <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-label="分支" />
-              </Tip>
-            )}
-            {s.meta.editedFrom && (
-              <Badge variant="outline" className="font-normal">
-                分叉点已被编辑
-              </Badge>
-            )}
-            <div className="ml-auto flex items-center gap-1">
-              {c?.stop && (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => act({ type: 'stop' })}>
-                  <Square className="!size-3" />
-                  停止运行
-                </Button>
-              )}
-              {c?.resume && (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => act({ type: 'resume' })}>
-                  <Play className="!size-3" />
-                  恢复运行
-                </Button>
-              )}
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="会话操作">
-                    <MoreHorizontal />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent>
-                  <MenuItem onSelect={() => setInfoOpen(true)}>
-                    <Info />
-                    会话信息
-                  </MenuItem>
-                  {c?.fork && (
-                    <MenuItem
-                      disabled={busy || !s.meta.checkpoints.length}
-                      onSelect={() => setForkOpen(true)}
-                    >
-                      <GitBranch />
-                      开分支…
-                    </MenuItem>
-                  )}
-                  {(c?.archive || c?.delete) && <MenuSeparator />}
-                  {c?.archive && (
-                    <MenuItem
-                      disabled={busy}
-                      onSelect={() => act({ type: s.meta.archived ? 'unarchive' : 'archive' })}
-                    >
-                      {s.meta.archived ? <ArchiveRestore /> : <Archive />}
-                      {s.meta.archived ? '取消归档' : '归档会话'}
-                    </MenuItem>
-                  )}
-                  {c?.delete && s.meta.archived && (
-                    <MenuItem destructive disabled={busy} onSelect={() => setConfirmDelete(true)}>
-                      <Trash2 />
-                      删除会话
-                    </MenuItem>
-                  )}
-                </MenuContent>
-              </Menu>
-            </div>
-          </header>
-          {toolbar}
-          <ThreadPrimitive.Viewport className="relative flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
-            <div className="mx-auto w-full max-w-3xl flex-1 px-4 pt-5 pb-2 @2xl:px-6">
-              {blocked && (
-                <p className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
-                  请回来源页继续对话。
-                  {openSource && (
-                    <Button size="xs" variant="outline" onClick={() => openSource(s.meta)}>
-                      打开来源
-                    </Button>
-                  )}
-                </p>
-              )}
-              {s.activities.length > 0 && (
-                <Collapsible defaultOpen={running} className="mb-4 rounded-lg border bg-card/60 text-sm">
-                  <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left">
-                    <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                    <ListTree className="size-3.5 text-muted-foreground" />
-                    执行进度
-                    <span className="text-muted-foreground">{s.activities.length} 项</span>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="max-h-72 overflow-auto border-t px-2 py-1.5">
-                    {s.activities.map((a) => (
-                      <Collapsible key={a.id} data-activity-id={a.id}>
-                        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted">
-                          <Badge variant="outline" className="font-normal">
-                            {activityLabel(a.kind)}
-                          </Badge>
-                          <span className="min-w-0 flex-1 truncate">{tools.label(a.title)}</span>
-                          <span className="text-xs text-muted-foreground">{statusLabel(a.status)}</span>
-                        </CollapsibleTrigger>
-                        <CollapsibleContent className="px-2 pb-2">
-                          <StructuredResult text={a.detail} />
-                        </CollapsibleContent>
-                      </Collapsible>
-                    ))}
-                  </CollapsibleContent>
-                </Collapsible>
-              )}
-              <ThreadPrimitive.Messages
-                components={{
-                  UserMessage: ChatMessage,
-                  AssistantMessage: ChatMessage,
-                  SystemMessage: ChatMessage,
-                }}
-              />
-            </div>
-            <ThreadPrimitive.ViewportFooter className="sticky bottom-0 z-10 bg-gradient-to-t from-background from-80% to-transparent pt-4">
-              <ThreadPrimitive.ScrollToBottom
-                className="absolute -top-8 left-1/2 flex h-8 -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full border bg-card px-3 text-xs shadow-md hover:bg-muted disabled:hidden"
-                aria-label="回到底部"
-              >
-                <ArrowDown className="size-3.5" />
-                回到底部
-              </ThreadPrimitive.ScrollToBottom>
-              <div className="mx-auto w-full max-w-3xl px-4 pb-4 @2xl:px-6">
-                {(error || sendError) && (
-                  <p className="mb-2 px-1 text-sm text-destructive" role="alert">
-                    {error || sendError}
-                  </p>
-                )}
-                {c?.wake && (
-                  <section
-                    aria-label="自动唤醒已达上限"
-                    className="mb-2 flex items-center gap-2 rounded-xl border bg-muted/40 px-3 py-2 text-sm"
+  const hostMessage = (m: ChatMessage) => s.messages.find((x) => x.id === m.id)!;
+  const queueActions: ChatQueueActions = {
+    ...(!busy && {
+      reorder: (ids: string[]) => {
+        // Only the queued group can be ordered. / 只有排队组可以排序。
+        if (ids.every((x) => queued.some((q) => q.id === x))) act({ type: 'reorderQueue', ids });
+      },
+    }),
+    ...(!busy && running && { steer: (requestId: string) => act({ type: 'steerQueued', requestId }) }),
+    ...(!busy &&
+      c?.cancelRequest && {
+        remove: (requestId: string) => act({ type: 'cancelRequest', requestId }),
+        // Edit = cancel the request and send the edited text again, like taking it back into the composer.
+        // 编辑等同于取消原请求后重新发送修改后的文本（原来是取回输入框）。
+        edit: async (requestId: string, text: string) => {
+          const item = s.queue.find((q) => q.id === requestId);
+          await command({ type: 'cancelRequest', requestId });
+          await command({
+            type: 'send',
+            requestId: crypto.randomUUID(),
+            text,
+            attachments: item?.attachments ?? [],
+            mode: running && c?.enqueue ? 'enqueue' : 'send',
+          });
+        },
+      }),
+  };
+  const header = (
+    <div className="axc-wb-header">
+      <div className="axc-wb-header-bar">
+        {listToggle}
+        <Typography.Title heading={6} ellipsis={{ showTooltip: true }} className="axc-wb-header-title">
+          {s.meta.title}
+        </Typography.Title>
+        <span role="status">
+          <Tag size="small" color={tone(s.meta.status)}>
+            {statusLabel(s.meta.status)}
+          </Tag>
+        </span>
+        {s.meta.archived && (
+          <Tag size="small" type="ghost" prefixIcon={<IconArchive />}>
+            已归档
+          </Tag>
+        )}
+        {s.meta.parentId && (
+          <Tooltip content="这是一个分支会话">
+            <IconBranch size="small" aria-label="分支" />
+          </Tooltip>
+        )}
+        {s.meta.editedFrom && (
+          <Tag size="small" type="ghost">
+            分叉点已被编辑
+          </Tag>
+        )}
+        <span className="axc-wb-grow" />
+        <Space spacing={4}>
+          {c?.stop && !running && (
+            <Button size="small" icon={<IconStop />} disabled={busy} onClick={() => act({ type: 'stop' })}>
+              停止运行
+            </Button>
+          )}
+          {c?.resume && (
+            <Button size="small" icon={<IconPlay />} disabled={busy} onClick={() => act({ type: 'resume' })}>
+              恢复运行
+            </Button>
+          )}
+          <Dropdown
+            trigger="click"
+            position="bottomRight"
+            render={
+              <Dropdown.Menu>
+                <Dropdown.Item onClick={() => setInfoOpen(true)}>会话信息</Dropdown.Item>
+                {c?.fork && (
+                  <Dropdown.Item
+                    icon={<IconBranch />}
+                    disabled={busy || !s.meta.checkpoints.length}
+                    onClick={() => setForkOpen(true)}
                   >
-                    <BellRing className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      自动唤醒已达上限（{s.meta.autoWakeups ?? 0}/{s.meta.maxWakeups ?? '—'}
-                      ），后台会话的通知已暂存
-                    </span>
-                    <Button size="sm" disabled={busy} onClick={() => act({ type: 'wake' })}>
-                      继续
-                    </Button>
-                  </section>
+                    开分支…
+                  </Dropdown.Item>
                 )}
-                {s.prompts
-                  .filter((p) => p.status === 'pending')
-                  .map((p) => (
-                    <PromptCard
-                      key={p.id}
-                      prompt={p}
-                      busy={busy || !c?.respond}
-                      onRespond={(r) => act({ type: 'respond', promptId: p.id, ...r })}
-                    />
-                  ))}
-                <QueuePanel
-                  queue={s.queue}
-                  running={running}
-                  busy={busy}
-                  can={{ cancel: !!c?.cancelRequest, next: !!c?.sendQueued }}
-                  act={act}
-                />
-                <Composer
-                  blocked={blocked}
-                  running={running}
-                  upload={!!c?.upload && !!client.upload && !blocked}
-                  mode={selectedMode}
-                  setMode={setMode}
-                  modes={{ insert: !!c?.insert, enqueue: !!c?.enqueue, priority: !!c?.priority }}
-                  disabled={!allowed || sending}
-                  sending={sending}
-                  approval={
-                    c?.approvalMode && s.meta.approvalMode
-                      ? {
-                          mode: s.meta.approvalMode,
-                          set: (mode) => act({ type: 'setApprovalMode', approvalMode: mode }),
-                        }
-                      : undefined
-                  }
-                />
-              </div>
-            </ThreadPrimitive.ViewportFooter>
-          </ThreadPrimitive.Viewport>
-        </ThreadPrimitive.Root>
-        <Dialog open={infoOpen} onOpenChange={setInfoOpen}>
-          {infoOpen && (
-            <DialogContent size="sm" title="会话信息">
-              <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                <dt className="text-muted-foreground">Agent</dt>
-                <dd>{agentInfo?.name ?? s.meta.agentId}</dd>
-                <dt className="text-muted-foreground">创建人</dt>
-                <dd>{s.meta.creator || '—'}</dd>
-                <dt className="text-muted-foreground">创建时间</dt>
-                <dd>{formatTime(s.meta.createdAt)}</dd>
-                <dt className="text-muted-foreground">来源</dt>
-                <dd>
-                  <code className="font-mono text-[12px] break-all">{s.meta.source || '工坊'}</code>
-                </dd>
-                <dt className="text-muted-foreground">会话 ID</dt>
-                <dd>
-                  <code className="font-mono text-[12px] break-all">{s.meta.id}</code>
-                </dd>
-                {!!s.meta.provenance?.depth && (
-                  <>
-                    <dt className="text-muted-foreground">派发来源</dt>
-                    <dd>
-                      第 {s.meta.provenance.depth} 层
-                      {s.meta.provenance.parentSessionId && (
-                        <Button
-                          variant="link"
-                          size="xs"
-                          onClick={() => onSelect(s.meta.provenance!.parentSessionId!)}
-                        >
-                          打开上级会话
-                        </Button>
-                      )}
-                    </dd>
-                  </>
+                {(c?.archive || c?.delete) && <Dropdown.Divider />}
+                {c?.archive && (
+                  <Dropdown.Item
+                    icon={s.meta.archived ? <IconUndo /> : <IconArchive />}
+                    disabled={busy}
+                    onClick={() => act({ type: s.meta.archived ? 'unarchive' : 'archive' })}
+                  >
+                    {s.meta.archived ? '取消归档' : '归档会话'}
+                  </Dropdown.Item>
                 )}
-              </dl>
-              {c?.grants && <GrantList command={command} />}
-            </DialogContent>
-          )}
-        </Dialog>
-        <Dialog open={forkOpen} onOpenChange={setForkOpen}>
-          {forkOpen && (
-            <ForkPicker
-              messages={s.messages}
-              checkpoints={s.meta.checkpoints}
-              onPick={(checkpointId) => {
-                setForkOpen(false);
-                act({ type: 'fork', checkpointId });
-              }}
-            />
-          )}
-        </Dialog>
-        <Dialog open={!!editing && !editPreview} onOpenChange={(v) => !v && setEditing(null)}>
-          {editing && !editPreview && (
-            <DialogContent
-              size="md"
-              title="编辑消息"
-              description="修改后重新发送，这条消息之后的回复会被删除。"
-            >
-              <form
-                className="flex flex-col gap-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  previewEdit(editing);
-                }}
-              >
-                <Textarea
-                  aria-label="编辑内容"
-                  rows={5}
-                  value={editText}
-                  onChange={(e) => setEditText(e.target.value)}
-                />
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" onClick={() => setEditing(null)}>
-                    取消
-                  </Button>
-                  <Button type="submit" disabled={busy || !editText.trim()}>
-                    重新发送
-                  </Button>
-                </div>
-              </form>
-            </DialogContent>
-          )}
-        </Dialog>
-        <Confirm
-          open={!!editPreview}
-          onOpenChange={(v) => !v && setEditPreview(null)}
-          title="编辑并重新发送？"
+                {c?.delete && s.meta.archived && (
+                  <Dropdown.Item
+                    type="danger"
+                    icon={<IconDelete />}
+                    disabled={busy}
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    删除会话
+                  </Dropdown.Item>
+                )}
+              </Dropdown.Menu>
+            }
+          >
+            <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="会话操作" />
+          </Dropdown>
+        </Space>
+      </div>
+      {toolbar}
+      {blocked && (
+        <Banner
+          type="info"
+          closeIcon={null}
           description={
-            editPreview
-              ? `将删除 ${editPreview.messages} 条消息，归档 ${editPreview.branches} 个分支和 ${editPreview.sessions} 个派生会话`
-              : ''
+            <Space>
+              请回来源页继续对话。
+              {openSource && (
+                <Button size="small" onClick={() => openSource(s.meta)}>
+                  打开来源
+                </Button>
+              )}
+            </Space>
           }
-          confirmText="确认发送"
-          onConfirm={() => confirmEdit(editing!)}
         />
-        <Confirm
-          open={confirmDelete}
-          onOpenChange={setConfirmDelete}
-          title="删除这个会话？"
-          description="已归档会话的消息与附件会被永久删除，无法恢复；它的分支会保留，并提升到上一级。"
-          confirmText="删除会话"
-          onConfirm={() => act({ type: 'delete' })}
+      )}
+      {s.activities.length > 0 && (
+        <Collapse defaultActiveKey={running ? ['progress'] : []} className="axc-wb-progress">
+          <Collapse.Panel
+            itemKey="progress"
+            header={
+              <span>
+                执行进度 <Typography.Text type="tertiary">{s.activities.length} 项</Typography.Text>
+              </span>
+            }
+          >
+            <Collapse className="axc-wb-progress-list">
+              {s.activities.map((a) => (
+                <Collapse.Panel
+                  key={a.id}
+                  itemKey={a.id}
+                  data-activity-id={a.id}
+                  header={
+                    <span className="axc-wb-row axc-wb-grow">
+                      <Tag size="small" type="ghost">
+                        {activityLabel(a.kind)}
+                      </Tag>
+                      <span className="axc-wb-grow axc-wb-ellipsis">{tools.label(a.title)}</span>
+                      <Typography.Text type="tertiary" size="small">
+                        {statusLabel(a.status)}
+                      </Typography.Text>
+                    </span>
+                  }
+                >
+                  <StructuredResult text={a.detail} />
+                </Collapse.Panel>
+              ))}
+            </Collapse>
+          </Collapse.Panel>
+        </Collapse>
+      )}
+    </div>
+  );
+  const composerTop = (
+    <div className="axc-wb-composer-top">
+      {(error || uploadError) && (
+        <Typography.Text type="danger" role="alert">
+          {error || uploadError}
+        </Typography.Text>
+      )}
+      {c?.wake && (
+        <section aria-label="自动唤醒已达上限" className="axc-wb-card axc-wb-row">
+          <IconBell size="small" />
+          <span className="axc-wb-grow">
+            自动唤醒已达上限（{s.meta.autoWakeups ?? 0}/{s.meta.maxWakeups ?? '—'}
+            ），后台会话的通知已暂存
+          </span>
+          <Button size="small" theme="solid" disabled={busy} onClick={() => act({ type: 'wake' })}>
+            继续
+          </Button>
+        </section>
+      )}
+      {pending
+        .filter((p) => p.kind === 'session_access')
+        .map((p) => (
+          <SessionAccessCard
+            key={p.id}
+            prompt={p}
+            busy={busy || !c?.respond}
+            onRespond={(choice) => act({ type: 'respond', promptId: p.id, choice })}
+          />
+        ))}
+      {c?.sendQueued && queued.length > 0 && (
+        <section aria-label="队列已暂停" className="axc-wb-card axc-wb-row">
+          <Typography.Text type="tertiary" size="small" className="axc-wb-grow">
+            上一轮没有正常完成，队列已暂停。
+          </Typography.Text>
+          <Button size="small" theme="solid" disabled={busy} onClick={() => act({ type: 'sendQueued' })}>
+            发送下一条
+          </Button>
+        </section>
+      )}
+      {c?.approvalMode && s.meta.approvalMode && (
+        <div className="axc-wb-row">
+          <ApprovalMenu
+            mode={s.meta.approvalMode}
+            set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
+          />
+        </div>
+      )}
+    </div>
+  );
+  return (
+    <Presentation.Provider value={{ open: onSelect, sessionMeta, tools }}>
+      <div className="axc-wb-column">
+        <ChatThread
+          className="axc-wb-thread"
+          threadId={resourceKey(resource)}
+          messages={messages}
+          actors={actors}
+          prompts={prompts}
+          queue={queue}
+          queueActions={queueActions}
+          running={running}
+          sendModes={sendModes}
+          defaultSendMode={sendModes.includes('enqueue') ? 'enqueue' : sendModes[0]}
+          disabledReason={disabledReason}
+          onSend={send}
+          onStop={c?.stop ? () => act({ type: 'stop' }) : undefined}
+          upload={c?.upload && client.upload && !blocked ? upload : undefined}
+          Link={Link}
+          toolLabel={tools.label}
+          slots={{ header, composerTop }}
+          renderPart={(part) => renderCustom(part, onSelect)}
+          onRespond={
+            c?.respond
+              ? (promptId, answer) =>
+                  command({
+                    type: 'respond',
+                    promptId,
+                    ...('answer' in answer ? { answer: answer.answer } : { approved: answer.approved }),
+                  })
+              : undefined
+          }
+          onCopy={(m) => navigator.clipboard.writeText(hostMessage(m).text)}
+          onFork={canFork ? (m) => act({ type: 'fork', checkpointId: forkAt.get(m.id)! }) : undefined}
+          onPreviewEdit={
+            canEdit
+              ? async (m) => {
+                  editReceipt.current = crypto.randomUUID();
+                  const r = await command({ type: 'editPreview', messageId: m.id });
+                  const p = r.preview;
+                  return p
+                    ? `将删除 ${p.messages} 条消息，归档 ${p.branches} 个分支和 ${p.sessions} 个派生会话`
+                    : '修改后重新发送，这条消息之后的回复会被删除。';
+                }
+              : undefined
+          }
+          onEdit={
+            canEdit
+              ? (m, text) =>
+                  command({
+                    type: 'editMessage',
+                    messageId: m.id,
+                    requestId: editReceipt.current || crypto.randomUUID(),
+                    text: text.trim(),
+                    attachments: hostMessage(m).attachments ?? [],
+                  })
+              : undefined
+          }
         />
-      </Presentation.Provider>
-    </AssistantRuntimeProvider>
+      </div>
+      <Dialog visible={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息">
+        <Descriptions
+          size="small"
+          data={[
+            { key: 'Agent', value: agentInfo?.name ?? s.meta.agentId },
+            { key: '创建人', value: s.meta.creator || '—' },
+            { key: '创建时间', value: formatTime(s.meta.createdAt) },
+            { key: '来源', value: <Typography.Text code>{s.meta.source || '工坊'}</Typography.Text> },
+            { key: '会话 ID', value: <Typography.Text code>{s.meta.id}</Typography.Text> },
+            ...(s.meta.provenance?.depth
+              ? [
+                  {
+                    key: '派发来源',
+                    value: (
+                      <Space>
+                        第 {s.meta.provenance.depth} 层
+                        {s.meta.provenance.parentSessionId && (
+                          <Button
+                            size="small"
+                            theme="borderless"
+                            onClick={() => onSelect(s.meta.provenance!.parentSessionId!)}
+                          >
+                            打开上级会话
+                          </Button>
+                        )}
+                      </Space>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+        {c?.grants && infoOpen && <GrantList command={command} />}
+      </Dialog>
+      <Dialog visible={forkOpen} onClose={() => setForkOpen(false)} title="开分支" width="medium">
+        {forkOpen && (
+          <ForkPicker
+            messages={s.messages}
+            checkpoints={s.meta.checkpoints}
+            onPick={(checkpointId) => {
+              setForkOpen(false);
+              act({ type: 'fork', checkpointId });
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog
+        visible={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        title="删除这个会话？"
+        okType="danger"
+        okText="删除会话"
+        onOk={() => act({ type: 'delete' })}
+      >
+        已归档会话的消息与附件会被永久删除，无法恢复；它的分支会保留，并提升到上一级。
+      </Dialog>
+    </Presentation.Provider>
   );
 }
 
-function Composer({
-  blocked,
-  running,
-  upload,
-  mode,
-  setMode,
-  modes,
-  disabled,
-  approval,
-  sending,
-}: {
-  sending: boolean;
-  blocked: boolean;
-  running: boolean;
-  upload: boolean;
-  mode: string;
-  setMode: (m: 'send' | 'insert' | 'enqueue' | 'priority') => void;
-  modes: { insert: boolean; enqueue: boolean; priority: boolean };
-  disabled: boolean;
-  /** Shown when the agent asks the user. / Agent 会向用户发起审批时显示。 */
-  approval?: { mode: ApprovalMode; set: (mode: ApprovalMode) => void };
-}) {
-  const inputRef = React.useRef<HTMLTextAreaElement>(null);
-  const wasSending = React.useRef(false);
-  const inputDisabled = useAuiState((s) => s.thread.isDisabled || s.composer.dictation?.inputDisabled);
-  // Wait for the runtime to re-enable the DOM input before restoring focus after submission.
-  // 等运行时解除输入框禁用后再恢复焦点，避免父组件先完成发送而聚焦无效。
-  React.useEffect(() => {
-    if (sending) wasSending.current = true;
-    else if (wasSending.current && !inputDisabled) {
-      inputRef.current?.focus();
-      wasSending.current = false;
-    }
-  }, [sending, inputDisabled]);
-  return (
-    <ComposerPrimitive.Root className="rounded-2xl border border-input bg-card shadow-sm transition-colors focus-within:border-ring/70 focus-within:ring-3 focus-within:ring-ring/10">
-      <ComposerPrimitive.AttachmentDropzone className="relative rounded-2xl data-[dragging=true]:bg-accent/40">
-        <div className="flex flex-wrap gap-1.5 px-3 pt-2.5 empty:hidden">
-          <ComposerPrimitive.Attachments>
-            {({ attachment }) => (
-              <AttachmentPrimitive.Root className="flex items-center gap-1.5 rounded-lg border bg-muted/60 py-1 pr-1 pl-2.5 text-[12px]">
-                <FileText className="size-3.5 text-muted-foreground" />
-                <span className="max-w-40 truncate">
-                  <AttachmentPrimitive.Name />
-                </span>
-                <AttachmentPrimitive.Remove
-                  aria-label={`移除 ${attachment.name}`}
-                  className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X className="size-3.5" />
-                </AttachmentPrimitive.Remove>
-              </AttachmentPrimitive.Root>
-            )}
-          </ComposerPrimitive.Attachments>
-        </div>
-        <ComposerPrimitive.Input
-          ref={inputRef}
-          aria-label="消息"
-          rows={1}
-          placeholder={
-            blocked
-              ? '回来源页继续对话'
-              : running
-                ? '运行中，可继续补充要求…'
-                : '输入消息，Enter 发送，Shift + Enter 换行'
-          }
-          className="block max-h-[40vh] min-h-12 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14.5px] leading-relaxed outline-none placeholder:text-muted-foreground focus-visible:outline-none"
-        />
-        <div className="flex items-center gap-1.5 px-2 pb-2">
-          {upload && (
-            <Tip content="添加附件，也可直接拖入或粘贴">
-              <ComposerPrimitive.AddAttachment
-                aria-label="添加附件"
-                className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <Paperclip className="size-4" />
-              </ComposerPrimitive.AddAttachment>
-            </Tip>
-          )}
-          {approval && <ApprovalMenu mode={approval.mode} set={approval.set} />}
-          <span className="flex-1" />
-          {running && !blocked && (
-            <NativeSelect
-              aria-label="发送方式"
-              className="h-8 w-auto text-[12px]"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as 'insert')}
-            >
-              {modes.enqueue && <option value="enqueue">排队到下一轮</option>}
-              {modes.priority && <option value="priority">排到队首</option>}
-              {modes.insert && <option value="insert">立即插话</option>}
-            </NativeSelect>
-          )}
-          <UploadCancel />
-          <ComposerPrimitive.Send
-            aria-label="发送"
-            disabled={disabled}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <ArrowUp className="size-4" />
-          </ComposerPrimitive.Send>
-        </div>
-      </ComposerPrimitive.AttachmentDropzone>
-    </ComposerPrimitive.Root>
-  );
-}
-function UploadCancel() {
-  const submission = useAuiState((s) => s.composer.submission);
-  return submission ? (
-    <ComposerPrimitive.Cancel className="h-8 cursor-pointer rounded-lg px-2.5 text-[12px] text-muted-foreground hover:bg-muted">
-      取消上传
-    </ComposerPrimitive.Cancel>
-  ) : null;
+/** Requests still waiting: queued messages and unread insertions. / 仍在等待的请求：排队消息与未读插话。 */
+function toQueueItem(q: QueueItem): ChatQueueItem[] {
+  const queuedItem = q.mode === 'queue' && q.status === 'pending';
+  const inserted = q.mode !== 'queue' && (q.status === 'pending' || q.status === 'accepted');
+  if (!queuedItem && !inserted) return [];
+  return [
+    {
+      id: q.id,
+      text: q.text,
+      mode: queuedItem ? 'queue' : 'insert',
+      status: q.status === 'accepted' ? 'accepted' : 'pending',
+      ...(q.attachments?.length ? { attachments: q.attachments } : {}),
+    },
+  ];
 }
 
 /**
@@ -1512,163 +1327,79 @@ function ForkPicker({
   };
   const loose = checkpoints.filter((cp) => !cp.messageId);
   return (
-    <DialogContent
-      size="md"
-      title="开分支"
-      description="选择从哪条回复之后分出新会话。新分支保留到这条回复为止的内容，挂在当前会话下方；原会话不受影响。"
-    >
+    <div className="axc-wb-fork">
+      <Typography.Paragraph type="tertiary">
+        选择从哪条回复之后分出新会话。新分支保留到这条回复为止的内容，挂在当前会话下方；原会话不受影响。
+      </Typography.Paragraph>
       {points.length === 0 && loose.length === 0 && (
-        <p className="py-6 text-center text-sm text-muted-foreground">这个会话还没有可以分叉的回复。</p>
+        <Typography.Paragraph type="tertiary">这个会话还没有可以分叉的回复。</Typography.Paragraph>
       )}
-      <ul className="flex flex-col gap-1.5" aria-label="分叉位置">
+      <ul className="axc-wb-fork-list" aria-label="分叉位置">
         {points.map(({ m, i, cp }, k) => (
           <li key={cp}>
-            <button
-              type="button"
-              onClick={() => onPick(cp)}
-              className="flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-accent/40"
-            >
-              <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                <GitBranch className="size-3.5" />第 {points.length - k} 轮回复之后{k === 0 && ' · 最新'}
-              </span>
+            <button type="button" onClick={() => onPick(cp)} className="axc-wb-fork-item">
+              <Typography.Text type="tertiary" size="small" icon={<IconBranch />}>
+                第 {points.length - k} 轮回复之后{k === 0 && ' · 最新'}
+              </Typography.Text>
               {question(i) && (
-                <span className="line-clamp-1 text-[12px] text-muted-foreground">问：{question(i)}</span>
+                <Typography.Text type="tertiary" size="small" ellipsis>
+                  问：{question(i)}
+                </Typography.Text>
               )}
-              <span className="line-clamp-2 text-sm">{m.text || '（无文本内容）'}</span>
+              <Typography.Paragraph ellipsis={{ rows: 2 }}>{m.text || '（无文本内容）'}</Typography.Paragraph>
             </button>
           </li>
         ))}
         {loose.map((cp, k) => (
           <li key={cp.id}>
-            <button
-              type="button"
-              onClick={() => onPick(cp.id)}
-              className="w-full cursor-pointer rounded-lg border border-dashed px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted"
-            >
+            <button type="button" onClick={() => onPick(cp.id)} className="axc-wb-fork-item is-loose">
               运行过程中的保存点 {k + 1}
             </button>
           </li>
         ))}
       </ul>
-    </DialogContent>
+    </div>
   );
 }
 
 /**
- * A pending engine interaction: approve a risky tool call, or answer an ask_human question.
- * The run is paused on the server until this is answered or the run ends.
- * 待处理的人工交互：审批高风险工具，或回答 ask_human 提问；回答前运行在服务端暂停。
+ * Session-access request: the run is paused until the user picks a scope. ChatPrompt has no three-way
+ * choice, so it stays a host card above the composer.
+ * 会话授权请求：选择范围前运行暂停；ChatPrompt 不支持三选一，保留为输入框上方的宿主卡片。
  */
-function PromptCard({
+function SessionAccessCard({
   prompt: p,
   busy,
   onRespond,
 }: {
   prompt: Prompt;
   busy: boolean;
-  onRespond: (r: { approved?: boolean; answer?: string; choice?: AccessChoice }) => void;
+  onRespond: (choice: AccessChoice) => void;
 }) {
-  const [answer, setAnswer] = React.useState('');
-  if (p.kind === 'session_access')
-    return (
-      <section
-        aria-label="会话授权"
-        className="mb-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
-      >
-        <header className="flex items-center gap-2 font-medium">
-          <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
-          Agent 想{p.level === 'operate' ? '操作' : '读取'}会话「{p.targetTitle}」
-        </header>
-        <p className="mt-1 pl-6 text-[12px] text-muted-foreground">
-          所属 Agent：{p.targetAgentName || p.targetAgentId}
-          {p.targetScope && p.targetScope !== 'local' && ` · 空间：${p.targetScope}`}
-          {p.level === 'operate' && ' · 操作包括发消息、停止，并包含读取'}
-        </p>
-        <div className="mt-2.5 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => onRespond({ choice: 'deny' })}>
-            拒绝
-          </Button>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => onRespond({ choice: 'agent' })}>
-            该 Agent 的全部会话
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => onRespond({ choice: 'session' })}>
-            仅这个会话
-          </Button>
-        </div>
-      </section>
-    );
-  if (p.kind === 'approval')
-    return (
-      <section
-        aria-label="工具审批"
-        className="mb-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
-      >
-        <header className="flex items-center gap-2 font-medium">
-          <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400" />
-          Agent 想调用工具 <code className="font-mono">{p.toolName}</code>
-          {p.riskLevel && (
-            <Badge variant="warning" className="font-normal">
-              风险：{p.riskLevel}
-            </Badge>
-          )}
-        </header>
-        {p.arguments && Object.keys(p.arguments).length > 0 && (
-          <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-code p-2 font-mono text-[11px] leading-relaxed">
-            {JSON.stringify(p.arguments, null, 2)}
-          </pre>
-        )}
-        <div className="mt-2.5 flex justify-end gap-2">
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => onRespond({ approved: false })}>
-            拒绝
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => onRespond({ approved: true })}>
-            允许
-          </Button>
-        </div>
-      </section>
-    );
   return (
-    <section
-      aria-label="Agent 提问"
-      className="mb-2 rounded-xl border border-primary/40 bg-accent/30 p-3 text-sm"
-    >
-      <header className="flex items-start gap-2">
-        <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-primary" />
-        <p className="font-medium whitespace-pre-wrap">{p.question}</p>
+    <section aria-label="会话授权" className="axc-wb-card axc-wb-access">
+      <header className="axc-wb-row">
+        <IconKey size="small" className="axc-wb-warn" />
+        <Typography.Text strong>
+          Agent 想{p.level === 'operate' ? '操作' : '读取'}会话「{p.targetTitle}」
+        </Typography.Text>
       </header>
-      {!!p.options?.length && (
-        <div className="mt-2 flex flex-wrap gap-1.5 pl-6">
-          {p.options.map((o) => (
-            <Button
-              key={o}
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => onRespond({ answer: o })}
-            >
-              {o}
-            </Button>
-          ))}
-        </div>
-      )}
-      <form
-        className="mt-2 flex gap-2 pl-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (answer.trim()) onRespond({ answer: answer.trim() });
-        }}
-      >
-        <input
-          aria-label="回答"
-          value={answer}
-          onChange={(e) => setAnswer(e.target.value)}
-          placeholder={p.options?.length ? '或输入其他回答' : '输入回答'}
-          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2.5 text-[13px] outline-none focus-visible:border-ring"
-        />
-        <Button type="submit" size="sm" disabled={busy || !answer.trim()}>
-          回答
+      <Typography.Text type="tertiary" size="small">
+        所属 Agent：{p.targetAgentName || p.targetAgentId}
+        {p.targetScope && p.targetScope !== 'local' && ` · 空间：${p.targetScope}`}
+        {p.level === 'operate' && ' · 操作包括发消息、停止，并包含读取'}
+      </Typography.Text>
+      <div className="axc-wb-actions">
+        <Button size="small" disabled={busy} onClick={() => onRespond('deny')}>
+          拒绝
         </Button>
-      </form>
+        <Button size="small" disabled={busy} onClick={() => onRespond('agent')}>
+          该 Agent 的全部会话
+        </Button>
+        <Button size="small" theme="solid" disabled={busy} onClick={() => onRespond('session')}>
+          仅这个会话
+        </Button>
+      </div>
     </section>
   );
 }
@@ -1683,29 +1414,29 @@ function GrantList({ command }: { command: (c: Command) => Promise<{ grants?: Gr
   }, [command]);
   React.useEffect(load, [load]);
   return (
-    <section aria-label="会话授权" className="mt-4 border-t pt-3">
-      <h3 className="mb-2 text-sm font-medium">会话授权</h3>
+    <section aria-label="会话授权" className="axc-wb-grants">
+      <Typography.Title heading={6}>会话授权</Typography.Title>
       {grants === null ? (
-        <p className="text-sm text-muted-foreground">正在读取…</p>
+        <Typography.Text type="tertiary">正在读取…</Typography.Text>
       ) : grants.length === 0 ? (
-        <p className="text-sm text-muted-foreground">还没有授权记录。</p>
+        <Typography.Text type="tertiary">还没有授权记录。</Typography.Text>
       ) : (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="axc-wb-grant-list">
           {grants.map((g) => (
-            <li key={g.id} className="flex items-center gap-2 text-sm">
-              <Badge variant={g.decision === 'granted' ? 'secondary' : 'destructive'} className="font-normal">
+            <li key={g.id} className="axc-wb-row">
+              <Tag size="small" color={g.decision === 'granted' ? 'grey' : 'red'}>
                 {g.decision === 'granted' ? '允许' : '拒绝'}
                 {g.level === 'operate' ? '操作' : '读取'}
-              </Badge>
-              <span className="min-w-0 flex-1 truncate">
+              </Tag>
+              <span className="axc-wb-grow axc-wb-ellipsis">
                 {g.targetType === 'agent'
                   ? `Agent「${g.targetTitle}」的全部会话`
                   : `会话「${g.targetTitle}」`}
-                {g.reason === 'timeout' && <span className="text-muted-foreground">（超时未选择）</span>}
+                {g.reason === 'timeout' && <Typography.Text type="tertiary">（超时未选择）</Typography.Text>}
               </span>
               <Button
-                variant="ghost"
-                size="xs"
+                size="small"
+                theme="borderless"
                 aria-label={`撤销 ${g.targetTitle}`}
                 onClick={() =>
                   void command({ type: 'revokeGrant', grantId: g.id })
@@ -1723,140 +1454,10 @@ function GrantList({ command }: { command: (c: Command) => Promise<{ grants?: Gr
   );
 }
 
-/**
- * Requests waiting above the composer. Queued messages start the next turns in order: drag the grip or use the
- * arrows to reorder, pull one back into the composer to edit it, send it into the running turn now, or cancel it.
- * Insertions show until the running turn has read them.
- * 输入框上方的等待请求：排队消息按顺序开启后续轮次，可拖动或用箭头调整顺序、取回编辑、立即插话或取消；插话在被读取前显示。
- */
-function QueuePanel({
-  queue,
-  running,
-  busy,
-  can,
-  act,
-}: {
-  queue: QueueItem[];
-  running: boolean;
-  busy: boolean;
-  can: { cancel: boolean; next: boolean };
-  act: (c: Command) => void;
-}) {
-  const aui = useAui();
-  const [dragging, setDragging] = React.useState<string | null>(null);
-  const queued = queue.filter((q) => q.mode === 'queue' && q.status === 'pending');
-  const inserted = queue.filter((q) => q.mode !== 'queue' && ['pending', 'accepted'].includes(q.status));
-  if (!queued.length && !inserted.length) return null;
-  const move = (id: string, to: number) => {
-    const ids = queued.map((q) => q.id).filter((x) => x !== id);
-    ids.splice(Math.max(0, Math.min(to, ids.length)), 0, id);
-    act({ type: 'reorderQueue', ids });
-  };
-  return (
-    <section aria-label="请求队列" className="mb-2 rounded-lg border bg-card p-1.5 text-sm">
-      {inserted.map((q) => (
-        <div key={q.id} className="flex items-center gap-2 px-1.5 py-0.5">
-          <span className="min-w-0 flex-1 truncate">{q.text}</span>
-          <Badge variant="secondary" className="font-normal">
-            插话 · {statusLabel(q.status)}
-          </Badge>
-        </div>
-      ))}
-      {queued.length > 0 && (
-        <ol aria-label="排队消息" className="flex max-h-40 flex-col gap-0.5 overflow-auto">
-          {queued.map((q, i) => (
-            <li
-              key={q.id}
-              draggable={!busy}
-              onDragStart={() => setDragging(q.id)}
-              onDragEnd={() => setDragging(null)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragging && dragging !== q.id) move(dragging, i);
-                setDragging(null);
-              }}
-              className={cn(
-                'flex items-center gap-1.5 rounded-md px-1 py-0.5',
-                dragging === q.id && 'opacity-50',
-              )}
-            >
-              <GripVertical className="size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden />
-              <span className="w-5 shrink-0 text-center text-[11px] text-muted-foreground tabular-nums">
-                {i + 1}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{q.text}</span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`上移 ${q.text}`}
-                disabled={busy || i === 0}
-                onClick={() => move(q.id, i - 1)}
-              >
-                <ChevronUp />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`下移 ${q.text}`}
-                disabled={busy || i === queued.length - 1}
-                onClick={() => move(q.id, i + 1)}
-              >
-                <ChevronDown />
-              </Button>
-              {running && (
-                <Tip content="现在送进当前这一轮，模型下一步就会读到">
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`立即插话 ${q.text}`}
-                    disabled={busy || !!q.attachments?.length}
-                    onClick={() => act({ type: 'steerQueued', requestId: q.id })}
-                  >
-                    <ArrowUpToLine />
-                  </Button>
-                </Tip>
-              )}
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-label={`编辑 ${q.text}`}
-                disabled={busy || !can.cancel}
-                onClick={() => {
-                  aui.thread().composer().setText(q.text);
-                  act({ type: 'cancelRequest', requestId: q.id });
-                }}
-              >
-                编辑
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-label={`取消请求 ${q.text}`}
-                disabled={busy || !can.cancel}
-                onClick={() => act({ type: 'cancelRequest', requestId: q.id })}
-              >
-                取消
-              </Button>
-            </li>
-          ))}
-        </ol>
-      )}
-      {can.next && (
-        <div className="flex items-center justify-between gap-2 px-1.5 pt-1 text-xs text-muted-foreground">
-          上一轮没有正常完成，队列已暂停。
-          <Button size="xs" disabled={busy} onClick={() => act({ type: 'sendQueued' })}>
-            发送下一条
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 const APPROVAL = {
-  ask: { icon: Hand, label: '需要审批', hint: '有风险的工具调用和访问其他会话前都先问你' },
-  auto: { icon: ShieldCheck, label: '自动审批', hint: '只在可能不安全的操作前问你' },
-  full: { icon: ShieldOff, label: '完全访问', hint: '不再询问，工具调用和其他会话访问全部放行' },
+  ask: { icon: IconHandle, label: '需要审批', hint: '有风险的工具调用和访问其他会话前都先问你' },
+  auto: { icon: IconShield, label: '自动审批', hint: '只在可能不安全的操作前问你' },
+  full: { icon: IconUnlock, label: '完全访问', hint: '不再询问，工具调用和其他会话访问全部放行' },
 } as const;
 /**
  * How this conversation's actions are approved; applies from the next approval on.
@@ -1865,49 +1466,44 @@ const APPROVAL = {
 function ApprovalMenu({ mode, set }: { mode: ApprovalMode; set: (mode: ApprovalMode) => void }) {
   const Current = APPROVAL[mode].icon;
   return (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={`审批方式：${APPROVAL[mode].label}`}
-          className={cn(
-            'h-8 text-[12px]',
-            mode === 'full' ? 'text-orange-600 dark:text-orange-400' : 'text-muted-foreground',
-          )}
-        >
-          <Current />
-          {APPROVAL[mode].label}
-        </Button>
-      </MenuTrigger>
-      <MenuContent align="start" className="w-72">
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">这个会话的操作如何审批？</p>
-        {(Object.keys(APPROVAL) as ApprovalMode[]).map((key) => {
-          const { icon: Icon, label, hint } = APPROVAL[key];
-          return (
-            <MenuItem
-              key={key}
-              onSelect={() => set(key)}
-              className={cn(
-                'items-start gap-2.5 py-2',
-                key === 'full' && 'text-orange-600 dark:text-orange-400',
-              )}
-            >
-              <Icon className="mt-0.5" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm">{label}</span>
-                <span
-                  className={cn('block text-xs', key === 'full' ? 'opacity-80' : 'text-muted-foreground')}
-                >
-                  {hint}
+    <Dropdown
+      trigger="click"
+      position="topLeft"
+      render={
+        <Dropdown.Menu className="axc-wb-approval">
+          <Dropdown.Title>这个会话的操作如何审批？</Dropdown.Title>
+          {(Object.keys(APPROVAL) as ApprovalMode[]).map((key) => {
+            const { icon: Icon, label, hint } = APPROVAL[key];
+            return (
+              <Dropdown.Item
+                key={key}
+                active={key === mode}
+                type={key === 'full' ? 'warning' : undefined}
+                icon={<Icon />}
+                onClick={() => set(key)}
+              >
+                <span className="axc-wb-approval-item">
+                  <span>{label}</span>
+                  <Typography.Text type="tertiary" size="small">
+                    {hint}
+                  </Typography.Text>
                 </span>
-              </span>
-              {key === mode && <Check aria-label="当前" className="mt-0.5" />}
-            </MenuItem>
-          );
-        })}
-      </MenuContent>
-    </Menu>
+                {key === mode && <IconTick aria-label="当前" />}
+              </Dropdown.Item>
+            );
+          })}
+        </Dropdown.Menu>
+      }
+    >
+      <Button
+        size="small"
+        theme="borderless"
+        type={mode === 'full' ? 'warning' : 'tertiary'}
+        icon={<Current />}
+        aria-label={`审批方式：${APPROVAL[mode].label}`}
+      >
+        {APPROVAL[mode].label}
+      </Button>
+    </Dropdown>
   );
 }

@@ -4,8 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from axc_agent_engine.plugins.builtin.graph.config import GraphConfig
-from axc_agent_engine.plugins.builtin.graph.service import GraphService
+from axc_agent_engine.plugins.general.context.graph.host import GraphConfig, GraphService
 from ..graph_store import PersistentGraphStore
 from ..schemas import EntityInput, GraphInput, RelationInput
 from .common import Collection, NotFound, now, uid

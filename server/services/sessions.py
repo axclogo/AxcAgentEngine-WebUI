@@ -13,7 +13,9 @@ Storage (one bucket each, JSON-array keys):
 from __future__ import annotations
 import asyncio
 import json
-from axc_agent_engine.plugins.builtin.sessions import SessionInfo, SessionMessage, decide, format_notice, notice_id
+from axc_agent_engine.host import MessageDeliveryCode, MessageDeliveryError, NotFoundError
+from axc_agent_engine.plugins.general.coordination.sessions.host import (SessionInfo, SessionMessage, build_notice_id,
+                                                                    decide_notice_delivery, format_completion_notice)
 
 from .common import now, uid
 from .turns import Turn
@@ -31,7 +33,7 @@ def default_provenance() -> dict:
 
 
 def new_conversation_fields() -> dict:
-    """Session-operation fields of a new conversation (v3 migration writes the same). / 新会话的会话操作字段。"""
+    """Session-operation fields of a new conversation. / 新会话的会话操作字段。"""
     return dict(provenance=default_provenance(), autoWakeups=0, forkCheckpointId=None, archivedReason=None,
                 editedFrom=None, approvalMode='auto', summary=None)
 
@@ -62,14 +64,14 @@ class SessionsService:
         self.db.put('run_provenance', run_id, {**provenance, 'sessionId': session_id, 'quiet': [], 'settled': None,
                                                'notified': False, 'settlements': 0})
 
-    def _record(self, run_id: str) -> dict:
+    def run_record(self, run_id: str) -> dict:
         value = self.db.get('run_provenance', run_id)
         if value is None:
             raise ValueError(f'运行缺少来源链记录：{run_id}')
         return value
 
     def _update_run(self, run_id: str, **changes) -> None:
-        self.db.put('run_provenance', run_id, {**self._record(run_id), **changes})
+        self.db.put('run_provenance', run_id, {**self.run_record(run_id), **changes})
 
     def suppress(self, run_id: str, session_id: str) -> None:
         """Never notify ``session_id`` about ``run_id`` (edit stopped it). / 不就该运行通知该会话。"""
@@ -78,14 +80,14 @@ class SessionsService:
     def settle(self, run_id: str, status: str) -> None:
         """Persist a run's terminal status before notices are delivered; a resumed run settles again and gets
         a new notice. 投递通知前持久化运行终态；恢复后再次结束的运行会得到新的通知。"""
-        count = self._record(run_id)['settlements'] + 1
+        count = self.run_record(run_id)['settlements'] + 1
         self._update_run(run_id, settled=status, notified=False, settlements=count)
 
     def notice_ident(self, session_id: str, run_id: str) -> str:
         """Notice id of the run's latest settlement (stop, then resume, then finish = two notices).
         本次结束对应的通知 id（停止后恢复再结束会产生第二条通知）。"""
         count = self.run_provenance(run_id)['settlements']
-        return notice_id(session_id, run_id if count == 1 else f'{run_id}.{count}')
+        return build_notice_id(session_id, run_id if count == 1 else f'{run_id}.{count}')
 
     def dispatches(self, *, target_run: str | None = None, caller: str | None = None) -> list[tuple[list, dict]]:
         out = []
@@ -296,7 +298,9 @@ class SessionsService:
         m = row['snapshot']['meta']
         if m['status'] != 'running':
             return {'stopped': True, 'status': m['status']}
-        if not self.host.engine.cancel_run(m['runId']):
+        try:
+            self.host.engine.cancel_run(m['runId'], reason='session_stop')
+        except NotFoundError:
             return {'stopped': False, 'status': m['status']}
         return {'stopped': True, 'status': 'cancelled'}
 
@@ -361,9 +365,14 @@ class SessionsService:
         for _ in range(int(LIVE_INPUT_TIMEOUT / 0.05)):
             m = self.db.get('resource', key)['snapshot']['meta']
             agent = await self.host.agent(m['agentId'])
-            receipt = await agent.send_message(m['runId'], text, session_id=m['id'], message_id=message_id)
-            if receipt != 'closed':
-                return receipt
+            try:
+                return (await agent.send_message(m['runId'], text, session_id=m['id'], message_id=message_id)).value
+            except NotFoundError:
+                pass  # Run not registered yet. / 运行尚未注册。
+            except MessageDeliveryError as exc:
+                if exc.code is not MessageDeliveryCode.CLOSED:
+                    raise  # Full inbox, wrong owner or reused id are real errors. / 收件箱满、归属不符、ID 冲突是真错误。
+                return 'closed'
             if self.db.get('resource', key)['snapshot']['meta']['status'] != 'running':
                 return 'closed'
             await asyncio.sleep(0.05)
@@ -383,7 +392,7 @@ class SessionsService:
             recipients = [r for r in recipients if r not in record['quiet']]
             replies = [x for x in row['snapshot']['messages'] if x['role'] == 'assistant' and x['kind'] == 'chat'
                        and x.get('runId') == run_id]
-            text = format_notice(title=m['title'], agent_name=self.host.display(m['agentId']), status=status,
+            text = format_completion_notice(title=m['title'], agent_name=self.host.display(m['agentId']), status=status,
                                  last_reply=replies[-1]['text'] if replies else '')
             for caller in recipients:
                 await self.deliver(caller, self.notice_ident(session_id, run_id), text, session_id)
@@ -419,7 +428,7 @@ class SessionsService:
                 return 'hold'
             state = 'archived' if m['archived'] else 'running' if m['status'] == 'running' else 'idle'
             limit = agent['runtime']['maxWakeups']
-            action = decide(caller_state=state, auto_wakeups=m['autoWakeups'], max_wakeups=limit)
+            action = decide_notice_delivery(caller_state=state, auto_wakeups=m['autoWakeups'], max_wakeups=limit)
             if action == 'inject':
                 receipt = await self.live_input(key, text, ident)
                 if receipt == 'starting':
@@ -433,7 +442,7 @@ class SessionsService:
                     self.host.meta(key, autoWakeups=m['autoWakeups'] + 1)
                     return action
                 else:
-                    action = decide(caller_state='idle', auto_wakeups=m['autoWakeups'], max_wakeups=limit)
+                    action = decide_notice_delivery(caller_state='idle', auto_wakeups=m['autoWakeups'], max_wakeups=limit)
             if action == 'start':
                 message = dict(ident=ident, actor=NOTICE_ACTOR, kind='notice', startsRun=None, **fields)
                 await self.host.start_turn(key, text, Turn(origin='notice', message=message))

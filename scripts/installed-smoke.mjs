@@ -3,13 +3,13 @@ import { JSDOM } from 'jsdom';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 const require = createRequire(import.meta.url);
-const packageRequire = createRequire(import.meta.resolve('@axc/agent-workbench'));
+const packageRequire = createRequire(import.meta.resolve('@axclogo/agent-workbench'));
 const primitivesRequire = createRequire(packageRequire.resolve('@assistant-ui/react'));
 assert.equal(packageRequire.resolve('react'), require.resolve('react'));
 assert.equal(primitivesRequire.resolve('react'), require.resolve('react'));
 assert.equal(packageRequire.resolve('react-dom'), require.resolve('react-dom'));
 assert.ok(
-  readFileSync(new URL(import.meta.resolve('@axc/agent-workbench/styles.css')), 'utf8').includes('.axc-root'),
+  readFileSync(new URL(import.meta.resolve('@axclogo/agent-workbench/styles.css')), 'utf8').includes('.axc-root'),
 );
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'http://localhost',
@@ -48,13 +48,13 @@ const React = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { act } = React;
 const { Workbench, SimulationDetail, SimulationManager, StudioProvider } = await import(
-  '@axc/agent-workbench'
+  '@axclogo/agent-workbench'
 );
 // Same module instance the SDK resolves. / 与 SDK 解析到的是同一个模块实例。
 const { QueryClient } = await import(
-  new URL(import.meta.resolve('@tanstack/react-query', import.meta.resolve('@axc/agent-workbench'))).href
+  new URL(import.meta.resolve('@tanstack/react-query', import.meta.resolve('@axclogo/agent-workbench'))).href
 );
-const { noCapabilities } = await import('@axc/agent-workbench/core');
+const { noCapabilities } = await import('@axclogo/agent-workbench/core');
 const caps = { ...noCapabilities, send: true };
 const meta = {
   id: '1',

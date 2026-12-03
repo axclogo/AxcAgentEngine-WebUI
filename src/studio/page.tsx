@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { Search } from 'lucide-react';
-import { cn } from '../lib/utils';
-import { Input } from '../ui/primitives';
+import { Input, Spin, Typography } from '@douyinfe/semi-ui';
+import { IconSearch } from '@douyinfe/semi-icons';
+import { notify } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/feedback/styles.css';
+import './page.css';
 import { errorText } from '../state';
 
 export const keys = {
@@ -35,12 +36,13 @@ export function useAction<V, R>(
     onSuccess: (r) => {
       for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
       void qc.invalidateQueries({ queryKey: ['catalog'] });
-      if (success) toast.success(typeof success === 'function' ? success(r) : success);
+      if (success) notify.success(typeof success === 'function' ? success(r) : success);
     },
-    onError: (e) => toast.error(errorText(e)),
+    onError: (e) => notify.error(errorText(e)),
   });
 }
 
+const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ');
 export function PageHeader({
   title,
   description,
@@ -53,19 +55,22 @@ export function PageHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 border-b px-6 pt-5 pb-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
-          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+    <header className="axc-page-header">
+      <div className="axc-page-header-main">
+        <div className="axc-page-header-title">
+          <Typography.Title heading={5}>{title}</Typography.Title>
+          {description && (
+            <Typography.Paragraph type="tertiary" size="small">
+              {description}
+            </Typography.Paragraph>
+          )}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="axc-page-toolbar">{actions}</div>}
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="axc-page-toolbar">{children}</div>}
     </header>
   );
 }
-
 export function SearchBox({
   value,
   onChange,
@@ -78,38 +83,42 @@ export function SearchBox({
   className?: string;
 }) {
   return (
-    <div className={cn('relative w-64 max-w-full', className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        type="search"
-        aria-label={placeholder}
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="pl-8"
-      />
-    </div>
+    <Input
+      type="search"
+      aria-label={placeholder}
+      placeholder={placeholder}
+      prefix={<IconSearch />}
+      showClear
+      value={value}
+      onChange={(v) => onChange(v)}
+      className={cx('axc-page-search', className)}
+    />
   );
 }
-
 export function Page({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <section className={cn('flex h-full min-h-0 flex-col', className)}>{children}</section>;
+  return <section className={cx('axc-page', className)}>{children}</section>;
 }
 export function PageBody({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn('min-h-0 flex-1 overflow-auto', className)}>{children}</div>;
+  return <div className={cx('axc-page-body', className)}>{children}</div>;
 }
-
 export function LoadState({ loading, error }: { loading: boolean; error: unknown }) {
   if (error)
     return (
-      <p role="alert" className="px-6 py-10 text-center text-sm text-destructive">
-        {errorText(error)}
-      </p>
+      <div role="alert" className="axc-page-state">
+        <Typography.Text type="danger">{errorText(error)}</Typography.Text>
+      </div>
     );
-  if (loading) return <p className="px-6 py-10 text-center text-sm text-muted-foreground">正在加载…</p>;
+  if (loading)
+    return (
+      // Semi Spin's tip is sized to the spinner and wraps per character, so the text sits beside it.
+      // Semi Spin 的 tip 宽度等于图标，会逐字换行，所以文字放在旁边。
+      <div className="axc-page-state">
+        <Spin size="small" />
+        <Typography.Text type="tertiary">正在加载…</Typography.Text>
+      </div>
+    );
   return null;
 }
-
 export const formatTime = (iso?: string) => {
   if (!iso) return '—';
   const d = new Date(iso);

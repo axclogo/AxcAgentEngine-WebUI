@@ -1,30 +1,27 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  ReactFlow,
-  Background,
-  Controls,
-  MiniMap,
-  Handle,
-  Position,
-  type Node,
-  type Edge,
-  type NodeProps,
-  useNodesState,
-  useEdgesState,
-  MarkerType,
-} from '@xyflow/react';
-import {
-  forceSimulation,
-  forceLink,
-  forceManyBody,
-  forceCenter,
-  forceCollide,
-  type SimulationNodeDatum,
-} from 'd3-force';
-import { ArrowLeft, MoreHorizontal, Pencil, Plus, Share2, Trash2, Upload, Waypoints } from 'lucide-react';
+  AutoComplete,
+  Button,
+  Empty,
+  Input,
+  Select,
+  Switch,
+  TabPane,
+  Tabs,
+  Tag,
+  TagInput,
+  TextArea,
+  Typography,
+} from '@douyinfe/semi-ui';
+import { Form, Upload } from '@douyinfe/semi-ui';
+import { IconArrowLeft, IconBranch, IconDelete, IconEdit, IconPlus, IconUpload } from '@douyinfe/semi-icons';
+import { RelationGraph, type RelationGraphRecord, type RelationGraphSelection } from '@axclogo/uikit/graph';
+import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { Dialog } from '@axclogo/uikit/feedback';
+import '@axclogo/uikit/graph/styles.css';
+import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import {
   graphInputSchema,
@@ -38,37 +35,6 @@ import {
   type RelationInput,
 } from './schema';
 import {
-  Badge,
-  Button,
-  Empty,
-  Field,
-  Input,
-  Switch,
-  TagInput,
-  Textarea,
-  Table,
-  THead,
-  TBody,
-  Tr,
-  Th,
-  Td,
-  NativeSelect,
-} from '../ui/primitives';
-import {
-  Confirm,
-  Dialog,
-  DialogContent,
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuSeparator,
-  MenuTrigger,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '../ui/overlay';
-import {
   Page,
   PageBody,
   PageHeader,
@@ -79,7 +45,8 @@ import {
   formatTime,
   matches,
 } from './page';
-import { cn } from '../lib/utils';
+import { FieldRow, validate } from './mcp';
+import './graphs.css';
 
 const toInput = (g: Graph): GraphInput => ({
   name: g.name,
@@ -106,125 +73,106 @@ export function GraphManager({ initialId }: { initialId?: string }) {
   const opened = openId && q.data?.find((g) => g.id === openId);
   if (opened) return <GraphView graph={opened} onBack={() => setOpenId(undefined)} />;
   const rows = (q.data ?? []).filter((g) => matches(keyword, g.name, g.description));
+  const columns: DataColumn<Graph>[] = [
+    {
+      key: 'name',
+      title: '名称',
+      render: ({ row }) => (
+        <button type="button" className="axc-graphs-name" onClick={() => setOpenId(row.id)}>
+          <Typography.Text strong>{row.name}</Typography.Text>
+          <Typography.Text type="tertiary" size="small" ellipsis>
+            {row.description || '—'}
+          </Typography.Text>
+        </button>
+      ),
+    },
+    { key: 'entityCount', title: '实体', width: 80, render: ({ row }) => row.entityCount },
+    { key: 'relationCount', title: '关系', width: 80, render: ({ row }) => row.relationCount },
+    {
+      key: 'types',
+      title: '类型',
+      render: ({ row }) => (
+        <div className="axc-graphs-tags">
+          {row.entityTypes.slice(0, 4).map((t) => (
+            <Tag key={t}>{t}</Tag>
+          ))}
+        </div>
+      ),
+    },
+    {
+      key: 'enabled',
+      title: '启用',
+      width: 80,
+      render: ({ row }) => (
+        <Switch
+          size="small"
+          checked={row.enabled}
+          aria-label={`启用 ${row.name}`}
+          onChange={() => toggle.mutate(row)}
+        />
+      ),
+    },
+    {
+      key: 'updatedAt',
+      title: '更新时间',
+      width: 150,
+      render: ({ row }) => (
+        <Typography.Text type="tertiary" size="small">
+          {formatTime(row.updatedAt)}
+        </Typography.Text>
+      ),
+    },
+  ];
+  const actions: TableAction<Graph>[] = [
+    { key: 'view', label: '查看', icon: <IconBranch />, onClick: (g) => setOpenId(g.id) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (g) => setEditing(g) },
+    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (g) => setDeleting(g) },
+  ];
   return (
     <Page>
       <PageHeader
         title="图谱"
         description="维护实体与关系。绑定到 Agent 后，Agent 可检索图谱，并在对话中写入新的实体和关系。"
-        actions={
-          <Button onClick={() => setEditing(null)}>
-            <Plus />
-            新建图谱
-          </Button>
-        }
-      >
-        <SearchBox value={keyword} onChange={setKeyword} />
-      </PageHeader>
-      <PageBody>
+      />
+      <PageBody className="axc-graphs-body">
         <LoadState loading={q.isLoading} error={q.error} />
-        {q.data && rows.length === 0 && (
-          <Empty icon={<Share2 />} title={q.data.length ? '没有匹配的图谱' : '还没有图谱'} />
-        )}
-        {rows.length > 0 && (
-          <Table>
-            <THead>
-              <Tr>
-                <Th className="pl-6">名称</Th>
-                <Th>实体</Th>
-                <Th>关系</Th>
-                <Th>类型</Th>
-                <Th>启用</Th>
-                <Th>更新时间</Th>
-                <Th className="w-12 pr-6" />
-              </Tr>
-            </THead>
-            <TBody>
-              {rows.map((g) => (
-                <Tr key={g.id}>
-                  <Td className="max-w-md pl-6">
-                    <button
-                      type="button"
-                      className="cursor-pointer text-left"
-                      onClick={() => setOpenId(g.id)}
-                    >
-                      <span className="block font-medium hover:underline">{g.name}</span>
-                      <span className="block truncate text-[12px] text-muted-foreground">
-                        {g.description || '—'}
-                      </span>
-                    </button>
-                  </Td>
-                  <Td className="tabular-nums">{g.entityCount}</Td>
-                  <Td className="tabular-nums">{g.relationCount}</Td>
-                  <Td>
-                    <div className="flex max-w-56 flex-wrap gap-1">
-                      {g.entityTypes.slice(0, 4).map((t) => (
-                        <Badge key={t} variant="secondary" className="font-normal">
-                          {t}
-                        </Badge>
-                      ))}
-                    </div>
-                  </Td>
-                  <Td>
-                    <Switch
-                      checked={g.enabled}
-                      aria-label={`启用 ${g.name}`}
-                      onCheckedChange={() => toggle.mutate(g)}
-                    />
-                  </Td>
-                  <Td className="text-[12px] whitespace-nowrap text-muted-foreground">
-                    {formatTime(g.updatedAt)}
-                  </Td>
-                  <Td className="pr-6">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => setOpenId(g.id)}>
-                        <Waypoints />
-                        查看
-                      </Button>
-                      <Menu>
-                        <MenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label={`${g.name} 操作`}>
-                            <MoreHorizontal />
-                          </Button>
-                        </MenuTrigger>
-                        <MenuContent>
-                          <MenuItem onSelect={() => setEditing(g)}>
-                            <Pencil />
-                            编辑信息
-                          </MenuItem>
-                          <MenuSeparator />
-                          <MenuItem destructive onSelect={() => setDeleting(g)}>
-                            <Trash2 />
-                            删除
-                          </MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
+        {q.data && (
+          <DataCrudTable<Graph>
+            rows={rows}
+            rowKey="id"
+            columns={columns}
+            actions={actions}
+            actionOverflow={1}
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            searchPlaceholder="搜索名称或描述"
+            primaryActions={
+              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+                新建图谱
+              </Button>
+            }
+            empty={q.data.length ? '没有匹配的图谱' : '还没有图谱'}
+          />
         )}
       </PageBody>
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        {editing !== undefined && <GraphEditor graph={editing} onDone={() => setEditing(undefined)} />}
-      </Dialog>
-      <Confirm
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
+      {editing !== undefined && <GraphEditor graph={editing} onDone={() => setEditing(undefined)} />}
+      <Dialog
+        visible={!!deleting}
         title={`删除图谱「${deleting?.name}」？`}
-        description="所有实体和关系会一并删除。"
-        onConfirm={() => remove.mutateAsync(deleting!)}
-      />
+        okType="danger"
+        onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
+        onClose={() => setDeleting(undefined)}
+      >
+        所有实体和关系会一并删除。
+      </Dialog>
     </Page>
   );
 }
 
 function GraphEditor({ graph, onDone }: { graph: Graph | null; onDone: () => void }) {
   const { client } = useStudio();
-  const form = useForm<GraphInput>({
-    resolver: zodResolver(graphInputSchema),
-    defaultValues: graph
+  const [v, setV] = React.useState<GraphInput>(() =>
+    graph
       ? toInput(graph)
       : {
           name: '',
@@ -233,7 +181,10 @@ function GraphEditor({ graph, onDone }: { graph: Graph | null; onDone: () => voi
           entityTypes: ['concept', 'person', 'organization'],
           relationTypes: ['RELATED_TO'],
         },
-  });
+  );
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const set = <K extends keyof GraphInput>(key: K, value: GraphInput[K]) =>
+    setV((p) => ({ ...p, [key]: value }));
   const save = useAction(
     (v: GraphInput) => (graph ? client.graphs.update(graph.id, v) : client.graphs.create(v)),
     {
@@ -241,106 +192,48 @@ function GraphEditor({ graph, onDone }: { graph: Graph | null; onDone: () => voi
       success: graph ? '已保存' : '已创建图谱',
     },
   );
+  const submit = () => {
+    const r = validate(graphInputSchema, v);
+    setErrors(r.errors);
+    return r.data ? save.mutateAsync(r.data).catch(() => false) : false;
+  };
   return (
-    <DialogContent
-      title={graph ? '编辑图谱' : '新建图谱'}
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then(onDone))}
-          >
-            保存
-          </Button>
-        </>
-      }
-    >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <Field label="名称" htmlFor="g-name" required error={form.formState.errors.name?.message}>
-          <Input id="g-name" {...form.register('name')} />
-        </Field>
-        <Field label="描述" htmlFor="g-desc">
-          <Textarea id="g-desc" rows={2} {...form.register('description')} />
-        </Field>
-        <Field label="实体类型" hint="新增实体时的可选类型">
-          <Controller
-            control={form.control}
-            name="entityTypes"
-            render={({ field }) => (
-              <TagInput aria-label="实体类型" value={field.value} onChange={field.onChange} />
-            )}
-          />
-        </Field>
-        <Field label="关系类型">
-          <Controller
-            control={form.control}
-            name="relationTypes"
-            render={({ field }) => (
-              <TagInput aria-label="关系类型" value={field.value} onChange={field.onChange} />
-            )}
-          />
-        </Field>
-      </form>
-    </DialogContent>
+    <Dialog visible title={graph ? '编辑图谱' : '新建图谱'} okText="保存" onOk={submit} onClose={onDone}>
+      <Form labelPosition="top">
+        <FieldRow label="名称" htmlFor="g-name" required error={errors.name}>
+          <Input id="g-name" value={v.name} onChange={(x) => set('name', x)} />
+        </FieldRow>
+        <FieldRow label="描述" htmlFor="g-desc">
+          <TextArea id="g-desc" rows={2} value={v.description} onChange={(x) => set('description', x)} />
+        </FieldRow>
+        <FieldRow label="实体类型" hint="新增实体时的可选类型">
+          <TagInput aria-label="实体类型" value={v.entityTypes} onChange={(x) => set('entityTypes', x)} />
+        </FieldRow>
+        <FieldRow label="关系类型">
+          <TagInput aria-label="关系类型" value={v.relationTypes} onChange={(x) => set('relationTypes', x)} />
+        </FieldRow>
+      </Form>
+    </Dialog>
   );
 }
 
 // ---------- Graph canvas ----------
 const PALETTE = ['#2f7d6d', '#5a6fb0', '#b0702c', '#8a5aa6', '#2f8396', '#a2506a', '#6b7f2a'];
-type EntityNodeData = { entity: GraphEntity; color: string; dim: boolean };
-function EntityNode({ data, selected }: NodeProps<Node<EntityNodeData>>) {
-  return (
-    <div
-      className={cn(
-        'max-w-44 rounded-lg border bg-card px-2.5 py-1.5 text-center shadow-sm transition-opacity',
-        selected && 'ring-2 ring-primary',
-        data.dim && 'opacity-25',
-      )}
-      style={{ borderColor: data.color }}
-    >
-      <Handle
-        type="target"
-        position={Position.Top}
-        className="!top-1/2 !size-px !border-0 !bg-transparent !opacity-0"
-      />
-      <div className="truncate text-[12px] font-medium">{data.entity.name}</div>
-      <div className="text-[10px]" style={{ color: data.color }}>
-        {data.entity.type}
-      </div>
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        className="!bottom-1/2 !size-px !border-0 !bg-transparent !opacity-0"
-      />
-    </div>
-  );
+/** Every entity is declared once; each relation repeats its source declaration. / 实体逐个声明，关系沿用起点声明。 */
+function toRecords(data: GraphData, color: (type: string) => string): RelationGraphRecord[] {
+  const byId = new Map(data.entities.map((e) => [e.id, e]));
+  const node = (e: GraphEntity) => ({ id: e.id, name: e.name, color: color(e.type) });
+  return [
+    ...data.entities.map((e) => ({ ...node(e), related_id: null, relation_type: null })),
+    ...data.relations
+      .filter((r) => byId.has(r.sourceId) && byId.has(r.targetId))
+      .map((r) => ({
+        ...node(byId.get(r.sourceId)!),
+        related_id: r.targetId,
+        relation_type: r.relationType,
+      })),
+  ];
 }
-const nodeTypes = { entity: EntityNode };
-
-function layout(data: GraphData) {
-  type N = SimulationNodeDatum & { id: string };
-  const nodes: N[] = data.entities.map((e, i) => ({ id: e.id, x: Math.cos(i) * 200, y: Math.sin(i) * 200 }));
-  const links = data.relations
-    .filter((r) => nodes.some((n) => n.id === r.sourceId) && nodes.some((n) => n.id === r.targetId))
-    .map((r) => ({ source: r.sourceId, target: r.targetId }));
-  const sim = forceSimulation(nodes)
-    .force(
-      'link',
-      forceLink(links)
-        .id((d) => (d as N).id)
-        .distance(150),
-    )
-    .force('charge', forceManyBody().strength(-500))
-    .force('center', forceCenter(0, 0))
-    .force('collide', forceCollide(70))
-    .stop();
-  for (let i = 0; i < 300; i++) sim.tick();
-  return new Map(nodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
-}
-
 function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
   const { client } = useStudio();
   const data = useQuery({
@@ -351,7 +244,6 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
   const [keyword, setKeyword] = React.useState('');
   const [dialog, setDialog] = React.useState<'entity' | 'relation' | undefined>();
   const [entityDraft, setEntityDraft] = React.useState<GraphEntity>();
-  const file = React.useRef<HTMLInputElement>(null);
   const invalidate = [keys.graphData(graph.id), keys.graphs];
   const importer = useAction((f: File) => client.graphs.import(graph.id, f), {
     invalidate,
@@ -369,265 +261,221 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
     (t: string) => PALETTE[Math.max(0, types.indexOf(t)) % PALETTE.length],
     [types],
   );
-  const positions = React.useMemo(() => (data.data ? layout(data.data) : new Map()), [data.data]);
   const hit = React.useCallback(
     (e: GraphEntity) => !keyword.trim() || matches(keyword, e.name, e.type, e.description, ...e.aliases),
     [keyword],
   );
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<EntityNodeData>>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  React.useEffect(() => {
-    if (!data.data) return;
-    setNodes((prev) =>
-      data.data.entities.map((e) => ({
-        id: e.id,
-        type: 'entity',
-        position: prev.find((p) => p.id === e.id)?.position ?? positions.get(e.id) ?? { x: 0, y: 0 },
-        data: { entity: e, color: color(e.type), dim: !hit(e) },
-        selected: e.id === selected,
-      })),
-    );
-    setEdges(
-      data.data.relations.map((r) => ({
-        id: r.id,
-        source: r.sourceId,
-        target: r.targetId,
-        label: r.relationType,
-        labelStyle: { fontSize: 11, fill: 'var(--muted-foreground)' },
-        labelBgStyle: { fill: 'var(--background)' },
-        style: { stroke: 'var(--muted-foreground)', strokeOpacity: 0.5 },
-        type: 'straight',
-        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
-        animated: r.sourceId === selected || r.targetId === selected,
-      })),
-    );
-  }, [data.data, positions, selected, color, hit, setNodes, setEdges]);
+  const records = React.useMemo(() => (data.data ? toRecords(data.data, color) : []), [data.data, color]);
+  const byId = React.useMemo(() => new Map(data.data?.entities.map((e) => [e.id, e])), [data.data]);
+  const selection: RelationGraphSelection | null = selected ? { type: 'node', id: selected } : null;
   const entity = data.data?.entities.find((e) => e.id === selected);
   const links = data.data?.relations.filter((r) => r.sourceId === selected || r.targetId === selected) ?? [];
   const list = data.data?.entities.filter(hit) ?? [];
+  const removeRelationButton = (r: GraphData['relations'][number]) => (
+    <Button
+      theme="borderless"
+      type="tertiary"
+      size="small"
+      icon={<IconDelete />}
+      aria-label={`删除关系 ${r.sourceName} ${r.relationType} ${r.targetName}`}
+      className="axc-graphs-row-action"
+      onClick={() => removeRelation.mutate(r.id)}
+    />
+  );
   return (
     <Page>
-      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-        <Button variant="ghost" size="sm" onClick={onBack}>
-          <ArrowLeft />
+      <header className="axc-graphs-header">
+        <Button theme="borderless" icon={<IconArrowLeft />} onClick={onBack}>
           图谱
         </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold">{graph.name}</h1>
-          <p className="text-xs text-muted-foreground">
+        <div className="axc-graphs-title">
+          <Typography.Title heading={5} ellipsis>
+            {graph.name}
+          </Typography.Title>
+          <Typography.Text type="tertiary" size="small">
             {data.data?.entities.length ?? graph.entityCount} 个实体 ·{' '}
             {data.data?.relations.length ?? graph.relationCount} 条关系
-          </p>
+          </Typography.Text>
         </div>
-        <SearchBox value={keyword} onChange={setKeyword} placeholder="高亮实体" className="w-52" />
-        <input
-          ref={file}
-          type="file"
-          accept=".jsonl,.json,application/json"
-          className="hidden"
-          aria-label="导入图谱文件"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) importer.mutate(f);
-            e.target.value = '';
-          }}
+        <SearchBox
+          value={keyword}
+          onChange={setKeyword}
+          placeholder="高亮实体"
+          className="axc-graphs-search"
         />
-        <Button
-          variant="outline"
-          size="sm"
-          loading={importer.isPending}
-          onClick={() => file.current?.click()}
+        <Upload
+          action=""
+          accept=".jsonl,.json,application/json"
+          showUploadList={false}
+          limit={0}
+          customRequest={({ fileInstance, onSuccess, onError }) =>
+            importer.mutateAsync(fileInstance).then(
+              () => onSuccess({}),
+              (e) => onError({ status: 0 }, e),
+            )
+          }
         >
-          <Upload />
-          导入 JSONL / JSON
-        </Button>
+          <Button icon={<IconUpload />} loading={importer.isPending} aria-label="导入图谱文件">
+            导入 JSONL / JSON
+          </Button>
+        </Upload>
         <Button
-          variant="outline"
-          size="sm"
+          icon={<IconBranch />}
           onClick={() => setDialog('relation')}
           disabled={(data.data?.entities.length ?? 0) < 2}
         >
-          <Waypoints />
           添加关系
         </Button>
-        <Button size="sm" onClick={() => (setEntityDraft(undefined), setDialog('entity'))}>
-          <Plus />
+        <Button
+          theme="solid"
+          icon={<IconPlus />}
+          onClick={() => (setEntityDraft(undefined), setDialog('entity'))}
+        >
           添加实体
         </Button>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-1 @3xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="relative min-h-80 bg-muted/30">
-          <LoadState loading={data.isLoading} error={data.error} />
-          {data.data && data.data.entities.length === 0 && (
-            <Empty className="absolute inset-0" icon={<Share2 />} title="图谱还是空的">
-              添加实体，或导入 JSONL：每行一个实体 {'{"id","name","type"}'} 或关系{' '}
-              {'{"source","target","relation_type"}'}。
-            </Empty>
-          )}
-          {data.data && data.data.entities.length > 0 && (
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onNodeClick={(_, n) => setSelected(n.id)}
-              onPaneClick={() => setSelected(undefined)}
-              fitView
-              fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
-              minZoom={0.1}
-              proOptions={{ hideAttribution: true }}
-              nodesConnectable={false}
-            >
-              <Background gap={20} size={1} />
-              <Controls showInteractive={false} />
-              <MiniMap
-                pannable
-                zoomable
-                nodeColor={(n) => (n.data as EntityNodeData).color}
-                className="!bg-card"
+      <div className="axc-graphs-canvas">
+        <LoadState loading={data.isLoading} error={data.error} />
+        {data.data && (
+          <RelationGraph
+            className="axc-graphs-graph"
+            data={records}
+            selected={selection}
+            onSelectionChange={(s) => setSelected(s?.type === 'node' ? s.id : undefined)}
+            layout={{ type: 'force' }}
+            resolveNodeView={(n) => {
+              const e = byId.get(n.id)!;
+              return { subtitle: e.type, highlight: !!keyword.trim() && hit(e) };
+            }}
+            resolveRelationView={(r) => ({ label: r.type, directed: true })}
+            empty={
+              <Empty
+                title="图谱还是空的"
+                description={
+                  <>
+                    添加实体，或导入 JSONL：每行一个实体 {'{"id","name","type"}'} 或关系{' '}
+                    {'{"source","target","relation_type"}'}。
+                  </>
+                }
               />
-            </ReactFlow>
-          )}
-        </div>
-        <aside className="flex min-h-0 flex-col border-t bg-card @3xl:border-t-0 @3xl:border-l">
-          {entity ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-base font-semibold break-words">{entity.name}</h2>
-                  <Badge
-                    variant="outline"
-                    style={{ color: color(entity.type), borderColor: color(entity.type) }}
-                  >
-                    {entity.type}
-                  </Badge>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="编辑实体"
-                  onClick={() => (setEntityDraft(entity), setDialog('entity'))}
-                >
-                  <Pencil />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="删除实体"
-                  onClick={() => removeEntity.mutateAsync(entity.id).then(() => setSelected(undefined))}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-              {entity.description && <p className="text-sm leading-relaxed">{entity.description}</p>}
-              {entity.aliases.length > 0 && (
-                <p className="text-sm text-muted-foreground">别名：{entity.aliases.join('、')}</p>
-              )}
-              <h3 className="mt-2 text-xs font-medium text-muted-foreground">关系（{links.length}）</h3>
-              <ul className="flex flex-col gap-1">
-                {links.map((r) => (
-                  <li
-                    key={r.id}
-                    className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
-                  >
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 cursor-pointer truncate text-left"
-                      onClick={() => setSelected(r.sourceId === entity.id ? r.targetId : r.sourceId)}
-                    >
-                      {r.sourceId === entity.id ? (
-                        <>
-                          <span className="text-muted-foreground">{r.relationType} →</span> {r.targetName}
-                        </>
-                      ) : (
-                        <>
-                          {r.sourceName} <span className="text-muted-foreground">→ {r.relationType}</span>
-                        </>
-                      )}
-                    </button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`删除关系 ${r.sourceName} ${r.relationType} ${r.targetName}`}
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                      onClick={() => removeRelation.mutate(r.id)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              <Button variant="link" size="xs" className="self-start" onClick={() => setSelected(undefined)}>
-                返回实体列表
-              </Button>
-            </div>
-          ) : (
-            <Tabs defaultValue="entities" className="flex min-h-0 flex-1 flex-col">
-              <div className="px-4 pt-3">
-                <TabsList>
-                  <TabsTrigger value="entities">实体 {list.length}</TabsTrigger>
-                  <TabsTrigger value="relations">关系 {data.data?.relations.length ?? 0}</TabsTrigger>
-                </TabsList>
-              </div>
-              <TabsContent value="entities" className="min-h-0 flex-1 overflow-auto p-2">
-                {list.map((e) => (
-                  <button
-                    key={e.id}
-                    type="button"
-                    onClick={() => setSelected(e.id)}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-                  >
-                    <span className="size-2 shrink-0 rounded-full" style={{ background: color(e.type) }} />
-                    <span className="min-w-0 flex-1 truncate">{e.name}</span>
-                    <span className="text-xs text-muted-foreground">{e.type}</span>
-                  </button>
-                ))}
-              </TabsContent>
-              <TabsContent value="relations" className="min-h-0 flex-1 overflow-auto p-2">
-                {data.data?.relations.map((r) => (
-                  <div
-                    key={r.id}
-                    className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {r.sourceName} <span className="text-muted-foreground">—{r.relationType}→</span>{' '}
-                      {r.targetName}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`删除关系 ${r.sourceName} ${r.relationType} ${r.targetName}`}
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                      onClick={() => removeRelation.mutate(r.id)}
-                    >
-                      <Trash2 />
+            }
+            inspectorTitle={entity ? '实体详情' : '实体与关系'}
+            inspector={
+              <div className="axc-graphs-inspector">
+                {entity ? (
+                  <div className="axc-graphs-entity">
+                    <div className="axc-graphs-entity-head">
+                      <div className="axc-graphs-grow">
+                        <Typography.Title heading={5}>{entity.name}</Typography.Title>
+                        <Tag
+                          type="ghost"
+                          style={{ color: color(entity.type), borderColor: color(entity.type) }}
+                        >
+                          {entity.type}
+                        </Tag>
+                      </div>
+                      <Button
+                        theme="borderless"
+                        type="tertiary"
+                        icon={<IconEdit />}
+                        aria-label="编辑实体"
+                        onClick={() => (setEntityDraft(entity), setDialog('entity'))}
+                      />
+                      <Button
+                        theme="borderless"
+                        type="tertiary"
+                        icon={<IconDelete />}
+                        aria-label="删除实体"
+                        onClick={() => removeEntity.mutateAsync(entity.id).then(() => setSelected(undefined))}
+                      />
+                    </div>
+                    {entity.description && <Typography.Paragraph>{entity.description}</Typography.Paragraph>}
+                    {entity.aliases.length > 0 && (
+                      <Typography.Text type="tertiary">别名：{entity.aliases.join('、')}</Typography.Text>
+                    )}
+                    <Typography.Text type="tertiary" size="small" strong>
+                      关系（{links.length}）
+                    </Typography.Text>
+                    <ul className="axc-graphs-list">
+                      {links.map((r) => (
+                        <li key={r.id} className="axc-graphs-row">
+                          <button
+                            type="button"
+                            className="axc-graphs-row-main"
+                            onClick={() => setSelected(r.sourceId === entity.id ? r.targetId : r.sourceId)}
+                          >
+                            {r.sourceId === entity.id ? (
+                              <>
+                                <Typography.Text type="tertiary">{r.relationType} →</Typography.Text>{' '}
+                                {r.targetName}
+                              </>
+                            ) : (
+                              <>
+                                {r.sourceName}{' '}
+                                <Typography.Text type="tertiary">→ {r.relationType}</Typography.Text>
+                              </>
+                            )}
+                          </button>
+                          {removeRelationButton(r)}
+                        </li>
+                      ))}
+                    </ul>
+                    <Button theme="borderless" size="small" onClick={() => setSelected(undefined)}>
+                      返回实体列表
                     </Button>
                   </div>
-                ))}
-              </TabsContent>
-            </Tabs>
-          )}
-        </aside>
+                ) : (
+                  <Tabs defaultActiveKey="entities" className="axc-graphs-tabs">
+                    <TabPane itemKey="entities" tab={`实体 ${list.length}`}>
+                      <div className="axc-graphs-list">
+                        {list.map((e) => (
+                          <button
+                            key={e.id}
+                            type="button"
+                            onClick={() => setSelected(e.id)}
+                            className="axc-graphs-row axc-graphs-row-main"
+                          >
+                            <span className="axc-graphs-dot" style={{ background: color(e.type) }} />
+                            <span className="axc-graphs-grow">{e.name}</span>
+                            <Typography.Text type="tertiary" size="small">
+                              {e.type}
+                            </Typography.Text>
+                          </button>
+                        ))}
+                      </div>
+                    </TabPane>
+                    <TabPane itemKey="relations" tab={`关系 ${data.data?.relations.length ?? 0}`}>
+                      <div className="axc-graphs-list">
+                        {data.data?.relations.map((r) => (
+                          <div key={r.id} className="axc-graphs-row">
+                            <span className="axc-graphs-grow">
+                              {r.sourceName}{' '}
+                              <Typography.Text type="tertiary">—{r.relationType}→</Typography.Text>{' '}
+                              {r.targetName}
+                            </span>
+                            {removeRelationButton(r)}
+                          </div>
+                        ))}
+                      </div>
+                    </TabPane>
+                  </Tabs>
+                )}
+              </div>
+            }
+          />
+        )}
       </div>
-      <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(undefined)}>
-        {dialog === 'entity' && (
-          <EntityDialog
-            graph={graph}
-            types={types}
-            entity={entityDraft}
-            onDone={(id) => (setDialog(undefined), id && setSelected(id))}
-          />
-        )}
-        {dialog === 'relation' && data.data && (
-          <RelationDialog
-            graph={graph}
-            data={data.data}
-            from={selected}
-            onDone={() => setDialog(undefined)}
-          />
-        )}
-      </Dialog>
+      {dialog === 'entity' && (
+        <EntityDialog
+          graph={graph}
+          types={types}
+          entity={entityDraft}
+          onDone={(id) => (setDialog(undefined), id && setSelected(id))}
+        />
+      )}
+      {dialog === 'relation' && data.data && (
+        <RelationDialog graph={graph} data={data.data} from={selected} onDone={() => setDialog(undefined)} />
+      )}
     </Page>
   );
 }
@@ -644,59 +492,60 @@ function EntityDialog({
   onDone: (id?: string) => void;
 }) {
   const { client } = useStudio();
-  const form = useForm<EntityInput>({
-    resolver: zodResolver(entityInputSchema),
-    defaultValues: entity ?? { name: '', type: types[0] ?? 'concept', description: '', aliases: [] },
-  });
+  const [v, setV] = React.useState<EntityInput>(() =>
+    entity
+      ? { name: entity.name, type: entity.type, description: entity.description, aliases: entity.aliases }
+      : { name: '', type: types[0] ?? 'concept', description: '', aliases: [] },
+  );
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const set = <K extends keyof EntityInput>(key: K, value: EntityInput[K]) =>
+    setV((p) => ({ ...p, [key]: value }));
   const save = useAction((v: EntityInput) => client.graphs.upsertEntity(graph.id, v), {
     invalidate: [keys.graphData(graph.id), keys.graphs],
   });
+  const savedId = React.useRef<string>();
+  const submit = () => {
+    const r = validate(entityInputSchema, v);
+    setErrors(r.errors);
+    if (!r.data) return false;
+    return save.mutateAsync(r.data).then(
+      (e) => void (savedId.current = e.id),
+      () => false,
+    );
+  };
   return (
-    <DialogContent
+    <Dialog
+      visible
       title={entity ? '编辑实体' : '添加实体'}
-      description="同名实体会合并更新。"
-      footer={
-        <>
-          <Button variant="outline" onClick={() => onDone()}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then((e) => onDone(e.id)))}
-          >
-            保存
-          </Button>
-        </>
-      }
+      okText="保存"
+      onOk={submit}
+      onClose={() => onDone(savedId.current)}
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="名称" htmlFor="e-name" required error={form.formState.errors.name?.message}>
-            <Input id="e-name" readOnly={!!entity} {...form.register('name')} />
-          </Field>
-          <Field label="类型" htmlFor="e-type">
-            <Input id="e-type" list="axc-entity-types" {...form.register('type')} />
-            <datalist id="axc-entity-types">
-              {types.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
-          </Field>
+      <Form labelPosition="top">
+        <Typography.Text type="tertiary" size="small">
+          同名实体会合并更新。
+        </Typography.Text>
+        <div className="axc-graphs-pair">
+          <FieldRow label="名称" htmlFor="e-name" required error={errors.name}>
+            <Input id="e-name" readonly={!!entity} value={v.name} onChange={(x) => set('name', x)} />
+          </FieldRow>
+          <FieldRow label="类型" htmlFor="e-type">
+            <AutoComplete
+              id="e-type"
+              data={types}
+              value={v.type}
+              onChange={(x) => set('type', String(x ?? ''))}
+            />
+          </FieldRow>
         </div>
-        <Field label="描述" htmlFor="e-desc">
-          <Textarea id="e-desc" rows={3} {...form.register('description')} />
-        </Field>
-        <Field label="别名">
-          <Controller
-            control={form.control}
-            name="aliases"
-            render={({ field }) => (
-              <TagInput aria-label="别名" value={field.value} onChange={field.onChange} />
-            )}
-          />
-        </Field>
-      </form>
-    </DialogContent>
+        <FieldRow label="描述" htmlFor="e-desc">
+          <TextArea id="e-desc" rows={3} value={v.description} onChange={(x) => set('description', x)} />
+        </FieldRow>
+        <FieldRow label="别名">
+          <TagInput aria-label="别名" value={v.aliases} onChange={(x) => set('aliases', x)} />
+        </FieldRow>
+      </Form>
+    </Dialog>
   );
 }
 
@@ -712,73 +561,61 @@ function RelationDialog({
   onDone: () => void;
 }) {
   const { client } = useStudio();
-  const form = useForm<RelationInput>({
-    resolver: zodResolver(relationInputSchema),
-    defaultValues: {
-      source: from ?? '',
-      target: '',
-      relationType: graph.relationTypes[0] ?? 'RELATED_TO',
-      description: '',
-    },
+  const [v, setV] = React.useState<RelationInput>({
+    source: from ?? '',
+    target: '',
+    relationType: graph.relationTypes[0] ?? 'RELATED_TO',
+    description: '',
   });
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const set = <K extends keyof RelationInput>(key: K, value: RelationInput[K]) =>
+    setV((p) => ({ ...p, [key]: value }));
   const save = useAction((v: RelationInput) => client.graphs.addRelation(graph.id, v), {
     invalidate: [keys.graphData(graph.id), keys.graphs],
   });
-  const errors = form.formState.errors;
-  const options = data.entities.map((e) => (
-    <option key={e.id} value={e.id}>
-      {e.name}（{e.type}）
-    </option>
-  ));
+  const submit = () => {
+    const r = validate(relationInputSchema, v);
+    setErrors(r.errors);
+    return r.data ? save.mutateAsync(r.data).catch(() => false) : false;
+  };
+  const options = data.entities.map((e) => ({ value: e.id, label: `${e.name}（${e.type}）` }));
   return (
-    <DialogContent
-      title="添加关系"
-      footer={
-        <>
-          <Button variant="outline" onClick={onDone}>
-            取消
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={form.handleSubmit((v) => save.mutateAsync(v).then(onDone))}
-          >
-            保存
-          </Button>
-        </>
-      }
-    >
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr] sm:items-start">
-          <Field label="起点" htmlFor="r-src" required error={errors.source?.message}>
-            <NativeSelect id="r-src" {...form.register('source')}>
-              <option value="">选择实体</option>
-              {options}
-            </NativeSelect>
-          </Field>
-          <Field label="关系" htmlFor="r-type" required error={errors.relationType?.message}>
-            <Input
-              id="r-type"
-              list="axc-relation-types"
-              className="sm:w-40"
-              {...form.register('relationType')}
+    <Dialog visible title="添加关系" width="medium" okText="保存" onOk={submit} onClose={onDone}>
+      <Form labelPosition="top">
+        <div className="axc-graphs-relation">
+          <FieldRow label="起点" htmlFor="r-src" required error={errors.source}>
+            <Select
+              id="r-src"
+              placeholder="选择实体"
+              filter
+              optionList={options}
+              value={v.source || undefined}
+              onSelect={(x) => set('source', String(x))}
             />
-            <datalist id="axc-relation-types">
-              {graph.relationTypes.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label="终点" htmlFor="r-dst" required error={errors.target?.message}>
-            <NativeSelect id="r-dst" {...form.register('target')}>
-              <option value="">选择实体</option>
-              {options}
-            </NativeSelect>
-          </Field>
+          </FieldRow>
+          <FieldRow label="关系" htmlFor="r-type" required error={errors.relationType}>
+            <AutoComplete
+              id="r-type"
+              data={graph.relationTypes}
+              value={v.relationType}
+              onChange={(x) => set('relationType', String(x ?? ''))}
+            />
+          </FieldRow>
+          <FieldRow label="终点" htmlFor="r-dst" required error={errors.target}>
+            <Select
+              id="r-dst"
+              placeholder="选择实体"
+              filter
+              optionList={options}
+              value={v.target || undefined}
+              onSelect={(x) => set('target', String(x))}
+            />
+          </FieldRow>
         </div>
-        <Field label="描述" htmlFor="r-desc">
-          <Input id="r-desc" {...form.register('description')} />
-        </Field>
-      </form>
-    </DialogContent>
+        <FieldRow label="描述" htmlFor="r-desc">
+          <Input id="r-desc" value={v.description} onChange={(x) => set('description', x)} />
+        </FieldRow>
+      </Form>
+    </Dialog>
   );
 }

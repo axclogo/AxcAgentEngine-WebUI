@@ -1,10 +1,22 @@
-import { it, expect, vi } from 'vitest';
+import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { AgentEditor, Workbench, type Prompt, type Grant } from '../src/index';
 import { applyEvent } from '../src/core';
 import { blankAgent } from '../src/studio/agents';
-import { Dialog } from '../src/ui/overlay';
-import { fixtureHost, snapshot, message, studio, clickMenu } from './fixtures';
+import { fixtureHost, snapshot, message, studio } from './fixtures';
+import { installGeometry, type Geometry } from './geometry';
+
+let geometry: Geometry;
+beforeEach(() => {
+  geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
+});
+afterEach(() => geometry.restore());
+const input = () => screen.getByPlaceholderText('输入消息') as HTMLTextAreaElement;
+/** A row of the expanded request queue. / 展开后的请求队列中的一行。 */
+const queueRow = (text: string) =>
+  within(screen.getByRole('region', { name: '排队中' }))
+    .getByText(text)
+    .closest('.axc-chat-queue-row') as HTMLElement;
 
 const now = '2026-01-01T00:00:00Z';
 const caps = (extra: Record<string, boolean>) => ({ ...snapshot().meta.capabilities, ...extra });
@@ -17,7 +29,7 @@ const user = (id: string, text: string, extra = {}) => ({
 async function openA(host: ReturnType<typeof fixtureHost>['host']) {
   render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host) });
   fireEvent.click(await screen.findByText('a'));
-  await screen.findByLabelText('消息');
+  await screen.findByPlaceholderText('输入消息');
 }
 
 const field = (key: string, type: 'integer' | 'boolean', value: unknown) => ({
@@ -76,14 +88,9 @@ it('agent editor offers the session-operations switch and wake-up limit', async 
     mcp: { list: vi.fn(async () => []) },
     validateAgent: vi.fn(async () => ({ ok: true, errors: [], yaml: '' })),
   };
-  render(
-    <Dialog open>
-      <AgentEditor initial={blankAgent} onDone={vi.fn()} />
-    </Dialog>,
-    { wrapper: studio(c as never) },
-  );
+  render(<AgentEditor initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '写周报' } });
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '运行参数' }));
+  fireEvent.click(screen.getByRole('tab', { name: '运行参数' }));
   expect(screen.queryByLabelText('自动唤醒上限')).toBeNull();
   fireEvent.click(await screen.findByRole('switch', { name: '允许操作其他会话' }));
   fireEvent.change(await screen.findByLabelText('自动唤醒上限'), { target: { value: '3' } });
@@ -93,9 +100,15 @@ it('agent editor offers the session-operations switch and wake-up limit', async 
   fireEvent.click(screen.getByRole('switch', { name: '允许访问其他 Agent 的会话' }));
   fireEvent.click(screen.getByRole('button', { name: '添加授权' }));
   fireEvent.click(screen.getByRole('button', { name: '添加授权' }));
-  await screen.findAllByRole('option', { name: '情报分析助手 的全部会话' });
-  fireEvent.change(screen.getByLabelText('授权目标 2'), { target: { value: 'intel' } });
-  fireEvent.change(screen.getByLabelText('授权级别 2'), { target: { value: 'operate' } });
+  // Grant pickers are Semi selects; each owns the listbox named by aria-controls. / 授权下拉为 Semi Select。
+  const pick = async (name: string, option: string) => {
+    const box = screen.getByRole('combobox', { name });
+    fireEvent.click(box);
+    const list = await waitFor(() => document.getElementById(box.getAttribute('aria-controls')!)!);
+    fireEvent.click(await within(list).findByText(option));
+  };
+  await pick('授权目标 2', '情报分析助手 的全部会话');
+  await pick('授权级别 2', '读取和操作');
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -170,12 +183,12 @@ it('editing a user message previews the impact, confirms and resends', async () 
     c.type === 'editPreview' ? { preview: { messages: 4, branches: 1, sessions: 2 } } : {},
   );
   await openA(host);
-  expect(screen.getAllByRole('button', { name: '编辑' })).toHaveLength(1); // not rewindable: no button
+  expect(await screen.findAllByRole('button', { name: '编辑' })).toHaveLength(1); // not rewindable: no button
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-  fireEvent.change(await screen.findByLabelText('编辑内容'), { target: { value: '改过的第一轮' } });
+  fireEvent.change(await screen.findByLabelText('编辑消息'), { target: { value: '改过的第一轮' } });
   fireEvent.click(screen.getByRole('button', { name: '重新发送' }));
   expect(await screen.findByText('将删除 4 条消息，归档 1 个分支和 2 个派生会话')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '确认发送' }));
+  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),
@@ -239,7 +252,8 @@ it('notices render as system cards, held notices offer continue, session tools r
   const card = await screen.findByRole('region', { name: '后台会话通知' });
   expect(within(card).getByText('后台会话「客户访谈」（情报分析助手）已完成。')).toBeTruthy();
   expect(within(card).getByText('等待继续')).toBeTruthy();
-  expect(screen.queryByText('你', { selector: 'span:not(.sr-only)' })).toBeNull();
+  // The notice is a system card, not the user's own words. / 通知是系统卡片，不是用户发言。
+  expect(card.closest('.axc-chat-message-system')).toBeTruthy();
   const limit = screen.getByRole('region', { name: '自动唤醒已达上限' });
   expect(within(limit).getByText(/3\/3/)).toBeTruthy();
   fireEvent.click(within(limit).getByRole('button', { name: '继续' }));
@@ -251,7 +265,7 @@ it('notices render as system cards, held notices offer continue, session tools r
   expect(await within(toolCard).findByText('客户访谈')).toBeTruthy();
   expect(within(toolCard).getByLabelText('目标会话状态').textContent).toBe('运行中');
   expect(within(card).getByLabelText('目标会话状态').textContent).toBe('运行中');
-  fireEvent.click(within(toolCard).getByRole('button', { name: '打开' }));
+  fireEvent.click(within(toolCard).getByRole('button', { name: /打开$/ }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'b' })).toBeTruthy());
   expect(subscriptions.has('b')).toBe(true);
 });
@@ -286,8 +300,8 @@ it('conversation info lists grants and revokes them', async () => {
   }));
   host.command = vi.fn(async (_r, c) => (c.type === 'listGrants' ? { grants } : {}));
   await openA(host);
-  act(() => clickMenu('会话操作'));
-  fireEvent.click(await screen.findByRole('menuitem', { name: '会话信息' }));
+  act(() => fireEvent.click(screen.getByRole('button', { name: '会话操作' })));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /会话信息/ }));
   const list = await screen.findByRole('region', { name: '会话授权' });
   expect(await within(list).findByText('会话「客户访谈」')).toBeTruthy();
   expect(within(list).getByText('Agent「情报分析助手」的全部会话')).toBeTruthy();
@@ -307,11 +321,12 @@ it('the request queue hides handled requests', async () => {
     ],
   }));
   await openA(host);
-  const queue = await screen.findByRole('region', { name: '请求队列' });
+  fireEvent.click(await screen.findByRole('button', { name: '展开队列' }));
+  const queue = await screen.findByRole('region', { name: '插话' });
   expect(within(queue).getByText('等待中的插话')).toBeTruthy();
-  expect(within(queue).queryByText('已处理的插话')).toBeNull();
+  expect(screen.queryByText('已处理的插话')).toBeNull();
 });
-it('queued messages: Enter queues while running, reorder by drag or arrows, steer, edit back, cancel', async () => {
+it('queued messages: Enter queues while running, reorder, steer, edit, cancel', async () => {
   const { host } = fixtureHost();
   const item = (id: string, order: number) => ({
     id,
@@ -335,56 +350,59 @@ it('queued messages: Enter queues while running, reorder by drag or arrows, stee
     ],
   }));
   await openA(host);
-  fireEvent.change(screen.getByLabelText('消息'), { target: { value: '下一轮再说' } });
-  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  fireEvent.change(input(), { target: { value: '下一轮再说' } });
+  fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' });
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ type: 'send', mode: 'enqueue', text: '下一轮再说' }),
     ),
   );
-  const list = screen.getByRole('list', { name: '排队消息' });
-  const rows = within(list).getAllByRole('listitem');
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  await screen.findByRole('region', { name: '排队中' });
   // Insertions are text only. / 插话只支持文本。
-  expect((within(list).getByRole('button', { name: '立即插话 排队4' }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
-  fireEvent.dragStart(rows[2]);
-  fireEvent.dragOver(rows[0]);
-  fireEvent.drop(rows[0]);
+  expect(
+    (within(queueRow('排队4')).getByRole('button', { name: '立即插话' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  fireEvent.click(within(queueRow('排队3')).getByRole('button', { name: '设为下一条' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), {
       type: 'reorderQueue',
       ids: ['3', '1', '2', '4'],
     }),
   );
-  fireEvent.dragStart(rows[1]);
-  fireEvent.drop(rows[1]); // dropped on itself: no command / 拖回原处不发命令
-  fireEvent.dragEnd(rows[1]);
-  fireEvent.click(within(list).getByRole('button', { name: '下移 排队1' }));
+  fireEvent.click(within(queueRow('排队1')).getByRole('button', { name: '下移' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), {
       type: 'reorderQueue',
       ids: ['2', '1', '3', '4'],
     }),
   );
-  fireEvent.click(within(list).getByRole('button', { name: '上移 排队3' }));
+  fireEvent.click(within(queueRow('排队3')).getByRole('button', { name: '上移' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), {
       type: 'reorderQueue',
       ids: ['1', '3', '2', '4'],
     }),
   );
-  fireEvent.click(within(list).getByRole('button', { name: '立即插话 排队2' }));
+  fireEvent.click(within(queueRow('排队2')).getByRole('button', { name: '立即插话' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'steerQueued', requestId: '2' }),
   );
-  fireEvent.click(within(list).getByRole('button', { name: '编辑 排队1' }));
+  // Editing cancels the request and sends the edited text again. / 编辑会取消原请求并重新发送。
+  fireEvent.click(within(queueRow('排队1')).getByRole('button', { name: '编辑' }));
+  const field = document.querySelector('.axc-chat-queue-row input, .axc-chat-queue-row textarea')!;
+  fireEvent.change(field, { target: { value: '排队1 改' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() =>
-    expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '1' }),
+    expect(host.command).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: 'send', mode: 'enqueue', text: '排队1 改' }),
+    ),
   );
-  expect((screen.getByLabelText('消息') as HTMLTextAreaElement).value).toBe('排队1');
-  fireEvent.click(within(list).getByRole('button', { name: '取消请求 排队3' }));
+  expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '1' });
+  fireEvent.click(within(queueRow('排队3')).getByRole('button', { name: '删除' }));
+  fireEvent.click(await screen.findByText('确定'));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '3' }),
   );
@@ -401,8 +419,8 @@ it('a paused queue offers sending the next message', async () => {
     queue: [{ id: 'q', order: 1, text: '待发', status: 'pending' as const, mode: 'queue' as const }],
   }));
   await openA(host);
-  const panel = screen.getByRole('region', { name: '请求队列' });
-  expect(within(panel).queryByRole('button', { name: '立即插话 待发' })).toBeNull();
+  const panel = screen.getByRole('region', { name: '队列已暂停' });
+  expect(screen.queryByRole('button', { name: '立即插话' })).toBeNull();
   fireEvent.click(within(panel).getByRole('button', { name: '发送下一条' }));
   await waitFor(() => expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'sendQueued' }));
 });

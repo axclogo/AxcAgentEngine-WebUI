@@ -15,24 +15,32 @@ import tempfile
 from typing import Any
 from pydantic import ValidationError
 import yaml
-from axc_agent_engine import AgentModels, Engine, PluginRegistry
-from axc_agent_engine.core.schema import AgentConfig
-from axc_agent_engine.plugins.builtin import AVAILABLE_BUILTIN_PLUGINS
-from axc_agent_engine.plugins.builtin.graph.support import InMemoryGraphStore
-from axc_agent_engine.plugins.builtin.knowledge.support.retrieval import HashEmbeddingClient
+from axc_agent_engine.host import BUILTIN_PLUGINS, AgentModels, LocalPythonProgramExecutor, Host, PluginRegistry, create_host, task_runtime_plugin
+from axc_agent_engine.plugins.general.context.graph.host import InMemoryGraphStore
+from axc_agent_engine.plugins.general.context.knowledge.host import HashEmbeddingClient
+from axc_agent_engine.plugins.video.video_editing.host import VideoEditingPlugin
 from ..models import EmbeddingClient, FixtureModel, VisionRouter, openai_client
 from ..schemas import AgentInput
 from .common import Collection, now, uid
 
-STRATEGIES = ('react', 'por')
 # Plugins enabled and configured by bindings or runtime switches, hidden from the plugin list.
 # 由资源绑定或运行开关托管的插件，不出现在插件列表。
 MANAGED = ('skill', 'knowledge', 'graph', 'human_in_the_loop', 'mcp', 'sessions')
 
 
+def is_strategy(registry: PluginRegistry, name: str) -> bool:
+    """Execution strategies (ReAct, POR, CodeAct, PTC, EO) subclass the engine's strategy base. / 执行策略插件。"""
+    return registry.get_plugin_declaration(name).kind == 'strategy'
+
+
+def needs_program_executor(registry: PluginRegistry, name: str) -> bool:
+    """Code strategies declare the program loop; they run on the host's program executor. / 代码类策略需要程序执行器。"""
+    return 'program.executor' in registry.get_plugin_declaration(name).required_resources
+
+
 def build_registry() -> PluginRegistry:
     registry = PluginRegistry()
-    registry.register_many(AVAILABLE_BUILTIN_PLUGINS.values())
+    registry.register_plugins((*BUILTIN_PLUGINS.values(), VideoEditingPlugin))
     return registry
 
 
@@ -44,23 +52,22 @@ def _field(f) -> dict:
 
 def plugin_catalog(registry: PluginRegistry) -> list[dict]:
     out = []
-    for name in registry.names():
-        cls = registry.get(name)
+    for name in registry.list_plugin_ids():
         schema = registry.get_plugin_config_schema(name)
-        doc = (getattr(cls, '__doc__', '') or '').strip().splitlines()
+        manifest = registry.get_plugin_manifest(name)
         declared = registry.get_plugin_declaration(name)
         out.append({
             'name': name,
             'displayName': declared.display_name,
-            'description': schema.description or getattr(cls, 'description', '') or (doc[0] if doc else ''),
-            'version': str(getattr(cls, 'version', '') or ''),
-            'kind': 'strategy' if name in STRATEGIES else 'plugin',
+            'description': schema.description or manifest.description,
+            'version': manifest.version,
+            'kind': 'strategy' if is_strategy(registry, name) else 'plugin',
             'managed': name in MANAGED,
             'fields': [_field(f) for f in schema.fields],
             # Engine declarations (3.4.0): tools, capabilities and the full prerequisite list.
             # 引擎声明：工具、能力与完整前置插件列表。
             'tools': [{'name': t.name, 'displayName': t.display_name, 'capability': t.capability,
-                       'riskLevel': t.risk_level} for t in declared.tools],
+                       'riskLevel': t.risk_level, 'loadable': t.loadable} for t in declared.tools],
             'capabilities': [{'name': c.name, 'riskLevel': c.risk_level} for c in declared.capabilities],
             'dependsOn': registry.get_plugin_dependencies(name),
             'dynamicTools': declared.dynamic_tools,
@@ -83,6 +90,7 @@ class AgentService:
         self.providers, self.skills, self.knowledge, self.graphs = providers, skills, knowledge, graphs
         self.mcp, self.runs = mcp, runs
         self.task_resources = None
+        self.program_executor = LocalPythonProgramExecutor()
         self.sessions = None  # Set by the host; mounted as sessions.service. / 由宿主设置，挂载为 sessions.service。
         self.cache: dict[str, tuple[str, Any, list]] = {}
 
@@ -123,17 +131,19 @@ class AgentService:
 
     def definition_errors(self, row: dict) -> list[dict]:
         """Host-side checks the engine cannot make. / 引擎无法校验的宿主侧检查。"""
-        errors = [{'path': 'plugins', 'message': f'未知插件：{p}'} for p in sorted(set(row['plugins']) - set(self.registry.names()))]
+        if row['strategy'] not in self.registry.list_plugin_ids() or not is_strategy(self.registry, row['strategy']):
+            return [{'path': 'strategy', 'message': f"未知推理策略：{row['strategy']}"}]
+        errors = [{'path': 'plugins', 'message': f'未知插件：{p}'} for p in sorted(set(row['plugins']) - set(self.registry.list_plugin_ids()))]
         errors += [{'path': 'bindings.mcp', 'message': f'MCP 服务不存在：{i}'} for i in row['bindings']['mcp']
                    if self.mcp.items.find(i) is None]
         # The knowledge plugin mounts one embedding client per agent. / 知识库插件每个 Agent 只挂载一个向量模型。
         if len(self.knowledge.embedding_models(row['bindings']['knowledge'])) > 1:
             errors.append({'path': 'bindings.knowledge', 'message': '绑定的知识库必须使用同一个向量模型（或都不使用）'})
         for plugin, caps in row['capabilityGrants'].items():
-            if plugin not in self.registry.names() and not caps:
+            if plugin not in self.registry.list_plugin_ids() and not caps:
                 errors.append({'path': 'capabilityGrants', 'message': f'未知插件：{plugin}'})
             declared = ({c.name for c in self.registry.get_plugin_declaration(plugin).capabilities}
-                        if plugin in self.registry.names() else set())
+                        if plugin in self.registry.list_plugin_ids() else set())
             errors += [{'path': 'capabilityGrants', 'message': f'插件 {plugin} 没有声明能力：{c}'}
                        for c in caps if c not in declared]
         errors += [{'path': 'runtime.sessionGrants', 'message': f"授权目标 Agent 不存在：{g['target']}"}
@@ -154,7 +164,7 @@ class AgentService:
         settings = row['plugins']
         plugins: dict[str, dict] = {}
         for plugin, setting in settings.items():
-            if plugin not in STRATEGIES and plugin not in MANAGED and setting['enabled']:
+            if not is_strategy(self.registry, plugin) and plugin not in MANAGED and setting['enabled']:
                 plugins[plugin] = {**setting['config'], 'enabled': True}
         plugins[row['strategy']] = {**settings.get(row['strategy'], {}).get('config', {}), 'enabled': True}
         bound = self._bound_skills(row)
@@ -165,11 +175,9 @@ class AgentService:
             plugins['knowledge'] = {**settings.get('knowledge', {}).get('config', {}), 'enabled': True, 'sources': []}
         if self._bound_graph(row):
             plugins['graph'] = {**settings.get('graph', {}).get('config', {}), 'enabled': True, 'sources': []}
-        # The engine ignores runtime.human_in_the_loop; the switch enables the plugin. It raises every moderate or
-        # riskier call and the conversation's approval mode decides which ones reach the user (interaction.py).
-        # 引擎不读取 runtime.human_in_the_loop，开关改为启用插件；中等风险以上都提交审批，由会话的审批模式决定是否问用户。
-        if rt['humanInTheLoop']:
-            plugins['human_in_the_loop'] = {'enabled': True, 'ask_human': True, 'risk_threshold': 'moderate'}
+        # Approval is always on: every moderate or riskier call is raised, and the conversation's approval mode
+        # decides which ones reach the user (interaction.py). / 审批始终开启：中等风险以上都提交审批，由会话的审批模式决定是否问用户。
+        plugins['human_in_the_loop'] = {'enabled': True, 'ask_human': True, 'risk_threshold': 'moderate'}
         # Session operations: stored plugin config (e.g. max_active) plus the runtime wake-up limit.
         # 会话操作：保存的插件配置（如 max_active）加运行参数里的唤醒上限。
         if rt['sessionOperations']:
@@ -220,7 +228,7 @@ class AgentService:
 
     def knowledge_mount(self, row):
         """Mount authorized documents outside agent workspaces. / 显式挂载工作区之外的已授权知识文档。"""
-        from axc_agent_engine.plugins.builtin.knowledge.support import LocalFileIngestionPipeline, SemanticChunker
+        from axc_agent_engine.plugins.general.context.knowledge.host import LocalFileIngestionPipeline, SemanticChunker
         sources = self.knowledge.sources(row['bindings']['knowledge'])
         if not sources:
             return {}
@@ -251,20 +259,19 @@ class AgentService:
             self.link_skills(row, skill_dir)
             config = self.render(row, row['name'], skill_dir)
             text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            try:
-                AgentConfig(**config)
-            except ValidationError as exc:
-                return {'ok': False, 'errors': errors + _errors(exc), 'yaml': text}
+            engine = create_host(plugin_registry=self.registry,
+                                 runtime_plugins=(task_runtime_plugin(self.task_resources),))
+            errors += [{'path': '.'.join(map(str, issue.path)), 'message': issue.message}
+                       for issue in engine.validate_agent_config(config)]
             if errors:
                 return {'ok': False, 'errors': errors, 'yaml': text}
             path = Path(tmp) / 'agent.yaml'
             path.write_text(yaml.safe_dump({**config, 'name': 'validate'}, allow_unicode=True), encoding='utf-8')
-            engine = Engine(plugin_registry=self.registry, task_resources=self.task_resources)
             try:
                 mounts = {'graph.store': InMemoryGraphStore(), **self.knowledge_mount(row)}
                 if self.knowledge.embedding_models(row['bindings']['knowledge']) - {None}:
                     mounts['knowledge.embedding'] = HashEmbeddingClient()
-                engine.load_agent_template(str(path)).instantiate(models=AgentModels(default=FixtureModel()), mounts=mounts)
+                await engine.load_agent_template(path).instantiate(models=AgentModels(default=FixtureModel()), mounts=mounts)
             except Exception as exc:  # Engine plugin init errors carry the reason. / 插件初始化错误。
                 return {'ok': False, 'errors': [{'path': 'plugins', 'message': str(exc)}], 'yaml': text}
             finally:
@@ -328,7 +335,7 @@ class AgentService:
                 return openai_client(provider['baseUrl'], key, entry['id'])
         raise ValueError('Agent 未配置可用的主模型')
 
-    async def instance(self, engine: Engine, ident: str, override, busy: bool):
+    async def instance(self, engine: Host, ident: str, override, busy: bool):
         row = self.items.get(ident)
         version = self.fingerprint(row)
         cached = self.cache.get(ident)
@@ -356,11 +363,14 @@ class AgentService:
             if self.sessions is None:
                 raise ValueError('宿主未提供会话服务，不能启用会话操作')
             mounts['sessions.service'] = self.sessions
+        if needs_program_executor(self.registry, row['strategy']):
+            # Local Python process, no filesystem or network isolation, like the shell tool. / 本地进程，不隔离。
+            mounts['program.executor'] = self.program_executor
         try:
             embedding = self._embedding(row, override, clients)
             if embedding is not None:
                 mounts['knowledge.embedding'] = embedding
-            agent = engine.load_agent_template(str(path)).instantiate(
+            agent = await engine.load_agent_template(path).instantiate(
                 models=models, mounts=mounts, overrides={'plugins.mcp.servers': servers} if servers else None)
         except Exception:
             for c in clients:
@@ -369,7 +379,7 @@ class AgentService:
         self.cache[ident] = (version, agent, clients)
         return agent
 
-    async def unload(self, engine: Engine, ident: str) -> None:
+    async def unload(self, engine: Host, ident: str) -> None:
         cached = self.cache.pop(ident, None)
         if cached:
             await engine.unload_agent(ident)

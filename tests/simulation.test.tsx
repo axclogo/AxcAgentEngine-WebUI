@@ -1,7 +1,19 @@
 import { it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { SimulationDetail, SimulationManager, SimulationForm } from '../src/simulation-view';
-import { fixtureHost, snapshot, message, deferred, definition, studio, clickMenu } from './fixtures';
+import { fixtureHost, snapshot, message, deferred, definition, studio } from './fixtures';
+// Semi Select: open the labelled combobox, then pick the option. / 打开 Semi 下拉后点选项。
+async function choose(label: string, option: string) {
+  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  const item = await waitFor(() => {
+    const found = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === option);
+    expect(found).toBeTruthy();
+    return found as HTMLElement;
+  });
+  fireEvent.click(item);
+}
+const rowButton = (title: string, action: string) =>
+  within(screen.getByText(title).closest('tr') as HTMLElement).getByRole('button', { name: action });
 it('keeps early live messages across late snapshot; dedupes interview response and WS', async () => {
   const { host, subscriptions } = fixtureHost();
   const pending = deferred<ReturnType<typeof snapshot>>();
@@ -117,8 +129,7 @@ it('management create/edit/delete, empty state and errors follow the host', asyn
   const { host } = fixtureHost();
   render(<SimulationManager scope={{ key: 'x' }} />, { wrapper: studio(host) });
   await screen.findByText('a');
-  clickMenu('a 操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '编辑' }));
+  fireEvent.click(rowButton('a', '编辑'));
   fireEvent.change(screen.getByLabelText('任务名称'), { target: { value: '修改后的任务' } });
   fireEvent.click(screen.getByText('保存'));
   await waitFor(() =>
@@ -128,10 +139,12 @@ it('management create/edit/delete, empty state and errors follow the host', asyn
       'a',
     ),
   );
-  fireEvent.click(await screen.findByText('新建推演'));
+  await waitFor(() => expect(screen.queryByLabelText('任务名称')).toBeNull());
+  fireEvent.click(screen.getByText('新建推演'));
   fireEvent.click(screen.getByText('取消'));
-  fireEvent.change(screen.getByLabelText('类型筛选'), { target: { value: 'social' } });
-  fireEvent.change(screen.getByLabelText('状态筛选'), { target: { value: 'failed' } });
+  await waitFor(() => expect(screen.queryByText('任务名称')).toBeNull());
+  await choose('类型筛选', '社会模拟');
+  await choose('状态筛选', '失败');
   await waitFor(() =>
     expect(host.list).toHaveBeenLastCalledWith(
       'simulation',
@@ -144,15 +157,21 @@ it('management create/edit/delete, empty state and errors follow the host', asyn
     throw new Error('删除失败');
   });
   await screen.findByText('a');
-  clickMenu('a 操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '删除 a' }));
-  fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+  fireEvent.click(rowButton('a', '删除'));
+  fireEvent.click(
+    within((await screen.findByText('删除推演「a」？')).closest('[role="dialog"]') as HTMLElement).getByText(
+      '删除',
+    ),
+  );
   await screen.findByText('删除失败');
   host.command = vi.fn(async () => ({}));
   host.list = vi.fn(async () => []);
-  clickMenu('a 操作');
-  fireEvent.click(await screen.findByRole('menuitem', { name: '删除 a' }));
-  fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+  fireEvent.click(rowButton('a', '删除'));
+  fireEvent.click(
+    within((await screen.findByText('删除推演「a」？')).closest('[role="dialog"]') as HTMLElement).getByText(
+      '删除',
+    ),
+  );
   await screen.findByText('暂无推演任务');
 });
 it('participant interview, delayed report and snapshot error stay isolated on task switch', async () => {
@@ -172,7 +191,7 @@ it('participant interview, delayed report and snapshot error stay isolated on ta
   }));
   const view = render(<SimulationDetail scope={{ key: 'x' }} taskId="a" />, { wrapper: studio(host) });
   await screen.findByText('尚未生成');
-  fireEvent.change(screen.getByLabelText('采访对象'), { target: { value: 'reviewer' } });
+  await choose('采访对象', 'reviewer');
   fireEvent.change(screen.getByLabelText('问题'), { target: { value: '具体问题' } });
   fireEvent.click(screen.getByText('提交采访'));
   await waitFor(() =>
@@ -206,7 +225,7 @@ it('mode-specific form fields and participant changes submit canonical values', 
   );
   fireEvent.change(screen.getByLabelText('任务名称'), { target: { value: '社群' } });
   fireEvent.change(screen.getByLabelText('目标'), { target: { value: '目标' } });
-  fireEvent.change(screen.getByLabelText('模式'), { target: { value: 'social' } });
+  await choose('模式', '社会模拟');
   expect(screen.queryByLabelText('讨论议题')).toBeNull();
   fireEvent.change(screen.getByLabelText('角色设定'), { target: { value: '用户' } });
   fireEvent.click(screen.getByLabelText('A'));

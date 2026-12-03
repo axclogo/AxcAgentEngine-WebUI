@@ -1,0 +1,143 @@
+.axc-graphs-body {
+  padding: 16px;
+}
+.axc-graphs-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 420px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-graphs-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 224px;
+}
+.axc-graphs-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.axc-graphs-title,
+.axc-graphs-grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.axc-graphs-title {
+  display: flex;
+  flex-direction: column;
+}
+.axc-graphs-search {
+  width: 208px;
+}
+.axc-graphs-canvas {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.axc-graphs-graph {
+  flex: 1;
+  height: 100%;
+  min-height: 320px;
+}
+.axc-graphs-inspector {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.axc-graphs-entity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+.axc-graphs-entity-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.axc-graphs-entity-head .axc-graphs-grow {
+  white-space: normal;
+  word-break: break-word;
+}
+.axc-graphs-tabs {
+  padding: 0 16px;
+}
+.axc-graphs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 0;
+  list-style: none;
+}
+.axc-graphs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--semi-border-radius-medium);
+  color: var(--semi-color-text-0);
+}
+.axc-graphs-row:hover {
+  background: var(--semi-color-fill-0);
+}
+.axc-graphs-row-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.axc-graphs-row-action {
+  opacity: 0;
+}
+.axc-graphs-row:hover .axc-graphs-row-action,
+.axc-graphs-row-action:focus-visible {
+  opacity: 1;
+}
+.axc-graphs-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.axc-graphs-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.axc-graphs-relation {
+  display: grid;
+  grid-template-columns: 1fr 160px 1fr;
+  align-items: start;
+  gap: 16px;
+}
+.axc-graphs-relation .semi-select,
+.axc-graphs-pair .semi-autocomplete,
+.axc-graphs-relation .semi-autocomplete {
+  width: 100%;
+}

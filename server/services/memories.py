@@ -40,7 +40,7 @@ class MemoryService:
             parsed = parse_key(key)
             if parsed is None:
                 continue
-            record = await self.kv.get(key)
+            record = await self.kv.find_value(key)
             agent = scope_agent(parsed[0])
             if record is None or record.get('id') != parsed[1] or (agent_id and agent != agent_id):
                 continue
@@ -53,7 +53,7 @@ class MemoryService:
     async def delete(self, key: str) -> str:
         """Delete one record; returns its agent id. / 删除记忆并返回所属 Agent。"""
         parsed = parse_key(key)
-        if parsed is None or await self.kv.get(key) is None:
+        if parsed is None or await self.kv.find_value(key) is None:
             raise NotFound('记忆不存在')
-        await self.kv.delete(key)
+        await self.kv.delete_value(key)
         return scope_agent(parsed[0])

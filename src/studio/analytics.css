@@ -1,0 +1,89 @@
+.axc-analytics-body {
+  padding: 20px 24px;
+}
+.axc-analytics-tabs {
+  max-width: 1024px;
+}
+.axc-analytics-agent {
+  width: 176px;
+}
+.axc-analytics-days {
+  width: 128px;
+}
+.axc-analytics-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 16px;
+}
+.axc-analytics-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+.axc-analytics-num {
+  font-variant-numeric: tabular-nums;
+}
+.axc-analytics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.axc-analytics-card {
+  padding: 16px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-bg-1);
+}
+.axc-analytics-card-sm {
+  padding: 10px 12px;
+}
+.axc-analytics-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.axc-analytics-push {
+  margin-left: auto;
+}
+.axc-analytics-grow {
+  flex: 1;
+  min-width: 0;
+}
+.axc-analytics-gap {
+  margin-top: 8px;
+}
+.axc-analytics-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 12px;
+  list-style: none;
+  border-left: 2px solid var(--semi-color-border);
+  color: var(--semi-color-text-2);
+  font-size: 12px;
+}
+.axc-analytics-examples li {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.axc-analytics-h {
+  margin-bottom: 8px;
+}
+.axc-analytics-bullets {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--semi-color-text-0);
+}
+.axc-analytics-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}

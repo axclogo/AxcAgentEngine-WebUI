@@ -7,8 +7,8 @@ Script model: a user turn containing ``#call <tool> <json>`` calls that tool onc
 import asyncio
 import json
 import re
-from axc_agent_engine import LLMStreamChunk
-from axc_agent_engine.core.schema import LLMUsage
+from axc_agent_engine.host import LLMStreamChunk
+from axc_agent_engine.host import InteractionChannel, LLMUsage
 import pytest
 from server.models import FixtureModel
 from server.schemas import AgentInput
@@ -20,6 +20,16 @@ from server.services.sessions import NOTICE_ACTOR
 pytestmark = pytest.mark.asyncio
 SCOPE = {'key': 'local'}
 TOPIC = {'key': 'topic:7', 'shortcut': {'shortcut_key': 'example.topic', 'context': {'topic_id': 7}}}
+
+def cancel_active(host, run):
+    """Cancel ``run`` once the engine registered it; False until then (for ``until``). / 运行注册后取消，之前返回 False。"""
+    from axc_agent_engine.host import NotFoundError
+    try:
+        host.engine.cancel_run(run, reason='test_cancel')
+    except NotFoundError:
+        return False
+    return True
+
 
 
 class Script(FixtureModel):
@@ -129,9 +139,9 @@ async def test_render_mounts_plugin_and_capabilities(host):
     assert config['plugins']['sessions'] == {'enabled': True, 'max_wakeups': 10}
     assert {'session_read', 'session_operate'} <= set(config['runtime']['allowed_capabilities'])
     off = host.agents_svc.render(host.agents_svc.items.get(agent(host, '普通', sessions=False)), 'x', host.test_path)
-    assert 'sessions' not in off['plugins'] and 'allowed_capabilities' not in off['runtime']
+    assert 'sessions' not in off['plugins'] and off['runtime']['allowed_capabilities'] == ['human_approval']
     instance = await host.agent(a)
-    assert instance.registry.has('session_read') and instance.registry.has('session_create')
+    assert instance.tools.find_tool('session_read') and instance.tools.find_tool('session_create')
 
 
 async def test_wake_limit_validation():
@@ -151,7 +161,7 @@ async def test_engine_denies_session_operate_without_the_grant(host):
     a, b = agent(host, 'A', capabilities={}), agent(host, 'B')
     conv, target = new(host, a), new(host, b)
     config = host.agents_svc.render(host.agents_svc.items.get(a), a, host.test_path)
-    assert config['runtime']['allowed_capabilities'] == ['session_read']  # safe only / 只有低风险能力
+    assert config['runtime']['allowed_capabilities'] == ['human_approval', 'session_read']  # safe only / 只有低风险能力
     await say(host, conv, f'#call session_send {{"session_id": "{target}", "text": "x"}}')
     await settle(host, conv)
     text = tool_text(host, conv)
@@ -305,7 +315,7 @@ async def test_create_and_stop(host):
     assert p['depth'] == 1 and p['chain'] == [conv] and p['parentRunId'] == caller['run_id']
     assert await s.authorize(caller, child, 'operate', True) == 'granted'  # creator grant / 创建者授权
     assert (await s.create(caller, b, 'x', '', 1))['accepted'] is False
-    await until(lambda: host.engine.cancel_run(snap(host, child)['meta']['runId']))
+    await until(lambda: cancel_active(host, snap(host, child)['meta']['runId']))
     await settle(host, child)
     assert snap(host, child)['meta']['status'] == 'cancelled'
     assert await s.stop(caller, child) == {'stopped': True, 'status': 'cancelled'}
@@ -318,7 +328,7 @@ async def test_stop_running_target(host):
     caller = await running(host, conv)
     host.model.gate.clear()
     await host.sessions.send(caller, target, '#hold 跑', 8)
-    await until(lambda: host.engine._run_control.token(snap(host, target)['meta']['runId']))
+    await until(lambda: host.engine.is_run_active(snap(host, target)['meta']['runId']))
     assert await host.sessions.stop(caller, target) == {'stopped': True, 'status': 'cancelled'}
     await settle(host, target)
     assert snap(host, target)['meta']['status'] == 'cancelled'
@@ -350,7 +360,7 @@ async def test_live_input_dispatcher_counts_as_ancestor(host):
     caller = await running(host, conv)
     host.model.gate.clear()
     t_caller = await running(host, target)  # B is busy with the user's own run / B 正在跑用户自己的轮次
-    await until(lambda: host.engine._run_control.token(t_caller['run_id']))
+    await until(lambda: host.engine.is_run_active(t_caller['run_id']))
     await host.sessions.send(caller, target, '补充', 8)
     with pytest.raises(ValueError, match='上级'):
         await host.sessions.read(t_caller, conv, None, 5)
@@ -496,7 +506,7 @@ async def test_edit_deletes_rewinds_and_archives(host):
     host.meta(f'conversation:{created}', provenance={'depth': 1, 'chain': [conv], 'parentSessionId': conv,
                                                      'parentRunId': second['runId'], 'rootSessionId': conv})
     await say(host, created, '#hold 长任务')
-    await until(lambda: host.engine._run_control.token(snap(host, created)['meta']['runId']))
+    await until(lambda: host.engine.is_run_active(snap(host, created)['meta']['runId']))
     host.db.put('session_dispatch', json.dumps([snap(host, created)['meta']['runId'], conv]),
                 {'targetSessionId': created, 'callerRunId': second['runId'], 'callerChain': [], 'kind': 'create',
                  'createdAt': ''})
@@ -529,8 +539,8 @@ async def test_edit_rejections(host):
     with pytest.raises(ValueError, match='不能编辑'):
         await host.command('conversation', conv, SCOPE, dict(type='editPreview', messageId=reply['id']))
     user = next(x for x in snap(host, conv)['messages'] if x['role'] == 'user')
-    host.emit(f'conversation:{conv}', 'message', {**user, 'runId': 'legacy-run'})
-    with pytest.raises(ValueError, match='旧版本'):
+    host.emit(f'conversation:{conv}', 'message', {**user, 'runId': 'unknown-run'})
+    with pytest.raises(ValueError, match='无法回退'):
         await host.command('conversation', conv, SCOPE, dict(type='editMessage', messageId=user['id'], text='x',
                                                              requestId='e', attachments=[]))
     host.meta(f'conversation:{conv}', archived=True)
@@ -539,15 +549,13 @@ async def test_edit_rejections(host):
 
 
 # ---------- host prompt channel ----------
-async def test_sessions_only_channel_does_not_pass_engine_queues(host):
+async def test_every_run_hands_the_engine_its_interaction_channel(host):
     a = agent(host, 'A')
     conv = new(host, a)
     await running(host, conv)
     channel = await until(lambda: host.channels.get(f'conversation:{conv}'))
-    await until(lambda: host.engine._run_control.token(snap(host, conv)['meta']['runId']))
-    assert channel.run_options()  # host prompts only; queues are not handed to the engine / 只用于宿主提示
-    agent_row = host.agent_row(a)
-    assert not agent_row['runtime']['humanInTheLoop']
+    await until(lambda: host.engine.is_run_active(snap(host, conv)['meta']['runId']))
+    assert isinstance(channel.engine, InteractionChannel)
     host.model.release()
     await settle(host, conv)
     assert f'conversation:{conv}' not in host.channels
@@ -680,9 +688,9 @@ async def test_shutdown_cancel_event_marks_interrupted(host):
     caller = await running(host, conv)
     await host.sessions.send(caller, target, '#hold 长任务', 8)
     run = snap(host, target)['meta']['runId']
-    await until(lambda: host.engine._run_control.token(run))
+    await until(lambda: host.engine.is_run_active(run))
     host.closing = True
-    host.engine.cancel_run(run)  # the engine's own cancelled event while closing / 关闭期间引擎发出 cancelled
+    host.engine.cancel_run(run, reason='test_cancel')  # the engine's own cancelled event while closing / 关闭期间引擎发出 cancelled
     await asyncio.wait_for(asyncio.shield(host.tasks[f'conversation:{target}']), 5)
     assert snap(host, target)['meta']['status'] == 'interrupted'
     assert host.sessions.run_provenance(run)['settled'] is None
@@ -766,7 +774,7 @@ async def edited_with_running_children(host, monkeypatch):
     host.model.gate.clear()
     for child in (late, created):
         await say(host, child, '#hold 跑', request=f'c-{child}')
-        await until(lambda c=child: host.engine._run_control.token(snap(host, c)['meta']['runId']))
+        await until(lambda c=child: host.engine.is_run_active(snap(host, c)['meta']['runId']))
     agent_obj = await host.agent(a)
     original = agent_obj.rewind_session
 
@@ -838,7 +846,7 @@ async def test_plugin_settings_reach_agent_yaml(host):
     config = host.agents_svc.render(host.agents_svc.items.get(a), a, host.test_path)
     assert config['plugins']['sessions'] == {'enabled': True, 'max_active': 1, 'cross_agent': False, 'max_wakeups': 10}
     instance = await host.agent(a)  # the engine accepts the values / 引擎接受这些值
-    assert instance.registry.has('session_send')
+    assert instance.tools.find_tool('session_send')
 
 
 # ---------- third-round fixes ----------
@@ -880,7 +888,7 @@ async def test_stop_then_resume_sends_a_second_notice(host):
     caller = await running(host, conv)
     await host.sessions.send(caller, target, '#hold 长任务', 8)
     run = snap(host, target)['meta']['runId']
-    await until(lambda: host.engine.cancel_run(run))
+    await until(lambda: cancel_active(host, run))
     await settle(host, target)
     first = await until(lambda: next((x for x in snap(host, conv)['messages']
                                       if x['id'] == f'notice:{target}:{run}'), None))

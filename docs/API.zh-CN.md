@@ -27,13 +27,13 @@ GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry` 与各插件 `config_s
 
 本地引擎 3.4.0 声明接入新增以下字段，内容直接取自引擎，WebUI 不维护工具名或能力清单：
 
-| 字段 | 含义 |
-| --- | --- |
-| `displayName` | 引擎声明的插件显示名 |
-| `tools[]` | `{name, displayName, capability, riskLevel}`；工具卡片使用 `displayName` |
-| `capabilities[]` | `{name, riskLevel}`；风险为 `safe / moderate / dangerous` |
-| `dependsOn: string[]` | 引擎计算的完整前置插件闭包，已去重并排序 |
-| `dynamicTools: boolean` | 工具是否动态发现；MCP 为 true，静态空清单不表示无权限要求 |
+| 字段                    | 含义                                                                     |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `displayName`           | 引擎声明的插件显示名                                                     |
+| `tools[]`               | `{name, displayName, capability, riskLevel}`；工具卡片使用 `displayName` |
+| `capabilities[]`        | `{name, riskLevel}`；风险为 `safe / moderate / dangerous`                |
+| `dependsOn: string[]`   | 引擎计算的完整前置插件闭包，已去重并排序                                 |
+| `dynamicTools: boolean` | 工具是否动态发现；MCP 为 true，静态空清单不表示无权限要求                |
 
 工具风险与能力风险分别来自引擎的两类声明，不能互相替代。MCP 由绑定启用，人工审批与会话操作由运行开关启用，它们也标记为 `managed=true`。
 
@@ -67,8 +67,6 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 - 后端仅汇总实际启用插件的 safe 能力及用户授予的声明能力，写入引擎 `runtime.allowed_capabilities`。能力授权与会话审批模式是独立的控制。
 
 宿主为每个 Agent 配置绝对路径 `{AXC_DATA}/workspaces/{agentId}` 到引擎 `runtime.workspace`，在实例化时创建目录；导出/预览不创建目录。目录随 Agent 重载保留，删除 Agent 时一并清理。它是独立工作目录，不是操作系统级沙箱。`builtin_tools` 的工具加载仍由引擎插件配置控制：执行 shell 既需要加载该工具，也需要授予对应能力。
-
-启动迁移版本为 v7：旧 Agent 绑定图谱时保留 `graph_write / graph_delete`，开启 `runtime.sessionOperations` 时保留 `session_operate`，其余旧 Agent 初始化为空授权表。v5 清除排队消息里的 `attachments:null`，v6 补充 `approvalMode=auto` 与 `summary=null`；迁移由 `meta/schemaVersion` 控制，只执行一次。
 
 ## Skills `/api/skills`
 
@@ -155,20 +153,24 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 - 运行结束（完成 / 停止 / 失败）或宿主重启时，未回答的提示变为 `expired`。
 
 ## 运行中发送：排队与插话
+
 - 发送命令的 `mode`：`send`（空闲时）；运行中 `enqueue`（排队到下一轮，默认）、`priority`（排到队首）、`insert`（立即插话，模型下一步读到）。
 - 排队消息在快照 `queue` 中，`mode='queue'`、`status='pending'`，可带 `attachments`（无附件时不写该字段）。这一轮正常完成后，宿主用队首消息开启下一轮；失败或被停止时队列暂停，`capabilities.sendQueued` 为真。
 - 命令：`{type:'reorderQueue', ids}`（ids 为全部排队消息的新顺序）、`{type:'cancelRequest', requestId}`、`{type:'steerQueued', requestId}`（转为插话，仅文本）、`{type:'sendQueued'}`。能力位 `enqueue`、`priority` 运行中为真，`cancelRequest` 有排队消息时为真。归档、编辑重发会清除排队消息。
 - 插话以 `mode='insert'` 出现在 `queue` 中直到被处理；对话里插话移到模型读到它的位置，之后的回复另起一条消息。
 
 ## 审批模式
+
 - `Meta.approvalMode`：`ask`（需要审批：中等及以上风险的工具调用都问你）、`auto`（自动审批，默认：只问危险及以上的调用）、`full`（完全访问：工具调用全部放行，会话授权不再弹窗；你对某个会话的明确拒绝仍然生效）。
 - 命令 `{type:'setApprovalMode', approvalMode}`，从下一次审批起生效。能力位 `capabilities.approvalMode` 在 Agent 打开人工审批或会话操作时为真。
 - 开启人工审批的 Agent 以 `risk_threshold: moderate` 启用引擎插件，由宿主按审批模式决定哪些审批交给用户。
 
 ## 归档会话摘要
+
 - `POST /api/conversation/{id}/summary?scope=`，body `{model, prompt}`：只对已归档会话可用（`capabilities.summarize`），以 `text/plain` 流式返回摘要，完成后保存到 `Meta.summary {text, model, prompt, createdAt}`。会话未归档、提示词为空、模型不可用或没有可总结内容时返回 400，不开始流式输出。
 
 ## 编辑重发
+
 - `Message.runId`：消息所属的运行；`Message.startsRun`：该用户消息开启了这一轮；`Message.rewindable`：引擎能回退到这一轮之前（运行结束后由宿主按 `Agent.can_rewind` 标记）。三者都为真、且 `capabilities.editMessage` 为真时，前端在这条用户消息上显示「编辑」。
 - `capabilities.editMessage`：会话未归档、未运行、不是来源页受限的会话。
 - 命令 `{type:'editPreview', messageId}` → `{preview:{messages, branches, sessions}}`：删除的消息数、要归档的分支数（含后代）、要归档的派生会话数（含其分支），不做修改。
@@ -182,7 +184,9 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 - 旧数据（没有 `runId`，或产生于 3.3.0 之前的运行）不可编辑。
 
 ## 会话操作（sessions 插件）
+
 Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `sessions` 插件（`max_wakeups` 取 `runtime.maxWakeups`；`max_active`、`max_depth`、`allow_create`、`allow_operate`、`cross_agent` 取 Agent 的 `plugins.sessions.config`，未设置时用引擎默认值；Agent 编辑页「运行参数」在打开开关后可设置），授予 `session_read`、`session_operate` 能力，并把 `SessionsService`（`server/services/sessions.py`）挂载为 `sessions.service`。该插件由此开关托管，不出现在插件列表。
+
 - `runtime.maxWakeups`：0–100000，默认 100，0 为不限制。通知新开一轮（start）或送入当前这一轮（inject）都计一次；到达上限后，运行中和空闲时都只写入积压通知（hold）。
 - `runtime.maxRounds`：1–100000，默认 500（与引擎 3.3.1 一致）。
 - `runtime.sessionGrants: [{target, level}]`：预先授权，用于无人值守的长任务。`target` 为 `'*'`（全部会话）或 Agent ID（该 Agent 的全部会话），`level` 为 `read` 或 `operate`（含读取）。命中时不弹授权提示、不写会话级记录；用户对某个会话的明确拒绝仍然优先；`cross_agent=false` 时仍拒绝其他 Agent 的会话。`target` 指向不存在的 Agent 时保存报错。
@@ -225,6 +229,22 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 | GET    | `/api/memories?agentId=` | `Memory[]`，可按 Agent 过滤 |
 | DELETE | `/api/memories/{id}`     | 删除一条记忆                |
 
+## 视频项目 `/api/video`
+
+项目、版本和编辑事务由引擎 `video_project` 定义，协议 `axc.video.edit/1`，补丁为 RFC 6902 JSON Patch。界面与 Agent（`video_editing` 插件工具）提交到同一个编辑服务，共用一条线性撤销历史。命令字段以 `GET /api/video/protocol` 返回的 schema 为准，序列化保留 `from`。
+
+| 方法 | 路径                                             | 说明                                                                     |
+| ---- | ------------------------------------------------ | ------------------------------------------------------------------------ |
+| GET  | `/api/video/protocol`                            | 引擎协议：项目、命令、回执、状态 schema 与单位约定                       |
+| GET  | `/api/video/projects`                            | `{id,title,createdAt}[]`，新的在前                                       |
+| POST | `/api/video/projects`                            | `{title}` → 201，首次保存为版本 1                                        |
+| GET  | `/api/video/projects/{id}/state`                 | `EditState`：当前版本与 `undo_command_id` / `redo_command_id`            |
+| GET  | `/api/video/projects/{id}/history?after=&limit=` | 已提交回执，版本严格大于 `after`；不含普通保存，发现版本缺口时读 `state` |
+| POST | `/api/video/projects/{id}/edits`                 | `EditCommand` → `EditReceipt`；`project_id` 必须与路径一致               |
+| GET  | `/api/video/projects/{id}/events`                | SSE，每条为任一来源提交的 `EditReceipt`（重放命令会再次推送原回执）      |
+
+错误：版本过期、`test` 失败、同 ID 不同请求 → 409，刷新 `state` 后重新构造命令，不盲目重试；非法补丁或引用 → 400；项目不存在 → 404。响应丢失时重发原命令（同 ID 同内容返回原回执），再读 `state`。客户端只在本地版本等于回执 `base_revision` 时增量应用，否则重读 `state`。
+
 ## 分析 `/api/analytics`
 
 数据来自宿主记录的每次对话运行（Agent、任务文本、工具调用及成败、错误、token、耗时、模型），由引擎旁路模块生成报告。查询参数 `agentId`（可选）、`days`（默认 30）。
@@ -240,22 +260,3 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 - `EvalResult` 新增 `inputTokens/outputTokens/manualPassed/note`。任务的通过率按 `manualPassed ?? passed` 计算。
 - `PUT /api/evals/{id}/results/{caseId}`，body `EvalReview` → `EvalResult`。
 - `GET /api/evals/{id}/report` → `text/markdown` 附件：汇总（引擎 `generate_report`）、逐条结果、人工标注。
-
-## 新版工程任务（本地项目）
-
-工程任务独立于普通聊天，不把聊天完成、HTTP 200 或流结束当作验收通过。
-
-| 请求 | 语义 |
-| --- | --- |
-| `POST /api/tasks/session` | 可信本机 UI Origin 建立 HttpOnly 项目会话；凭证绑定服务端项目，在同项目 worker 间有效 |
-| `GET /api/tasks`、`GET /api/tasks/{id}` | 权威持久记录，含原始需求版本、最新版本、current、attempt/run/session、结果及验收 |
-| `POST /api/tasks` | 严格 root 契约输入：idempotency_key、agent_id、source_text、objective、output_schema、verifier_id、rule；可指定 collaborators、constraints、policy；新版交付用 requirement_task_id + requirement_revision 引用已发布需求，原文及约束必须一致、旧效果必须已结算；不接受 scope_id |
-| `GET /api/tasks/{id}/events?after_sequence=N` | 单任务顺序增量事件；重连/刷新只重读，不创建或执行任务 |
-| `POST /api/tasks/{id}/cancel` | `{expected_version,reason}`；返回真实状态，不能直接假定 cancelled |
-| `POST /api/tasks/{id}/revision` | 根任务发布 `{expected_revision,source_text,constraints?}`；传播失效并保留旧验收历史 |
-| `GET /api/tasks/{id}/artifacts/{artifact_id}` | 只下载该任务结果/验收记录中已授权引用的产物，附件传输并禁止 MIME 嗅探 |
-| `GET /api/tasks/health` | worker 运行情况；停止原因显式显示，失败任务不自动重试 |
-
-所有任务读取/事件/取消/版本/产物请求均经过本地项目会话校验。TaskError 返回非 2xx，保留 `code` 和 `retryable:false`；版本冲突后刷新并由用户决定后续操作。没有公开 resolve 或执行重试接口。
-
-`expected_result` 的规则为 `{expected: ...}`，独立比较业务结果。`python_function` 的规则为 `{function: "add", cases: [{args: [2,3], expected:5}]}`，要求一个 `text/x-python` 不可变产物，支持有界整数加减乘的单个纯函数。检查不是仅校验 JSON Schema。`policy.required_input_bytes` 以 UTF-8 字节计。

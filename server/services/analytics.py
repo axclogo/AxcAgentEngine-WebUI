@@ -5,9 +5,9 @@
 - cost: ``cost_optimizer`` with prices from provider model entries (``inputPricePer1k/outputPricePer1k``).
 """
 from __future__ import annotations
-from axc_agent_engine.sidecar.cost_optimizer.core import CostEstimator, CostReportBuilder, CostSample, ModelPrice
-from axc_agent_engine.sidecar.distiller.core import DistillationReportBuilder, ExecutionTrace, TraceStep
-from axc_agent_engine.sidecar.failure_miner.core import FailureRecord, FailureReportBuilder
+from axc_agent_engine.sidecar.cost_optimizer import CostEstimator, CostReportBuilder, CostSample, ModelPrice
+from axc_agent_engine.sidecar.distiller import DistillationReportBuilder, ExecutionTrace, TraceStep
+from axc_agent_engine.sidecar.failure_miner import FailureRecord, FailureReportBuilder
 
 
 def _rule(rule) -> dict:

@@ -10,8 +10,7 @@ A human verdict (``manualPassed``) overrides ``passed`` in the task pass rate. /
 from __future__ import annotations
 import asyncio
 import logging
-from axc_agent_engine.sidecar.eval.report import generate_report
-from axc_agent_engine.sidecar.eval.runner import EvalCase, EvalResult, EvalRunner
+from axc_agent_engine.sidecar.eval import EvalCase, EvalResult, EvalRunner, generate_report
 from ..schemas import EvalCaseInput, EvalInput, EvalReview
 from .common import Collection, NotFound, now, uid
 

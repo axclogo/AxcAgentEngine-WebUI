@@ -1,0 +1,121 @@
+.axc-archive-body {
+  padding: 20px 24px;
+}
+.axc-archive-groups {
+  max-width: 896px;
+}
+.axc-archive-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-fill-0);
+}
+.axc-archive-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.axc-archive-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-radius: var(--semi-border-radius-medium);
+}
+.axc-archive-row:hover {
+  background: var(--semi-color-fill-0);
+}
+.axc-archive-row-selected,
+.axc-archive-row-selected:hover {
+  background: var(--semi-color-fill-1);
+}
+.axc-archive-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--semi-border-radius-medium);
+  background: none;
+  color: var(--semi-color-text-2);
+}
+button.axc-archive-toggle {
+  cursor: pointer;
+}
+button.axc-archive-toggle:hover {
+  background: var(--semi-color-bg-0);
+}
+.axc-archive-toggle svg {
+  transition: transform 0.15s;
+}
+.axc-archive-chevron-open {
+  transform: rotate(90deg);
+}
+.axc-archive-branch {
+  color: var(--semi-color-text-3);
+}
+.axc-archive-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.axc-archive-open > * {
+  max-width: 100%;
+}
+.axc-archive-delete:hover {
+  color: var(--semi-color-danger);
+}
+.axc-archive-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.axc-archive-spacer {
+  flex: 1;
+}
+.axc-archive-messages,
+.axc-archive-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.axc-archive-user {
+  align-self: flex-end;
+  padding: 8px 14px;
+  border-radius: 16px 16px 6px 16px;
+  background: var(--semi-color-fill-1);
+  color: var(--semi-color-text-0);
+}
+.axc-archive-result {
+  position: relative;
+  max-height: 45vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--semi-color-border);
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-bg-1);
+}
+.axc-archive-result-tall {
+  max-height: 60vh;
+}
+.axc-archive-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}

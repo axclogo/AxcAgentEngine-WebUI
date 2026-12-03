@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 from urllib.parse import quote
-from axc_agent_engine import LLMStreamChunk
+from axc_agent_engine.host import LLMMessage, LLMResponse, LLMStreamChunk
 from fastapi.testclient import TestClient
 import pytest
 import yaml
@@ -37,8 +37,11 @@ class MemoryWriter(FixtureModel):
     """Answers the memory plugin's extraction prompt with one fact line. / 回答记忆抽取提示。"""
     FACT = '用户长期偏好：所有回答都使用简体中文，并且优先给出结论，然后再用不超过三条要点解释原因和依据，每条要点都附上可以核对的来源。'
 
-    async def ask(self, prompt, **options):
-        return f'0.9|{self.FACT}' if '事实列表' in prompt else await super().ask(prompt, **options)
+    async def chat(self, messages, tools=None, *, context=None, **options):
+        if context and context.purpose == 'memory.plugin':
+            text = json.dumps([{'content': self.FACT, 'importance': 0.9, 'type': 'preference'}], ensure_ascii=False)
+            return LLMResponse(message=LLMMessage(content=text))
+        return await super().chat(messages, tools, context=context, **options)
 
 
 class Failing(FixtureModel):
@@ -84,8 +87,9 @@ def pending(client, conv):
     return state, next(p for p in state['prompts'] if p['status'] == 'pending')
 
 
-HITL = {'runtime': {'humanInTheLoop': True}}
-DANGEROUS = ('shell', {'command': 'git push origin main'})
+HITL = {'plugins': {'builtin_tools': {'enabled': True, 'config': {'load': ['shell']}}},
+        'capabilityGrants': {'builtin_tools': ['shell']}}
+DANGEROUS = ('shell', {'command': 'rm -rf ./hitl-missing-dir'})  # dangerous by rule, no-op in temp workspace
 
 
 def test_plugin_catalog_marks_new_managed_plugins(client):
@@ -113,11 +117,11 @@ def test_hitl_approval_approved_and_denied(client):
         state = wait(lambda: snapshot(client, conv), lambda s: s['meta']['status'] != 'running')
         assert state['meta']['status'] == 'completed' and not state['meta']['capabilities']['respond']
         results[approved] = next(p for p in state['messages'][-1]['parts'] if p['kind'] == 'tool')
-    # Approved calls pass the plugin and reach tool resolution; denied ones are rejected by the plugin.
-    assert 'Unknown tool' in results[True]['text'] and 'human_in_the_loop' in results[False]['text']
-    assert results[True]['status'] == results[False]['status'] == 'failed'
+    # Approved calls run the real shell (no git repo in the agent workspace); denied ones never reach it.
+    assert 'human_in_the_loop' not in results[True]['text'] and 'human_in_the_loop' in results[False]['text']
+    assert results[False]['status'] == 'failed'
     calls = [r['toolCalls'] for r in client.host.runs.query(agent)]
-    assert [c[0]['success'] for c in calls] == [False, False] and 'human_in_the_loop' in calls[1][0]['error']
+    assert 'human_in_the_loop' not in (calls[0][0].get('error') or '') and 'human_in_the_loop' in calls[1][0]['error']
 
 
 def test_hitl_ask_human_answer(client):
@@ -178,7 +182,7 @@ def embedding_provider(client, *models):
 
 
 def test_embedding_mount_is_used_by_knowledge_search(client, monkeypatch):
-    from axc_agent_engine.plugins.builtin.knowledge.support.retrieval import HashEmbeddingClient
+    from axc_agent_engine.plugins.general.context.knowledge.host import HashEmbeddingClient
     calls = []
 
     class Recording(HashEmbeddingClient):
@@ -218,29 +222,6 @@ def test_mixed_embedding_models_and_image_fields_rejected(client):
     assert not client.post('/api/agents/validate', json=image).json()['ok']
 
 
-def test_startup_migration_strips_image_fields(tmp_path, monkeypatch):
-    monkeypatch.setenv('AXC_SECRET_KEY', SECRET_KEY)
-    host = HostService(tmp_path, FixtureModel(), seed=True)
-    agent = host.agents_svc.items.get(GENERAL_ID)
-    agent['models']['image'] = None
-    del agent['bindings']['mcp']
-    host.agents_svc.items.put(agent)
-    host.db.put('provider', 'p', {'id': 'p', 'name': 'P', 'baseUrl': 'https://x', 'apiKeyEncrypted': '', 'enabled': True,
-                                  'models': [{'id': 'a', 'label': '', 'type': 'image', 'vision': False, 'contextWindow': None},
-                                             {'id': 'b', 'label': '', 'type': 'llm', 'vision': False, 'contextWindow': None}],
-                                  'createdAt': '', 'updatedAt': ''})
-    host.db.put('meta', 'schemaVersion', 1)
-    asyncio.run(host.close())
-    host = HostService(tmp_path, FixtureModel())
-    try:
-        agent = host.agents_svc.get(GENERAL_ID)
-        assert set(agent['models']) == {'main', 'utility', 'vision'} and agent['bindings']['mcp'] == []
-        assert [m['id'] for m in host.providers.items.get('p')['models']] == ['b']
-        assert host.providers.items.get('p')['models'][0]['inputPricePer1k'] is None
-    finally:
-        asyncio.run(host.close())
-
-
 MCP_HTTP = {'name': 'remote', 'transport': 'http', 'url': 'http://127.0.0.1:9/mcp',
             'headers': {'Authorization': 'Bearer s3cret-header', 'X-Team': 'blue-team-value'}}
 MCP_STDIO = {'name': 'local-tools', 'transport': 'stdio', 'command': 'uvx', 'args': ['mcp-server-time'],
@@ -272,9 +253,10 @@ def test_mcp_crud_masking_test_and_agent_binding(client):
     assert 'mcp:' in validation['yaml'] and 'mcp-server-time' in validation['yaml'] and 's3cret' not in validation['yaml']
     agent = client.post('/api/agents', json=body).json()
     assert 's3cret' not in client.get(f"/api/agents/{agent['id']}/export").text
-    instance = client.portal.call(client.host.agent, agent['id'])
-    plugin = next(p for p in instance._plugin_manager.plugins if p.name == 'mcp')
-    assert plugin._servers == [config, {'name': 'local-tools', 'transport': 'stdio', 'command': 'uvx',
+    # The secret-bearing servers handed to the engine as an instantiate override. / 作为实例化覆盖交给引擎的服务器。
+    client.portal.call(client.host.agent, agent['id'])
+    row = client.host.agents_svc.items.get(agent['id'])
+    assert client.host.agents_svc._mcp_servers(row, secrets=True) == [config, {'name': 'local-tools', 'transport': 'stdio', 'command': 'uvx',
                                         'args': ['mcp-server-time'], 'env': {'TOKEN': 'env-s3cret'}}]
     assert 's3cret' not in (client.host.agents_svc.runtime_dir / 'agents' / f"{agent['id']}.yaml").read_text()
     unknown = client.post('/api/agents/validate', json={**body, 'bindings': {**body['bindings'], 'mcp': ['nope']}}).json()
@@ -393,11 +375,11 @@ def test_enabled_plugin_grants_its_safe_capabilities_and_only_granted_risky_ones
                                          'builtin_tools': {'enabled': True, 'config': {}}})
     agent = client.post('/api/agents', json=body).json()
     caps = yaml.safe_load(client.get(f"/api/agents/{agent['id']}/export").text)['runtime']['allowed_capabilities']
-    assert caps == ['agent_call', 'file_read']
+    assert caps == ['agent_call', 'file_read', 'human_approval']
     granted = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'builtin_tools': ['shell']}})
     assert granted.status_code == 200, granted.text
     caps = yaml.safe_load(client.get(f"/api/agents/{agent['id']}/export").text)['runtime']['allowed_capabilities']
-    assert caps == ['agent_call', 'file_read', 'shell']
+    assert caps == ['agent_call', 'file_read', 'shell', 'human_approval']
     bad = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'collaboration': ['shell']}})
     assert bad.status_code == 400 and bad.json()['error'] == '插件 collaboration 没有声明能力：shell'
     unknown = client.put(f"/api/agents/{agent['id']}", json={**body, 'capabilityGrants': {'nope': ['x']}})

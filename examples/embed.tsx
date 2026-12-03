@@ -11,7 +11,7 @@ import {
 } from '../src/index';
 
 // The host owns entity links, permissions and in-app drawers. / 实体链接、权限与站内抽屉由宿主负责。
-export function BusinessLink({ href, children }: LinkProps) {
+function BusinessLink({ href, children }: LinkProps) {
   if (href.startsWith('raven-ref:')) return <span title="示例宿主未授予实体详情权限">{children}</span>;
   return <SafeLink href={href}>{children}</SafeLink>;
 }
@@ -66,8 +66,8 @@ export function EmbedExamples({ client }: { client: StudioClient }) {
       </p>
       <h1 style={{ fontSize: 22 }}>宿主业务页</h1>
       <p style={{ color: '#5d6b6d' }}>
-        同一个安装包：整页工坊、嵌在业务页里的专题抽屉，以及其他服务里的推演详情。SDK 样式限定在 .axc-root
-        内，不影响本页。
+        同一个安装包：整页工坊、嵌在业务页里的专题抽屉，以及其他服务里的推演详情。SDK 基于 Semi UI
+        主题变量渲染。
       </p>
       <h2 style={{ fontSize: 16, marginTop: 28 }}>专题抽屉</h2>
       <div style={s.row}>

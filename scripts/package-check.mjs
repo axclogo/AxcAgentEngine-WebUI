@@ -19,7 +19,7 @@ try {
         private: true,
         type: 'module',
         dependencies: {
-          '@axc/agent-workbench': `file:${tar}`,
+          '@axclogo/agent-workbench': `file:${tar}`,
           react: version,
           'react-dom': version,
           jsdom: '26.1.0',
@@ -33,7 +33,7 @@ try {
     copyFileSync(resolve('scripts/installed-smoke.mjs'), join(cwd, 'smoke.mjs'));
     writeFileSync(
       join(cwd, 'consumer.tsx'),
-      `import {AgentStudio, StudioProvider, Workbench, SimulationDetail, createHttpClient} from '@axc/agent-workbench';import '@axc/agent-workbench/styles.css';const client=createHttpClient({base:'/api'});export const a=<AgentStudio client={client} sections={['chat','agents']}/>;export const b=<StudioProvider client={client}><Workbench scope={{key:'local'}}/><SimulationDetail scope={{key:'local'}} taskId="1"/></StudioProvider>;`,
+      `import {AgentStudio, StudioProvider, Workbench, SimulationDetail, createHttpClient} from '@axclogo/agent-workbench';import '@axclogo/agent-workbench/styles.css';const client=createHttpClient({base:'/api'});export const a=<AgentStudio client={client} sections={['chat','agents']}/>;export const b=<StudioProvider client={client}><Workbench scope={{key:'local'}}/><SimulationDetail scope={{key:'local'}} taskId="1"/></StudioProvider>;`,
     );
     run(
       join(cwd, 'node_modules/.bin/tsc'),

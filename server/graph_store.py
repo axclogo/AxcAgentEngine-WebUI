@@ -9,7 +9,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Any
 import uuid
-from axc_agent_engine.plugins.builtin.graph.support import InMemoryGraphStore
+from axc_agent_engine.plugins.general.context.graph.host import InMemoryGraphStore
 
 
 class PersistentGraphStore(InMemoryGraphStore):
