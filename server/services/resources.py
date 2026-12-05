@@ -7,7 +7,8 @@ import json
 import logging
 from pathlib import Path
 import time
-from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, RunOptions, WorkspaceCommandExecutor, create_host,
+from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, RunOptions,
+                                   WorkspaceCommandExecutor, create_host,
                                    task_runtime_plugin)
 from axc_agent_engine.sidecar.multi_agent import MultiAgentSession, SessionMode, SessionConfig
 from axc_agent_engine.sidecar.simulation import SIMULATION_MODE_ADAPTERS, AgentPolicyAdapter, AgentProfile
@@ -114,10 +115,11 @@ class HostService:
         return create_host(
             plugin_registry=self.registry,
             runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
-            # Commands run inside {data}/workspaces; each agent's runtime.workspace is a folder there. Not an OS sandbox.
+            # Each agent runs commands in its workspace folder; this is not an OS sandbox.
             # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
             services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
-                                  audit_sink=self.tool_failures, artifact_store=self.artifacts, command_executor=WorkspaceCommandExecutor(str(workspaces))))
+                                  audit_sink=self.tool_failures, artifact_store=self.artifacts,
+                                  command_executor=WorkspaceCommandExecutor(str(workspaces))))
 
     # ---------- agents ----------
     def agent_row(self, agent_id):
@@ -187,25 +189,31 @@ class HostService:
         resumable = bool(m['runId']) and self.resumable(m['runId'])
         queued = [q for q in row['snapshot']['queue'] if q.get('mode') == 'queue' and q['status'] == 'pending']
         values = dict(send=chat and not running and not source_block, insert=chat and running and not source_block,
-            # Queue for the next turn (pending turn while running); priority = queue at the front.
-            # 排队到下一轮（运行中可用）；优先发送 = 排到队首。
-            enqueue=chat and running and not source_block, priority=chat and running and not source_block,
-            cancelRequest=chat and bool(queued), sendQueued=chat and not running and not source_block and bool(queued),
-            approvalMode=chat and not source_block,
-            summarize=chat and bool(m.get('archived')),
-            stop=status in ('running', 'paused'), resume=(chat and resumable and not source_block and status in ('cancelled', 'interrupted')) or status == 'paused',
-            # Conversations are archived first and only archived ones can be deleted. / 会话须先归档才能删除。
-            delete=status not in ('running', 'paused') and (not chat or bool(m.get('archived'))),
-            # Archiving is list management, allowed for any visible conversation that is not running.
-            # 归档属于列表管理，任何可见且未运行的会话都可以归档。
-            archive=chat and status not in ('running', 'paused'), fork=chat and not source_block and bool(m['checkpoints']),
-            upload=chat and not source_block,
-            start=not chat and status == 'idle', pause=not chat and running,
-            interview=not chat, report=not chat, edit=not chat and status == 'idle',
-            respond=any(p['status'] == 'pending' for p in row['snapshot']['prompts']),
-            editMessage=chat and not source_block and not m.get('archived') and status not in ('running', 'paused'),
-            wake=chat and not source_block and not running and any(x.get('held') for x in row['snapshot']['messages']),
-            grants=chat)
+                      # Queue for the next turn (pending turn while running); priority = queue at the front.
+                      # 排队到下一轮（运行中可用）；优先发送 = 排到队首。
+                      enqueue=chat and running and not source_block, priority=chat and running and not source_block,
+                      cancelRequest=chat and bool(queued),
+                      sendQueued=chat and not running and not source_block and bool(queued),
+                      approvalMode=chat and not source_block,
+                      summarize=chat and bool(m.get('archived')),
+                      stop=status in ('running', 'paused'),
+                      resume=(chat and resumable and not source_block and
+                              status in ('cancelled', 'interrupted')) or status == 'paused',
+                      # Conversations are archived first and only archived ones can be deleted. / 会话须先归档才能删除。
+                      delete=status not in ('running', 'paused') and (not chat or bool(m.get('archived'))),
+                      # Archiving is list management, allowed for any visible conversation that is not running.
+                      # 归档属于列表管理，任何可见且未运行的会话都可以归档。
+                      archive=chat and status not in ('running', 'paused'),
+                      fork=chat and not source_block and bool(m['checkpoints']),
+                      upload=chat and not source_block,
+                      start=not chat and status == 'idle', pause=not chat and running,
+                      interview=not chat, report=not chat, edit=not chat and status == 'idle',
+                      respond=any(p['status'] == 'pending' for p in row['snapshot']['prompts']),
+                      editMessage=chat and not source_block and not m.get('archived') and
+                                  status not in ('running', 'paused'),
+                      wake=chat and not source_block and not running and
+                           any(x.get('held') for x in row['snapshot']['messages']),
+                      grants=chat)
         return {k: values.get(k, False) for k in CAPS}
 
     def resumable(self, run):
@@ -230,7 +238,8 @@ class HostService:
 
     def catalog(self, scope):
         scoped(scope)
-        agents = [dict(id=a['id'], name=a['name'], avatar=a['avatar']) for a in self.agents_svc.items.all() if a['enabled']]
+        agents = [dict(id=a['id'], name=a['name'], avatar=a['avatar'])
+                  for a in self.agents_svc.items.all() if a['enabled']]
         return dict(agents=agents, defaultAgentId=agents[0]['id'] if agents else '', create=bool(agents),
                     createSimulation=bool(agents))
 
@@ -238,7 +247,8 @@ class HostService:
         owner_key = scoped(scope)
         out = []
         for _, row in self.db.items('resource'):
-            if row['kind'] != kind or (row['scope'] != owner_key and not (kind == 'conversation' and owner_key == 'local')):
+            if row['kind'] != kind or (row['scope'] != owner_key and not (
+                    kind == 'conversation' and owner_key == 'local')):
                 continue
             m = row['snapshot']['meta']
             if filters.get('keyword', '').lower() not in m['title'].lower():
@@ -247,7 +257,8 @@ class HostService:
                 continue
             if filters.get('status') and filters['status'] != m['status']:
                 continue
-            if kind == 'conversation' and not scope.get('shortcut') and filters.get('agentId') and filters['agentId'] != m['agentId']:
+            if kind == 'conversation' and not scope.get('shortcut') and filters.get(
+                    'agentId') and filters['agentId'] != m['agentId']:
                 continue
             out.append(self.snapshot(kind, m['id'], scope)['meta'])
         return sorted(out, key=lambda m: m.get('createdAt') or '', reverse=True)
@@ -265,12 +276,15 @@ class HostService:
         self.check_agents(definition['agents'] if definition else [agent_id])
         ident = ident or uid()
         meta = dict(id=ident, title=definition['name'] if definition else '未命名会话', status='idle', runId=None,
-            agentId=agent_id, source=(scope.get('shortcut') or {}).get('shortcut_key', ''), creator='本地用户', round=0,
-            capabilities={k: False for k in CAPS}, checkpoints=[], parentId=parent_id, createdAt=now(), archived=False)
+                    agentId=agent_id, source=(scope.get('shortcut') or {}).get('shortcut_key', ''),
+                    creator='本地用户', round=0,
+                    capabilities={k: False for k in CAPS}, checkpoints=[], parentId=parent_id,
+                    createdAt=now(), archived=False)
         meta.update(new_conversation_fields() if kind == 'conversation' else {})
         if definition:
             meta['definition'] = definition
-        row = dict(kind=kind, scope=owner, scopeObject=scope, snapshot=dict(seq=0, meta=meta, messages=[], activities=[], queue=[], prompts=[], report=None))
+        row = dict(kind=kind, scope=owner, scopeObject=scope, snapshot=dict(
+            seq=0, meta=meta, messages=[], activities=[], queue=[], prompts=[], report=None))
         self.db.put('resource', self.key(kind, ident), row)
         return self.snapshot(kind, ident, scope)['meta']
 
@@ -387,7 +401,8 @@ class HostService:
         ext = suffix(name)
         (folder / f'{att_id}{ext}').write_bytes(content)
         public = dict(id=att_id, name=name, url=f'/api/attachments/{att_id}',
-                      contentType=(content_type or 'application/octet-stream').split(';')[0].strip().lower(), size=len(content))
+                      contentType=(content_type or 'application/octet-stream').split(';')[0].strip().lower(),
+                      size=len(content))
         self.db.put('attachment', att_id, {**public, 'owner': self.key(kind, ident), 'ext': ext})
         return public
 
@@ -417,7 +432,8 @@ class HostService:
             elif ctype.startswith('text/') or ctype in TEXT_TYPES or row['ext'] in TEXT_EXTENSIONS:
                 body = data.decode('utf-8', errors='replace')
                 cut = '\n…（已截断）' if len(body) > MAX_ATTACHMENT_TEXT else ''
-                parts.append({'type': 'text', 'text': f"附件 {row['name']}：\n```\n{body[:MAX_ATTACHMENT_TEXT]}{cut}\n```"})
+                parts.append(
+                    {'type': 'text', 'text': f"附件 {row['name']}：\n```\n{body[:MAX_ATTACHMENT_TEXT]}{cut}\n```"})
             else:
                 parts.append({'type': 'text', 'text': f"[附件 {row['name']}（{ctype}，{row['size']} 字节）无法以文本读取]"})
         return parts
@@ -521,7 +537,8 @@ class HostService:
         if m['status'] == 'running':
             if attachments:
                 raise ValueError('运行中插入的消息暂不支持附件')
-            await (await self.agent(m['agentId'])).send_message(m['runId'], text, session_id=m['id'], message_id=c['requestId'])
+            await (await self.agent(m['agentId'])).send_message(m['runId'], text, session_id=m['id'],
+                                                                message_id=c['requestId'])
             self.emit(key, 'queue', dict(id=c['requestId'], order=row['snapshot']['seq'] + 1, text=text,
                                          status='accepted', runId=m['runId']))
             if m['autoWakeups']:
@@ -578,9 +595,11 @@ class HostService:
         answers = []
         for target in targets:
             agent = await self.agent(target)
-            answer = await agent.run(f"任务目标：{d['objective']}\n采访问题：{c['question']}", session_id=f"interview:{m['id']}:{target}")
+            answer = await agent.run(f"任务目标：{d['objective']}\n采访问题：{c['question']}",
+                                     session_id=f"interview:{m['id']}:{target}")
             answers.append(f'{self.display(target)}: {answer}')
-        event = self.message(key, '\n\n'.join(answers), '采访', kind='interview', ident=c['requestId'], target=c['target'], question=c['question'])
+        event = self.message(key, '\n\n'.join(answers), '采访', kind='interview',
+                             ident=c['requestId'], target=c['target'], question=c['question'])
         return {'events': [event]}
 
     @staticmethod
@@ -826,7 +845,8 @@ class HostService:
         task = text if text is not None else next(
             (x['text'] for x in reversed(row['snapshot']['messages']) if x['role'] == 'user'), '')
         record = dict(id=run, agentId=m['agentId'], conversationId=m['id'], task=task, success=False, error='',
-                      toolCalls=[], inputTokens=0, outputTokens=0, durationMs=0, model=agent_row['models']['main'] or '',
+                      toolCalls=[], inputTokens=0, outputTokens=0, durationMs=0,
+                      model=agent_row['models']['main'] or '',
                       createdAt=now())
         started = time.monotonic()
         try:
@@ -834,7 +854,8 @@ class HostService:
             if text is None:
                 stream = agent.stream_resume_run(run, options=options)
             else:
-                prompt = [LLMMessage(role='user', content=self.content_parts(text, attachments))] if attachments else text
+                prompt = [LLMMessage(role='user', content=self.content_parts(
+                    text, attachments))] if attachments else text
                 stream = agent.stream_run(prompt, session_id=m['id'], options=options)
             async with aclosing(stream):
                 async for event in stream:
@@ -1021,8 +1042,9 @@ class HostService:
             agents=agents[1:] if d['mode'] == 'supervisor' else agents,
             runtime=self.engine.tasks, contract_factory=factory,
             config=SessionConfig(mode=SessionMode(d['mode']),
-                topic=f"{d['topic']}\n目标：{d['objective']}\n{d['background']}\n{d['persona']}",
-                max_rounds=d['maxRounds'], supervisor=agents[0] if d['mode'] == 'supervisor' else None))
+                                 topic=f"{d['topic']}\n目标：{d['objective']}\n{d['background']}\n{d['persona']}",
+                                 max_rounds=d['maxRounds'],
+                                 supervisor=agents[0] if d['mode'] == 'supervisor' else None))
         async for event in session.stream():
             await self.gates[key].wait()
             typ = str(event.type)
@@ -1046,10 +1068,14 @@ class HostService:
                 await self.run_discussion(key, agents, d, task_ids)
             else:
                 adapter = SIMULATION_MODE_ADAPTERS[d['mode']]
-                profiles = [AgentProfile(name=a.name, role=d['persona'] or adapter.default_agents[i % len(adapter.default_agents)].role) for i, a in enumerate(agents)]
-                background = d['background'] + (f"\n红方目标：{d['redObjective']}\n蓝方目标：{d['blueObjective']}" if d['mode'] == 'redblue' else '')
-                scenario = adapter.build_scenario(d['topic'], d['objective'], id=m['id'], max_steps=d['maxSteps'], background=background, agents=profiles)
-                runner = adapter.build_runner({a.name: AgentPolicyAdapter(a, session_id=f"simulation:{m['id']}:{a.name}") for a in agents})
+                profiles = [AgentProfile(name=a.name, role=d['persona'] or adapter.default_agents[i %
+                                         len(adapter.default_agents)].role) for i, a in enumerate(agents)]
+                background = d['background'] + \
+                    (f"\n红方目标：{d['redObjective']}\n蓝方目标：{d['blueObjective']}" if d['mode'] == 'redblue' else '')
+                scenario = adapter.build_scenario(d['topic'], d['objective'], id=m['id'],
+                                                  max_steps=d['maxSteps'], background=background, agents=profiles)
+                runner = adapter.build_runner({a.name: AgentPolicyAdapter(
+                    a, session_id=f"simulation:{m['id']}:{a.name}") for a in agents})
                 async for event in runner.stream(scenario):
                     await self.gates[key].wait()
                     typ = str(event.type)
@@ -1138,7 +1164,8 @@ class HostService:
                 if task not in self.stopping and not task.cancelling():
                     task.cancel()
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            errors.extend(e for e in results if isinstance(e, BaseException) and not isinstance(e, asyncio.CancelledError))
+            errors.extend(e for e in results if isinstance(e, BaseException)
+                          and not isinstance(e, asyncio.CancelledError))
         # Do not release borrowed resources if engine shutdown fails. / 引擎未停止时不得释放其借用资源。
         async with self.agent_lock:
             await self.engine.close()
@@ -1246,7 +1273,8 @@ class _Reply:
     def tool_result(self, event, tool_error):
         ident = f'{self.id}:tool:{event.tool_call_id}'
         part = next((p for p in self.parts if p['id'] == ident), None) or self._part('tool', title=event.tool_name)
-        part['text'] = event.content if isinstance(event.content, str) else json.dumps(event.content, ensure_ascii=False, default=str)
+        part['text'] = event.content if isinstance(event.content, str) else json.dumps(
+            event.content, ensure_ascii=False, default=str)
         part['status'] = 'failed' if tool_error is not None else 'completed'
         part['metadata'] = deepcopy(event.metadata)
         self.emit(True)
@@ -1294,7 +1322,8 @@ def render_report(meta, messages, display):
     lines = [f"# {meta['title']}", '', f"- 目标：{d['objective']}"]
     if d.get('topic') and d['topic'] != d['objective']:
         lines.append(f"- 议题：{d['topic']}")
-    lines += [f"- 参与者：{names}", f"- 状态：{STATUS_ZH.get(meta['status'], meta['status'])}，共 {meta.get('round') or 0} 轮", '']
+    lines += [f"- 参与者：{names}",
+              f"- 状态：{STATUS_ZH.get(meta['status'], meta['status'])}，共 {meta.get('round') or 0} 轮", '']
     rounds, interviews, current = [], [], None
     for v in messages:
         if v['kind'] == 'interview':

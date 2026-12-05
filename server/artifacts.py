@@ -140,7 +140,8 @@ class PersistentArtifactStore:
         return ArtifactCollectionResult(deleted, self.get_stats())
 
     def get_stats(self):
-        count, size = self.db.execute('SELECT count(*), coalesce(sum(length(payload)),0) FROM tool_artifacts').fetchone()
+        count, size = self.db.execute(
+            'SELECT count(*), coalesce(sum(length(payload)),0) FROM tool_artifacts').fetchone()
         return ArtifactStats(count, size, None, None, None)
 
     @staticmethod

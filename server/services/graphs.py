@@ -62,7 +62,8 @@ class GraphServiceHost:
     def upsert_entity(self, ident: str, body: EntityInput) -> dict:
         store = self.store(ident)
         aliases = [a.strip() for a in body.aliases if a.strip()]
-        return public_entity(store.upsert_entity(body.name, body.type or 'concept', aliases, description=body.description))
+        return public_entity(store.upsert_entity(body.name, body.type or 'concept', aliases,
+                                                 description=body.description))
 
     def delete_entity(self, ident: str, entity_id: str) -> None:
         if not self.store(ident).delete_entity(entity_id):
@@ -126,7 +127,8 @@ class GraphServiceHost:
             if not isinstance(item, dict):
                 raise ValueError('关系必须是对象')
             relation = dict(item)
-            for camel, snake in (('relationType', 'relation_type'), ('sourceId', 'source_id'), ('targetId', 'target_id'),
+            for camel, snake in (('relationType', 'relation_type'), ('sourceId', 'source_id'), ('targetId',
+                                                                                                'target_id'),
                                  ('sourceName', 'source'), ('targetName', 'target')):
                 if camel in relation and snake not in relation:
                     relation[snake] = relation.pop(camel)

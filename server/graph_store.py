@@ -40,7 +40,8 @@ class PersistentGraphStore:
         finally:
             self._batch -= 1
 
-    def upsert_entity(self, name: str, entity_type: str = 'concept', aliases: list[str] | None = None, **metadata: Any) -> dict[str, Any]:
+    def upsert_entity(self, name: str, entity_type: str = 'concept', aliases: list[str] | None = None,
+                      **metadata: Any) -> dict[str, Any]:
         with self.batch():
             name = name.strip()
             if not name:
@@ -126,7 +127,8 @@ class PersistentGraphStore:
 
     def _entity_dict(self, ident):
         entity = deepcopy(self.entities[ident])
-        return {**entity, 'aliases': sorted(entity['aliases']), 'description': entity['metadata'].get('description', '')}
+        return {**entity, 'aliases': sorted(entity['aliases']),
+                'description': entity['metadata'].get('description', '')}
 
     def _relation_dict(self, ident):
         relation = deepcopy(self.relations[ident])

@@ -15,7 +15,8 @@ import tempfile
 from typing import Any
 from pydantic import ValidationError
 import yaml
-from axc_agent_engine.host import BUILTIN_PLUGINS, AgentModels, LocalPythonProgramExecutor, Host, PluginRegistry, create_host, task_runtime_plugin
+from axc_agent_engine.host import (BUILTIN_PLUGINS, AgentModels, LocalPythonProgramExecutor, Host, PluginRegistry,
+                                   create_host, task_runtime_plugin)
 from axc_agent_engine.plugins.general.context.graph.host import InMemoryGraphStore
 from axc_agent_engine.plugins.video.video_editing.host import VideoEditingPlugin
 from ..models import FixtureModel, VisionRouter, openai_client
@@ -120,7 +121,9 @@ class AgentService:
             raise ValueError(errors[0]['message'])
         old = self.items.get(ident) if ident else None
         stamp = now()
-        row = {**data, 'id': ident or fixed_id or uid(), 'createdAt': old['createdAt'] if old else stamp, 'updatedAt': stamp}
+        row = {**data, 'id': ident or fixed_id or uid(),
+               'createdAt': old['createdAt'] if old else stamp,
+               'updatedAt': stamp}
         return self.public(self.items.put(row))
 
     def delete(self, ident: str) -> None:
@@ -134,7 +137,8 @@ class AgentService:
         """Host-side checks the engine cannot make. / 引擎无法校验的宿主侧检查。"""
         if row['strategy'] not in self.registry.list_plugin_ids() or not is_strategy(self.registry, row['strategy']):
             return [{'path': 'strategy', 'message': f"未知推理策略：{row['strategy']}"}]
-        errors = [{'path': 'plugins', 'message': f'未知插件：{p}'} for p in sorted(set(row['plugins']) - set(self.registry.list_plugin_ids()))]
+        errors = [{'path': 'plugins', 'message': f'未知插件：{p}'}
+                  for p in sorted(set(row['plugins']) - set(self.registry.list_plugin_ids()))]
         errors += [{'path': 'bindings.mcp', 'message': f'MCP 服务不存在：{i}'} for i in row['bindings']['mcp']
                    if self.mcp.items.find(i) is None]
         if 'knowledge' in row['plugins']:
@@ -151,7 +155,8 @@ class AgentService:
             errors += [{'path': 'capabilityGrants', 'message': f'插件 {plugin} 没有声明能力：{c}'}
                        for c in caps if c not in declared]
         errors += [{'path': 'runtime.sessionGrants', 'message': f"授权目标 Agent 不存在：{g['target']}"}
-                   for g in row['runtime']['sessionGrants'] if g['target'] != '*' and self.items.find(g['target']) is None]
+                   for g in row['runtime']['sessionGrants'] if g['target'] != '*' and self.items.find(
+                       g['target']) is None]
         return errors
     # ---------- agent.yaml ----------
     def render(self, row: dict, name: str, skill_dir: Path, secrets: bool = False) -> dict:
@@ -173,7 +178,8 @@ class AgentService:
         plugins[row['strategy']] = {**settings.get(row['strategy'], {}).get('config', {}), 'enabled': True}
         bound = self._bound_skills(row)
         if bound:
-            plugins['skill'] = {**settings.get('skill', {}).get('config', {}), 'enabled': True, 'paths': [str(skill_dir)]}
+            plugins['skill'] = {**settings.get('skill', {}).get('config', {}),
+                                'enabled': True, 'paths': [str(skill_dir)]}
         mode = self.knowledge.binding_mode(row['bindings']['knowledge'])
         if mode:
             plugins['knowledge'] = {'enabled': True, 'mode': mode}
@@ -259,7 +265,8 @@ class AgentService:
                     return {'ok': False, 'errors': errors, 'yaml': text}
                 path = Path(tmp) / 'agent.yaml'
                 path.write_text(text, encoding='utf-8')
-                resource = await self.knowledge.acquire(row['bindings']['knowledge'], 'validate-' + uid(), temporary=True)
+                resource = await self.knowledge.acquire(row['bindings']['knowledge'], 'validate-' + uid(),
+                                                        temporary=True)
                 mounts = {'graph.store': InMemoryGraphStore()}
                 if resource:
                     mounts['knowledge.index'] = resource.index
@@ -267,7 +274,8 @@ class AgentService:
                     mounts['program.executor'] = self.program_executor
                 if row['runtime']['sessionOperations']:
                     mounts['sessions.service'] = self.sessions
-                await engine.load_agent_template(path).instantiate(models=AgentModels(default=FixtureModel()), mounts=mounts)
+                await engine.load_agent_template(path).instantiate(models=AgentModels(default=FixtureModel()),
+                                                                   mounts=mounts)
             except Exception as exc:
                 return {'ok': False, 'errors': [{'path': 'plugins', 'message': str(exc)}], 'yaml': text}
             finally:
@@ -281,7 +289,8 @@ class AgentService:
     def fingerprint(self, row: dict) -> str:
         related = [row,
                    [(s['id'], s['updatedAt']) for s in self._bound_skills(row)],
-                   [(k['id'], k['updatedAt'], k['enabled']) for i in row['bindings']['knowledge'] if (k := self.knowledge.items.find(i))],
+                   [(k['id'], k['updatedAt'], k['enabled'])
+                    for i in row['bindings']['knowledge'] if (k := self.knowledge.items.find(i))],
                    self.graphs.items.find(row['bindings']['graph'] or '') or {},
                    [(p['id'], p['updatedAt']) for p in self.providers.items.all()],
                    [(m['id'], m['updatedAt']) for i in row['bindings']['mcp'] if (m := self.mcp.items.find(i))]]
@@ -359,7 +368,8 @@ class AgentService:
         agents = self.runtime_dir / 'agents'
         agents.mkdir(parents=True, exist_ok=True)
         path = agents / f'{ident}.yaml'
-        path.write_text(yaml.safe_dump(self.render(row, ident, folder), allow_unicode=True, sort_keys=False), encoding='utf-8')
+        path.write_text(yaml.safe_dump(self.render(row, ident, folder),
+                        allow_unicode=True, sort_keys=False), encoding='utf-8')
         servers = self._mcp_servers(row, secrets=True)
         mounts = {'knowledge.index': resource.index} if resource else {}
         graph = self._bound_graph(row)

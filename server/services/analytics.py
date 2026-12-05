@@ -50,7 +50,8 @@ class AnalyticsService:
         ) for run in self.runs.query(agent_id, days)]
         report = DistillationReportBuilder().build(traces)
         return {'traces': report.metadata['traces'], 'rules': [_rule(r) for r in report.rules],
-                'toolPreferences': list(report.tool_preferences), 'antiPatterns': [_rule(r) for r in report.anti_patterns],
+                'toolPreferences': list(report.tool_preferences),
+                'antiPatterns': [_rule(r) for r in report.anti_patterns],
                 'skillCandidates': list(report.skill_candidates)}
 
     def prices(self) -> dict[str, ModelPrice]:
@@ -59,14 +60,17 @@ class AnalyticsService:
         for provider in self.providers.items.all():
             for m in provider['models']:
                 if m['inputPricePer1k'] is not None or m['outputPricePer1k'] is not None:
-                    out[f"{provider['id']}:{m['id']}"] = ModelPrice(m['inputPricePer1k'] or 0.0, m['outputPricePer1k'] or 0.0)
+                    out[f"{provider['id']}:{m['id']}"] = ModelPrice(
+                        m['inputPricePer1k'] or 0.0, m['outputPricePer1k'] or 0.0)
         return out
 
     def cost(self, agent_id: str | None, days: int) -> dict:
         prices = self.prices()
         runs = self.runs.query(agent_id, days)
-        samples = [CostSample(sample_id=r['id'], agent_name=r['agentId'], model=r['model'], input_tokens=r['inputTokens'],
-                              output_tokens=r['outputTokens'], duration_ms=r['durationMs'], tool_calls=len(r['toolCalls']),
+        samples = [CostSample(sample_id=r['id'], agent_name=r['agentId'], model=r['model'],
+                              input_tokens=r['inputTokens'],
+                              output_tokens=r['outputTokens'], duration_ms=r['durationMs'], tool_calls=len(
+                                  r['toolCalls']),
                               success=r['success']) for r in runs]
         report = CostReportBuilder(CostEstimator(prices)).build(samples)
         return {

@@ -15,7 +15,7 @@ import asyncio
 import json
 from axc_agent_engine.host import MessageDeliveryCode, MessageDeliveryError, NotFoundError
 from axc_agent_engine.plugins.general.coordination.sessions.host import (SessionInfo, SessionMessage, build_notice_id,
-                                                                    decide_notice_delivery, format_completion_notice)
+    decide_notice_delivery, format_completion_notice)
 
 from .common import now, uid
 from .turns import Turn
@@ -393,7 +393,7 @@ class SessionsService:
             replies = [x for x in row['snapshot']['messages'] if x['role'] == 'assistant' and x['kind'] == 'chat'
                        and x.get('runId') == run_id]
             text = format_completion_notice(title=m['title'], agent_name=self.host.display(m['agentId']), status=status,
-                                 last_reply=replies[-1]['text'] if replies else '')
+                                            last_reply=replies[-1]['text'] if replies else '')
             for caller in recipients:
                 await self.deliver(caller, self.notice_ident(session_id, run_id), text, session_id)
         self._update_run(run_id, notified=True)
@@ -442,7 +442,8 @@ class SessionsService:
                     self.host.meta(key, autoWakeups=m['autoWakeups'] + 1)
                     return action
                 else:
-                    action = decide_notice_delivery(caller_state='idle', auto_wakeups=m['autoWakeups'], max_wakeups=limit)
+                    action = decide_notice_delivery(
+                        caller_state='idle', auto_wakeups=m['autoWakeups'], max_wakeups=limit)
             if action == 'start':
                 message = dict(ident=ident, actor=NOTICE_ACTOR, kind='notice', startsRun=None, **fields)
                 await self.host.start_turn(key, text, Turn(origin='notice', message=message))

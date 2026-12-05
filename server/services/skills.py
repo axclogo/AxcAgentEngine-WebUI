@@ -40,7 +40,8 @@ def parse_skill_markdown(text: str) -> dict:
 def render_skill_markdown(skill: dict) -> str:
     meta = {'name': skill['name'], 'description': skill['description'], 'when_to_use': skill['whenToUse'],
             'trigger_keywords': skill['triggerKeywords']}
-    return '---\n' + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + '---\n\n' + skill['instructions'].strip() + '\n'
+    return '---\n' + yaml.safe_dump(meta, allow_unicode=True,
+                                    sort_keys=False) + '---\n\n' + skill['instructions'].strip() + '\n'
 
 
 def _validate(data: dict) -> SkillInput:

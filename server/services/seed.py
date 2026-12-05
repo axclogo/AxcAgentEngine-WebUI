@@ -22,7 +22,8 @@ def _agent(catalog, name, avatar, strategy, description, prompt, bindings):
     对话演示 Agent：对话插件全开、声明能力全授予；是否询问用户仍由会话审批模式决定。未预置 MCP 服务；视频模式插件不开，
     它们会让会话不可分叉。"""
     catalog = [p for p in catalog if p['name'] not in VIDEO_PLUGINS]
-    plugins = {p['name']: {'enabled': True, 'config': {}} for p in catalog if p['kind'] == 'plugin' and not p['managed']}
+    plugins = {p['name']: {'enabled': True, 'config': {}}
+               for p in catalog if p['kind'] == 'plugin' and not p['managed']}
     builtin = next(p for p in catalog if p['name'] == 'builtin_tools')
     plugins['builtin_tools']['config'] = {'load': [t['name'] for t in builtin['tools'] if t['loadable']]}
     grants = {p['name']: [c['name'] for c in p['capabilities']] for p in catalog

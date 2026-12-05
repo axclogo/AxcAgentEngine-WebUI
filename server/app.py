@@ -10,7 +10,8 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from .routers import agents, analytics, evals, graphs, knowledge, mcp, memories, plugins, providers, resources, skills, video
+from .routers import (agents, analytics, evals, graphs, knowledge, mcp, memories, plugins, providers,
+                      resources, skills, video)
 from .origins import ALLOWED_ORIGINS
 from axc_agent_engine.host import NotFoundError, StateConflictError
 from .services.common import Conflict, NotFound
@@ -71,7 +72,8 @@ def create_app(service=None):
         return await call_next(request)
 
     # Specific prefixes first; resources owns the generic /api/{kind} routes. / 资源通配路由最后注册。
-    for module in (providers, plugins, agents, skills, knowledge, graphs, evals, mcp, memories, analytics, video, resources):
+    for module in (providers, plugins, agents, skills, knowledge, graphs, evals, mcp, memories, analytics,
+                   video, resources):
         app.include_router(module.router)
     return app
 

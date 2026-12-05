@@ -106,7 +106,8 @@ class VideoProjects:
 
     def history(self, ident: str, after_revision: int, limit: int) -> list[dict]:
         self.index.get(ident)
-        return [r.model_dump(mode='json', by_alias=True) for r in self.editing.edit_history(ident, after_revision, limit)]
+        return [r.model_dump(mode='json', by_alias=True) for r in self.editing.edit_history(ident,
+                                                                                            after_revision, limit)]
 
     def edit(self, ident: str, command: dict) -> dict:
         self.index.get(ident)

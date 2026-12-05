@@ -36,7 +36,8 @@ class CommandBody(BaseModel):
     approvalMode: Literal['ask', 'auto', 'full'] | None = None
 
     def command(self):
-        required = {'send': ['requestId', 'text'], 'interview': ['requestId', 'target', 'question'], 'fork': ['checkpointId'],
+        required = {'send': ['requestId', 'text'], 'interview': ['requestId', 'target', 'question'],
+                    'fork': ['checkpointId'],
                     'cancelRequest': ['requestId'], 'respond': ['promptId'], 'editPreview': ['messageId'],
                     'editMessage': ['requestId', 'messageId', 'text'], 'revokeGrant': ['grantId'],
                     'reorderQueue': ['ids'], 'steerQueued': ['requestId'], 'editQueued': ['requestId', 'text'],
@@ -136,13 +137,16 @@ async def detail(request: Request, kind: Kind, ident: str, scope: str, events: b
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15)
                     if event['kind'] == 'meta':
-                        event = {**event, 'value': {**event['value'], 'capabilities': host.capabilities(host.get(kind, ident, owner), owner)}}
+                        event = {
+                            **event, 'value': {**event['value'],
+                                               'capabilities': host.capabilities(host.get(kind, ident, owner), owner)}}
                     yield f'data: {json.dumps(event, ensure_ascii=False)}\n\n'
                 except asyncio.TimeoutError:
                     yield ': heartbeat\n\n'
         finally:
             host.listeners[key].discard(queue)
-    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache',
+                                                                                'X-Accel-Buffering': 'no'})
 
 
 @router.post('/api/{kind}/{ident}')

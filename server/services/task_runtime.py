@@ -5,7 +5,8 @@ import asyncio
 
 from axc_agent_engine.host import (AcceptanceCheck, Constraint, FileTaskArtifactStore, RequirementRef,
                                    RequirementRevision, SQLiteTaskStore, TaskContract,
-                                   TaskQuery, TaskResources, TaskSubmission, VerificationRecord, VerifierRegistry, result_hash)
+                                   TaskQuery, TaskResources, TaskSubmission, VerificationRecord,
+                                   VerifierRegistry, result_hash)
 from axc_agent_engine.sidecar.multi_agent import SupervisorCommand
 
 SCOPE = 'local-project'
@@ -80,7 +81,8 @@ class HostTasks:
         supervisor = definition['agents'][0] if definition['mode'] == 'supervisor' else None
 
         def factory(turn):
-            schema = SupervisorCommand.model_json_schema() if turn.agent_name == supervisor else {'type': 'string', 'minLength': 1}
+            schema = SupervisorCommand.model_json_schema() if turn.agent_name == supervisor else {
+                'type': 'string', 'minLength': 1}
             key = f'{turn.session_id}-{turn.index}'
             contract = TaskContract(
                 scope_id=SCOPE, task_id=key, agent_name=turn.agent_name, objective=turn.prompt, output_schema=schema,
@@ -112,7 +114,7 @@ class HostTasks:
         for ident in sorted(owned - set(task_ids)):
             await cancel(ident)
         outcomes = await asyncio.gather(*(self.runtime.execute_task(r.contract.task_id)
-                                         for r in records if r.contract.task_id in owned), return_exceptions=True)
+                                          for r in records if r.contract.task_id in owned), return_exceptions=True)
         errors = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]
         if len(errors) == 1:
             raise errors[0]

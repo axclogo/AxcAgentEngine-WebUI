@@ -9,7 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 import httpx
 from axc_agent_engine.host import LLMConfig, LLMMessage, LLMResponse, LLMStreamChunk, LLMUsage, OpenAIClient
-MODES = dict(group_chat=2, supervisor=2, debate=2, redblue=2, discussion=1, interview=1, social=1, retrospective=1, backcast=1, sandbox=1)
+MODES = dict(group_chat=2, supervisor=2, debate=2, redblue=2, discussion=1,
+             interview=1, social=1, retrospective=1, backcast=1, sandbox=1)
 
 class TopicContext(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
@@ -28,7 +29,8 @@ class LocalScope(BaseModel):
 class Definition(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     name: str = Field(min_length=1)
-    mode: Literal['group_chat', 'supervisor', 'debate', 'redblue', 'discussion', 'interview', 'social', 'retrospective', 'backcast', 'sandbox']
+    mode: Literal['group_chat', 'supervisor', 'debate', 'redblue', 'discussion',
+                  'interview', 'social', 'retrospective', 'backcast', 'sandbox']
     objective: str = Field(min_length=1)
     topic: str = Field(min_length=1)
     background: str
@@ -60,7 +62,8 @@ class FixtureModel:
             {'step_id': 2, 'description': '核对范围', 'depends_on': []},
         ]}, ensure_ascii=False)
         if '结构化仿真场景' in str(messages):
-            text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
+            text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束',
+                              'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
         prompt = str(messages[-1]['content'])
         if purpose == 'memory.plugin':
             text = '[]'  # Memory extraction: no facts. / 记忆抽取：没有事实。
@@ -73,7 +76,8 @@ class FixtureModel:
     async def stream(self, messages, tools=None, *, context=None, **options):
         prompt = str(messages[-1]['content'])
         if '结构化仿真场景' in prompt:
-            text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
+            text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束',
+                              'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
         else:
             text = '真实引擎已执行：中文流式输出。\n\n|检查|结果|\n|---|---|\n|状态|通过|'
         if prompt.startswith('将当前任务分解为可独立验收的子任务') or any(
@@ -82,15 +86,17 @@ class FixtureModel:
             refs = [r['requirement_id'] for r in contract['requirements']]
             if prompt.startswith('将当前任务分解为可独立验收的子任务'):
                 text = json.dumps({'tasks': [{'task_id': contract['task_id'] + '-child',
-                    'idempotency_key': contract['task_id'] + '-child', 'agent_name': 'agent-general',
-                    'objective': '独立讨论发言', 'requirement_ids': refs, 'output_schema': {'type': 'string'},
-                    'checks': [{'check_id': 'format', 'verifier_id': 'discussion_format', 'requirement_ids': refs}]}]})
+                                   'idempotency_key': contract['task_id'] + '-child', 'agent_name': 'agent-general',
+                                   'objective': '独立讨论发言', 'requirement_ids': refs, 'output_schema': {'type': 'string'},
+                                   'checks': [{'check_id': 'format', 'verifier_id': 'discussion_format',
+                                               'requirement_ids': refs}]}]})
             else:
                 output = {'action': 'stop'} if contract['output_schema'].get('title') == 'SupervisorCommand' else text
                 text = json.dumps({'output': output, 'completed_requirements': refs,
                                    'unfulfilled_requirements': [], 'artifacts': []}, ensure_ascii=False)
                 yield LLMStreamChunk(tool_call_delta={'index': 0, 'id': 'submit', 'type': 'function',
-                    'function': {'name': 'submit_task_result', 'arguments': text}}, finish_reason='tool_calls')
+                                                      'function': {'name': 'submit_task_result', 'arguments': text}},
+                                     finish_reason='tool_calls')
                 yield LLMStreamChunk(usage=LLMUsage(input_tokens=len(prompt), output_tokens=len(text)))
                 return
         for i in range(0, len(text), 8):
@@ -196,7 +202,8 @@ class EmbeddingClient:
 def has_images(messages):
     for message in messages or []:
         content = message.get('content') if isinstance(message, dict) else None
-        if isinstance(content, list) and any(isinstance(p, dict) and p.get('type') in ('image_url', 'image_base64') for p in content):
+        if isinstance(content, list) and any(
+                isinstance(p, dict) and p.get('type') in ('image_url', 'image_base64') for p in content):
             return True
     return False
 class VisionRouter:

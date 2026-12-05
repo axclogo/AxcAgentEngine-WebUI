@@ -23,7 +23,8 @@ class RunLog:
 
     def usage(self, agent_id: str) -> dict:
         rows = self.query(agent_id)
-        return {'inputTokens': sum(r['inputTokens'] for r in rows), 'outputTokens': sum(r['outputTokens'] for r in rows),
+        return {'inputTokens': sum(r['inputTokens'] for r in rows),
+                'outputTokens': sum(r['outputTokens'] for r in rows),
                 'runs': len(rows)}
 
 

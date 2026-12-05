@@ -13,11 +13,13 @@ class Database:
         if path != ':memory:':
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.execute('CREATE TABLE IF NOT EXISTS records (bucket TEXT, key TEXT, value TEXT, PRIMARY KEY(bucket,key))')
+        self.db.execute(
+            'CREATE TABLE IF NOT EXISTS records (bucket TEXT, key TEXT, value TEXT, PRIMARY KEY(bucket,key))')
 
     def put(self, bucket, key, value):
         with self.db:
-            self.db.execute('INSERT OR REPLACE INTO records VALUES (?,?,?)', (bucket, key, json.dumps(value, ensure_ascii=False)))
+            self.db.execute('INSERT OR REPLACE INTO records VALUES (?,?,?)',
+                            (bucket, key, json.dumps(value, ensure_ascii=False)))
 
     def write_records(self, changes):
         """Publish related metadata atomically after index preparation. / 索引就绪后原子提交关联元数据。"""
@@ -34,7 +36,8 @@ class Database:
         return json.loads(row[0]) if row else None
 
     def items(self, bucket):
-        return [(k, json.loads(v)) for k, v in self.db.execute('SELECT key,value FROM records WHERE bucket=?', (bucket,))]
+        return [(k, json.loads(v)) for k, v in self.db.execute('SELECT key,value FROM records WHERE bucket=?',
+                                                               (bucket,))]
 
     def values(self, bucket):
         return [v for _, v in self.items(bucket)]
@@ -52,7 +55,8 @@ class Checkpoints:
         self.db.put('checkpoint', checkpoint.id, checkpoint.to_dict())
 
     async def list_checkpoints(self, run_id):
-        return sorted([Checkpoint.from_dict(v) for _, v in self.db.items('checkpoint') if v['run_id'] == run_id], key=lambda c: c.sequence)
+        return sorted([Checkpoint.from_dict(v) for _,
+                       v in self.db.items('checkpoint') if v['run_id'] == run_id], key=lambda c: c.sequence)
 
     async def find_latest_checkpoint(self, run_id):
         rows = await self.list_checkpoints(run_id)

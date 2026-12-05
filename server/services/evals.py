@@ -105,7 +105,8 @@ class EvalService:
         task = self.public(self.items.get(ident))
         results = self.results(ident)
         engine = generate_report([EvalResult(case_id=r['caseId'], input=r['input'], actual_output=r['output'],
-                                             actual_tools=list(r['tools']), score=r['score'] / 10, judge_reason=r['reason'],
+                                             actual_tools=list(r['tools']), score=r['score'] / 10,
+                                             judge_reason=r['reason'],
                                              input_tokens=r['inputTokens'], output_tokens=r['outputTokens'],
                                              duration_ms=r['durationMs'], error=r['error']) for r in results],
                                  pass_threshold=PASS_SCORE / 10)
@@ -117,8 +118,9 @@ class EvalService:
                  '| # | 输入 | 分数 | 自动判定 | 人工判定 | 备注 | 错误 |', '|---|---|---|---|---|---|---|']
         verdict = {True: '通过', False: '未通过', None: '—'}
         for i, r in enumerate(results, 1):
-            lines.append(f"| {i} | {cell(r['input'])} | {r['score']} | {verdict[r['passed']]} | {verdict[r['manualPassed']]} "
-                         f"| {cell(r['note'])} | {cell(r['error'])} |")
+            lines.append(
+                f"| {i} | {cell(r['input'])} | {r['score']} | {verdict[r['passed']]} | {verdict[r['manualPassed']]} "
+                f"| {cell(r['note'])} | {cell(r['error'])} |")
         return '\n'.join(lines) + '\n'
     def start(self, ident: str, host) -> dict:
         row = self.items.get(ident)
@@ -145,10 +147,12 @@ class EvalService:
             out = []
             for r in results:
                 score = round(max(0.0, min(1.0, float(r.score))) * 10, 2)
-                out.append({'caseId': r.case_id, 'input': r.input, 'output': r.actual_output, 'tools': list(r.actual_tools),
+                out.append({'caseId': r.case_id, 'input': r.input, 'output': r.actual_output,
+                            'tools': list(r.actual_tools),
                             'score': score, 'passed': score >= PASS_SCORE and not r.error,
                             'reason': r.judge_reason, 'durationMs': r.duration_ms, 'error': r.error,
-                            'inputTokens': r.input_tokens, 'outputTokens': r.output_tokens, 'manualPassed': None, 'note': ''})
+                            'inputTokens': r.input_tokens, 'outputTokens': r.output_tokens,
+                            'manualPassed': None, 'note': ''})
             self.db.put('eval_result', ident, out)
             avg = round(sum(r['score'] for r in out) / len(out), 2) if out else None
             self._finish(ident, status='completed', avgScore=avg, passRate=pass_rate(out))
