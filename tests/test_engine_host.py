@@ -12,6 +12,7 @@ def definition(mode):
 async def test_chat_persistence_fork_and_receipt(tmp_path):
     path = str(tmp_path/'host.db')
     host = HostService(tmp_path,FixtureModel(),db=path,seed=True)
+    await host.recover()
     try:
         m=host.create('conversation',SCOPE,GENERAL_ID)
         command=dict(type='send',mode='send',requestId='once',text='你好',attachments=[])
@@ -42,6 +43,7 @@ async def test_chat_persistence_fork_and_receipt(tmp_path):
 @pytest.mark.parametrize('mode',MODES)
 async def test_real_engine_ten_modes(mode,tmp_path):
     host=HostService(tmp_path,FixtureModel(),db=':memory:',seed=True)
+    await host.recover()
     try:
         d=Definition(**definition(mode)).model_dump()
         m=host.create('simulation',SCOPE,definition=d)
@@ -63,6 +65,7 @@ async def test_real_engine_ten_modes(mode,tmp_path):
 @pytest.mark.asyncio
 async def test_topic_scope_and_rejected_commands(tmp_path):
     host=HostService(tmp_path,FixtureModel(),db=':memory:',seed=True)
+    await host.recover()
     topic={'key':'arbitrary','shortcut':{'shortcut_key':'example.topic','context':{'topic_id':1}}}
     try:
         m=host.create('conversation',topic,GENERAL_ID)
@@ -88,6 +91,7 @@ async def test_por_live_inputs_stop_resume_and_parallel_steps(tmp_path):
                 yield chunk
     model=Paused()
     host=HostService(tmp_path,model,db=':memory:',seed=True)
+    await host.recover()
     try:
         m=host.create('conversation',SCOPE,PLANNER_ID)
         await host.command('conversation',m['id'],SCOPE,dict(type='send',mode='send',requestId='root',text='并发任务',attachments=[]))
@@ -117,6 +121,7 @@ async def test_por_live_inputs_stop_resume_and_parallel_steps(tmp_path):
 @pytest.mark.asyncio
 async def test_simulation_pause_resume_stop_and_error(tmp_path):
     host=HostService(tmp_path,FixtureModel(),db=':memory:',seed=True)
+    await host.recover()
     try:
         m=host.create('simulation',SCOPE,definition=definition('group_chat'))
         await host.command('simulation',m['id'],SCOPE,dict(type='start'))
@@ -139,6 +144,7 @@ async def test_real_engine_failures_never_become_completed(tmp_path):
             raise ValueError('流式模型拒绝')
             yield
     host=HostService(tmp_path,Broken(),db=':memory:',seed=True)
+    await host.recover()
     try:
         m=host.create('conversation',SCOPE,GENERAL_ID)
         await host.command('conversation',m['id'],SCOPE,dict(type='send',mode='send',requestId='r',text='错误路径',attachments=[]))
@@ -157,6 +163,7 @@ async def test_relative_data_dir_loads_seeded_skills(tmp_path, monkeypatch):
     """README starts the host with AXC_DATA=./data; bound skills must still load. / 相对数据目录下技能仍能加载。"""
     monkeypatch.chdir(tmp_path)
     host = HostService('data', FixtureModel(), seed=True)
+    await host.recover()
     try:
         await host.agent(GENERAL_ID)  # raised "skill plugin loaded no skills" before / 之前会报未加载到技能
         links = list((host.agents_svc.runtime_dir / 'skills' / GENERAL_ID).iterdir())

@@ -37,17 +37,11 @@ def create_app(service=None):
     app = FastAPI(title='AxcAgentEngine Workbench Host', lifespan=lifespan)
 
     @app.exception_handler(NotFoundError)
-    async def engine_not_found(request, exc):
-        return JSONResponse(status_code=404, content={'error': str(exc)})
-    @app.exception_handler(StateConflictError)
-    async def engine_conflict(request, exc):
-        # Stale revision, failed test op or reused command id: refresh state and rebuild the command.
-        # 版本过期、test 失败或命令 ID 冲突：刷新状态后重新构造命令。
-        return JSONResponse(status_code=409, content={'error': str(exc)})
     @app.exception_handler(NotFound)
     async def not_found(request, exc):
         return JSONResponse(status_code=404, content={'error': str(exc)})
 
+    @app.exception_handler(StateConflictError)
     @app.exception_handler(Conflict)
     async def conflict(request, exc):
         return JSONResponse(status_code=409, content={'error': str(exc)})

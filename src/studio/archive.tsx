@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Collapse, Empty, Space, Tag, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import { Button, Collapse, Empty, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
 import {
   IconArchive,
   IconArticle,
@@ -77,26 +77,12 @@ export function ArchiveManager({
       .command({ kind: 'conversation', scope, id: m.id }, { type })
       .then(() => {
         const restored = `已恢复「${m.title}」及其分支`;
-        // notify has no action button, so the "go to chat" toast uses Semi Toast. / notify 不支持操作按钮，改用 Semi Toast。
-        if (type === 'unarchive' && navigate) {
-          const id = Toast.success({
-            content: (
-              <Space>
-                {restored}
-                <Button
-                  size="small"
-                  theme="borderless"
-                  onClick={() => {
-                    Toast.close(id);
-                    navigate({ section: 'chat', id: m.agentId });
-                  }}
-                >
-                  去对话
-                </Button>
-              </Space>
-            ),
-          });
-        } else notify.success(type === 'unarchive' ? restored : `已删除「${m.title}」`);
+        notify.success(
+          type === 'unarchive' ? restored : `已删除「${m.title}」`,
+          type === 'unarchive' && navigate
+            ? { action: { text: '去对话', onClick: () => navigate({ section: 'chat', id: m.agentId }) } }
+            : undefined,
+        );
         if (preview?.id === m.id) setPreview(undefined);
         reload();
       })
@@ -109,13 +95,13 @@ export function ArchiveManager({
       >
         <SearchBox value={keyword} onChange={setKeyword} placeholder="搜索会话标题" />
       </PageHeader>
-      <PageBody className="axc-archive-body">
+      <PageBody>
         <LoadState loading={list.isLoading} error={list.error} />
         {list.data && groups.length === 0 && (
           <Empty
             image={<IconArchive size="extra-large" />}
             title={archived.length ? '没有匹配的会话' : '还没有归档的会话'}
-            description={!archived.length && '在对话页的会话列表里，把鼠标移到会话上点归档按钮。'}
+            description={!archived.length && '在对话页的会话列表中，选择会话的归档操作。'}
           />
         )}
         {groups.length > 0 && (
@@ -157,15 +143,13 @@ export function ArchiveManager({
           </Collapse>
         )}
       </PageBody>
-      {extracting && (
-        <SummaryExtract
-          scope={scope}
-          meta={extracting}
-          onClose={() => setExtracting(undefined)}
-          onStored={() => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] })}
-        />
-      )}
-      {reading && <SummaryView meta={reading} onClose={() => setReading(undefined)} />}
+      <SummaryExtract
+        scope={scope}
+        meta={extracting}
+        onClose={() => setExtracting(undefined)}
+        onStored={() => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] })}
+      />
+      <SummaryView meta={reading} onClose={() => setReading(undefined)} />
       {preview && (
         <ArchivePreview
           scope={scope}
@@ -341,6 +325,7 @@ function ArchivePreview({
       open
       size="large"
       title={meta.title}
+      subtitle={`只读预览 · 归档于 ${formatTime(meta.archivedAt ?? undefined)}`}
       onClose={onClose}
       footer={
         <div className="axc-archive-footer">
@@ -361,9 +346,6 @@ function ArchivePreview({
       }
     >
       <div className="axc-archive-messages">
-        <Typography.Text type="tertiary">
-          只读预览 · 归档于 {formatTime(meta.archivedAt ?? undefined)}
-        </Typography.Text>
         <LoadState loading={snap.isLoading} error={snap.error} />
         {snap.data?.messages.length === 0 && (
           <Empty image={<IconComment size="extra-large" />} title="这个会话没有消息" />
@@ -407,21 +389,30 @@ function SummaryExtract({
   onClose,
 }: {
   scope: Scope;
-  meta: Meta;
+  meta?: Meta;
   onStored: () => void;
   onClose: () => void;
 }) {
   const { client } = useStudio();
   const providers = useProviders();
-  const [model, setModel] = React.useState<string | null>(meta.summary?.model ?? null);
-  const [prompt, setPrompt] = React.useState(meta.summary?.prompt ?? DEFAULT_SUMMARY_PROMPT);
+  const [model, setModel] = React.useState<string | null>(meta?.summary?.model ?? null);
+  const [prompt, setPrompt] = React.useState(meta?.summary?.prompt ?? DEFAULT_SUMMARY_PROMPT);
   const [text, setText] = React.useState('');
   const [error, setError] = React.useState('');
   const [running, setRunning] = React.useState(false);
   const abort = React.useRef<AbortController | null>(null);
-  React.useEffect(() => () => abort.current?.abort(), []);
+  React.useEffect(() => {
+    setModel(meta?.summary?.model ?? null);
+    setPrompt(meta?.summary?.prompt ?? DEFAULT_SUMMARY_PROMPT);
+    setText('');
+    setError('');
+    setRunning(false);
+    return () => abort.current?.abort();
+  }, [meta]);
   const extract = async () => {
-    abort.current = new AbortController();
+    if (!meta) return;
+    const controller = new AbortController();
+    abort.current = controller;
     setRunning(true);
     setText('');
     setError('');
@@ -429,78 +420,91 @@ function SummaryExtract({
       await client.summarize(
         { kind: 'conversation', scope, id: meta.id },
         { model: model!, prompt },
-        (delta) => setText((t) => t + delta),
-        abort.current.signal,
+        (delta) => {
+          if (!controller.signal.aborted) setText((t) => t + delta);
+        },
+        controller.signal,
       );
-      onStored();
+      if (!controller.signal.aborted) onStored();
     } catch (e) {
-      if (!abort.current.signal.aborted) setError(errorText(e));
+      if (!controller.signal.aborted) setError(errorText(e));
     } finally {
-      setRunning(false);
+      if (!controller.signal.aborted) setRunning(false);
     }
   };
   return (
-    <Dialog visible width="large" title={`提取摘要：${meta.title}`} okText="完成" onClose={onClose}>
-      <div className="axc-archive-summary">
-        <Typography.Text type="tertiary">选择模型并确认提示词，结果会保存到这个归档会话。</Typography.Text>
-        <Combobox
-          aria-label="摘要模型"
-          value={model}
-          onChange={setModel}
-          groups={modelGroups(providers.data ?? [], 'main')}
-          placeholder="选择模型"
-          empty="没有可用的模型"
-        />
-        <TextArea aria-label="提示词" rows={7} value={prompt} onChange={setPrompt} />
-        <div className="axc-archive-footer">
-          <span className="axc-archive-spacer" />
-          <Button disabled={running} onClick={() => setPrompt(DEFAULT_SUMMARY_PROMPT)}>
-            恢复默认提示词
-          </Button>
-          <Button
-            theme="solid"
-            icon={<IconBolt />}
-            disabled={running || !model || !prompt.trim()}
-            onClick={() => void extract()}
-          >
-            {running ? '提取中…' : '提取'}
-          </Button>
+    <Dialog
+      visible={!!meta}
+      width="large"
+      title={`提取摘要：${meta?.title ?? ''}`}
+      closeOnly
+      closeText="完成"
+      onClose={onClose}
+    >
+      {meta && (
+        <div className="axc-archive-summary">
+          <Typography.Text type="tertiary">选择模型并确认提示词，结果会保存到这个归档会话。</Typography.Text>
+          <Combobox
+            aria-label="摘要模型"
+            value={model}
+            onChange={setModel}
+            groups={modelGroups(providers.data ?? [], 'main')}
+            placeholder="选择模型"
+            empty="没有可用的模型"
+          />
+          <TextArea aria-label="提示词" rows={7} value={prompt} onChange={setPrompt} />
+          <div className="axc-archive-footer">
+            <span className="axc-archive-spacer" />
+            <Button disabled={running} onClick={() => setPrompt(DEFAULT_SUMMARY_PROMPT)}>
+              恢复默认提示词
+            </Button>
+            <Button
+              theme="solid"
+              icon={<IconBolt />}
+              disabled={running || !model || !prompt.trim()}
+              onClick={() => void extract()}
+            >
+              {running ? '提取中…' : '提取'}
+            </Button>
+          </div>
+          {error && (
+            <Typography.Text type="danger" role="alert">
+              {error}
+            </Typography.Text>
+          )}
+          {(text || running) && (
+            <section aria-label="摘要结果" className="axc-archive-result">
+              <div className="axc-archive-copy">
+                <CopyButton text={text} label="复制摘要" />
+              </div>
+              <Markdown text={text} streaming={running} />
+            </section>
+          )}
         </div>
-        {error && (
-          <Typography.Text type="danger" role="alert">
-            {error}
-          </Typography.Text>
-        )}
-        {(text || running) && (
-          <section aria-label="摘要结果" className="axc-archive-result">
-            <div className="axc-archive-copy">
-              <CopyButton text={text} label="复制摘要" />
-            </div>
-            <Markdown text={text} streaming={running} />
-          </section>
-        )}
-      </div>
+      )}
     </Dialog>
   );
 }
 
 /** The stored summary of an archived conversation. / 归档会话已保存的摘要。 */
-function SummaryView({ meta, onClose }: { meta: Meta; onClose: () => void }) {
+function SummaryView({ meta, onClose }: { meta?: Meta; onClose: () => void }) {
   const providers = useProviders();
-  const summary = meta.summary!;
+  const summary = meta?.summary;
   return (
-    <Dialog visible width="large" title={`摘要：${meta.title}`} okText="关闭" onClose={onClose}>
-      <div className="axc-archive-summary">
-        <Typography.Text type="tertiary">
-          {`${modelLabel(providers.data, summary.model) ?? summary.model} · ${formatTime(summary.createdAt)}`}
-        </Typography.Text>
-        <section aria-label="摘要内容" className="axc-archive-result axc-archive-result-tall">
-          <div className="axc-archive-copy">
-            <CopyButton text={summary.text} label="复制摘要" />
-          </div>
-          <Markdown text={summary.text} />
-        </section>
-      </div>
+    <Dialog visible={!!meta} width="large" title={`摘要：${meta?.title ?? ''}`} closeOnly onClose={onClose}>
+      {summary && (
+        <div className="axc-archive-summary">
+          <Typography.Text type="tertiary">
+            {`${modelLabel(providers.data, summary.model) ?? summary.model} · ${formatTime(summary.createdAt)}`}
+          </Typography.Text>
+          <section aria-label="摘要内容" className="axc-archive-result axc-archive-result-tall">
+            <div className="axc-archive-copy">
+              <CopyButton text={summary.text} label="复制摘要" />
+            </div>
+            <Markdown text={summary.text} />
+          </section>
+        </div>
+      )}
     </Dialog>
   );
 }

@@ -88,7 +88,7 @@ it('agent editor offers the session-operations switch and wake-up limit', async 
     mcp: { list: vi.fn(async () => []) },
     validateAgent: vi.fn(async () => ({ ok: true, errors: [], yaml: '' })),
   };
-  render(<AgentEditor initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
+  render(<AgentEditor open initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '写周报' } });
   fireEvent.click(screen.getByRole('tab', { name: '运行参数' }));
   expect(screen.queryByLabelText('自动唤醒上限')).toBeNull();
@@ -150,7 +150,7 @@ it('session_access prompt shows three choices and sends the chosen scope', async
     prompts: [prompt],
   }));
   await openA(host);
-  const card = await screen.findByRole('region', { name: '会话授权' });
+  const card = await screen.findByRole('region', { name: /Agent 想.*会话「客户访谈」/ });
   expect(within(card).getByText(/读取会话「客户访谈」/)).toBeTruthy();
   for (const [name, choice] of [
     ['仅这个会话', 'session'],
@@ -258,6 +258,7 @@ it('notices render as system cards, held notices offer continue, session tools r
   expect(within(limit).getByText(/3\/3/)).toBeTruthy();
   fireEvent.click(within(limit).getByRole('button', { name: '继续' }));
   await waitFor(() => expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'wake' }));
+  expect(document.querySelectorAll('[data-part-id="t"]')).toHaveLength(1);
   const toolCard = document.querySelector('[data-session-tool="session_send"]') as HTMLElement;
   expect(within(toolCard).getByText('发消息给会话')).toBeTruthy();
   expect(within(toolCard).getByText('已接收')).toBeTruthy();
@@ -302,6 +303,9 @@ it('conversation info lists grants and revokes them', async () => {
   await openA(host);
   act(() => fireEvent.click(screen.getByRole('button', { name: '会话操作' })));
   fireEvent.click(await screen.findByRole('menuitem', { name: /会话信息/ }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).queryByRole('button', { name: '取消' })).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: '确定' })).toBeNull();
   const list = await screen.findByRole('region', { name: '会话授权' });
   expect(await within(list).findByText('会话「客户访谈」')).toBeTruthy();
   expect(within(list).getByText('Agent「情报分析助手」的全部会话')).toBeTruthy();
@@ -389,18 +393,19 @@ it('queued messages: Enter queues while running, reorder, steer, edit, cancel', 
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'steerQueued', requestId: '2' }),
   );
-  // Editing cancels the request and sends the edited text again. / 编辑会取消原请求并重新发送。
+  // Editing preserves the queued request identity. / 编辑保留排队请求的身份。
   fireEvent.click(within(queueRow('排队1')).getByRole('button', { name: '编辑' }));
   const field = document.querySelector('.axc-chat-queue-row input, .axc-chat-queue-row textarea')!;
   fireEvent.change(field, { target: { value: '排队1 改' } });
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() =>
-    expect(host.command).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ type: 'send', mode: 'enqueue', text: '排队1 改' }),
-    ),
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), {
+      type: 'editQueued',
+      requestId: '1',
+      text: '排队1 改',
+    }),
   );
-  expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '1' });
+  expect(host.command).not.toHaveBeenCalledWith(expect.anything(), { type: 'cancelRequest', requestId: '1' });
   fireEvent.click(within(queueRow('排队3')).getByRole('button', { name: '删除' }));
   fireEvent.click(await screen.findByText('确定'));
   await waitFor(() =>

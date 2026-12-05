@@ -6,6 +6,7 @@ import { DataTable, type DataColumn } from '@axclogo/uikit/table';
 import { Dialog } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
 import type { Memory } from './schema';
 import {
@@ -127,16 +128,19 @@ export function MemoryManager() {
         />
       </PageHeader>
       <PageBody>
-        <LoadState loading={q.isLoading} error={q.error} />
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && rows.length === 0 && (
           <Empty
             className="axc-memory-empty"
             title={q.data.length ? '没有匹配的记忆' : '还没有记忆'}
             description={
-              !q.data.length &&
-              (withMemory.length
-                ? `已开启记忆的 Agent：${withMemory.map((a) => a.name).join('、')}。和它们对话后，这里会出现记下的内容。引擎默认只保留 50 字以上的事实，中文对话建议在插件配置里把「最小内容长度」调小。`
-                : '还没有 Agent 开启记忆系统。')
+              !q.data.length && (
+                <Typography.Paragraph type="secondary" style={{ textAlign: 'left', margin: 0 }}>
+                  {withMemory.length
+                    ? `已开启记忆的 Agent：${withMemory.map((a) => a.name).join('、')}。和它们对话后，这里会出现记下的内容。引擎默认只保留 50 字以上的事实，中文对话建议在插件配置里把「最小内容长度」调小。`
+                    : '还没有 Agent 开启记忆系统。'}
+                </Typography.Paragraph>
+              )
             }
           />
         )}

@@ -5,6 +5,8 @@ import zh_CN from '@douyinfe/semi-ui/lib/es/locale/source/zh_CN';
 import type { StudioClient } from './client';
 import type { LinkProps } from './markdown';
 import type { Message } from './core';
+// Keep root styles with the component that uses them, including tree-shaken builds. / 根样式跟随实际使用它的组件，避免被摇树裁掉。
+import './styles.css';
 
 export type Theme = 'light' | 'dark' | 'system';
 export interface StudioConfig {

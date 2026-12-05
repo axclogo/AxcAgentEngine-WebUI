@@ -16,13 +16,16 @@ import {
 } from '@douyinfe/semi-ui';
 import { Form, Upload } from '@douyinfe/semi-ui';
 import { IconArrowLeft, IconBranch, IconDelete, IconEdit, IconPlus, IconUpload } from '@douyinfe/semi-icons';
-import { RelationGraph, type RelationGraphRecord, type RelationGraphSelection } from '@axclogo/uikit/graph';
+import { RelationGraph } from '@axclogo/uikit/graph/relation';
+import type { RelationGraphRecord, RelationGraphSelection } from '@axclogo/uikit/graph/core';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Dialog } from '@axclogo/uikit/feedback';
+import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/graph/styles.css';
 import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
+import { errorText } from '../state';
 import {
   graphInputSchema,
   entityInputSchema,
@@ -45,7 +48,7 @@ import {
   formatTime,
   matches,
 } from './page';
-import { FieldRow, validate } from './mcp';
+import { FieldRow, validate } from './form';
 import './graphs.css';
 
 const toInput = (g: Graph): GraphInput => ({
@@ -55,6 +58,13 @@ const toInput = (g: Graph): GraphInput => ({
   entityTypes: g.entityTypes,
   relationTypes: g.relationTypes,
 });
+const blankGraph: GraphInput = {
+  name: '',
+  description: '',
+  enabled: true,
+  entityTypes: ['concept', 'person', 'organization'],
+  relationTypes: ['RELATED_TO'],
+};
 
 export function GraphManager({ initialId }: { initialId?: string }) {
   const { client } = useStudio();
@@ -134,15 +144,17 @@ export function GraphManager({ initialId }: { initialId?: string }) {
         title="图谱"
         description="维护实体与关系。绑定到 Agent 后，Agent 可检索图谱，并在对话中写入新的实体和关系。"
       />
-      <PageBody className="axc-graphs-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<Graph>
             rows={rows}
             rowKey="id"
             columns={columns}
             actions={actions}
+            onActionError={(error) => notify.error(errorText(error))}
             actionOverflow={1}
+            actionColumnFixed={false}
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
@@ -155,7 +167,11 @@ export function GraphManager({ initialId }: { initialId?: string }) {
           />
         )}
       </PageBody>
-      {editing !== undefined && <GraphEditor graph={editing} onDone={() => setEditing(undefined)} />}
+      <GraphEditor
+        open={editing !== undefined}
+        graph={editing ?? null}
+        onDone={() => setEditing(undefined)}
+      />
       <Dialog
         visible={!!deleting}
         title={`删除图谱「${deleting?.name}」？`}
@@ -169,20 +185,16 @@ export function GraphManager({ initialId }: { initialId?: string }) {
   );
 }
 
-function GraphEditor({ graph, onDone }: { graph: Graph | null; onDone: () => void }) {
+function GraphEditor({ open, graph, onDone }: { open: boolean; graph: Graph | null; onDone: () => void }) {
   const { client } = useStudio();
-  const [v, setV] = React.useState<GraphInput>(() =>
-    graph
-      ? toInput(graph)
-      : {
-          name: '',
-          description: '',
-          enabled: true,
-          entityTypes: ['concept', 'person', 'organization'],
-          relationTypes: ['RELATED_TO'],
-        },
-  );
+  const [v, setV] = React.useState<GraphInput>(() => (graph ? toInput(graph) : blankGraph));
   const [errors, setErrors] = React.useState<Record<string, string>>({});
+  React.useEffect(() => {
+    if (open) {
+      setV(graph ? toInput(graph) : blankGraph);
+      setErrors({});
+    }
+  }, [open, graph]);
   const set = <K extends keyof GraphInput>(key: K, value: GraphInput[K]) =>
     setV((p) => ({ ...p, [key]: value }));
   const save = useAction(
@@ -198,7 +210,13 @@ function GraphEditor({ graph, onDone }: { graph: Graph | null; onDone: () => voi
     return r.data ? save.mutateAsync(r.data).catch(() => false) : false;
   };
   return (
-    <Dialog visible title={graph ? '编辑图谱' : '新建图谱'} okText="保存" onOk={submit} onClose={onDone}>
+    <Dialog
+      visible={open}
+      title={graph ? '编辑图谱' : '新建图谱'}
+      okText="保存"
+      onOk={submit}
+      onClose={onDone}
+    >
       <Form labelPosition="top">
         <FieldRow label="名称" htmlFor="g-name" required error={errors.name}>
           <Input id="g-name" value={v.name} onChange={(x) => set('name', x)} />
@@ -465,27 +483,34 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
           />
         )}
       </div>
-      {dialog === 'entity' && (
-        <EntityDialog
+      <EntityDialog
+        open={dialog === 'entity'}
+        graph={graph}
+        types={types}
+        entity={entityDraft}
+        onDone={(id) => (setDialog(undefined), id && setSelected(id))}
+      />
+      {data.data && (
+        <RelationDialog
+          open={dialog === 'relation'}
           graph={graph}
-          types={types}
-          entity={entityDraft}
-          onDone={(id) => (setDialog(undefined), id && setSelected(id))}
+          data={data.data}
+          from={selected}
+          onDone={() => setDialog(undefined)}
         />
-      )}
-      {dialog === 'relation' && data.data && (
-        <RelationDialog graph={graph} data={data.data} from={selected} onDone={() => setDialog(undefined)} />
       )}
     </Page>
   );
 }
 
 function EntityDialog({
+  open,
   graph,
   types,
   entity,
   onDone,
 }: {
+  open: boolean;
   graph: Graph;
   types: string[];
   entity?: GraphEntity;
@@ -504,6 +529,17 @@ function EntityDialog({
     invalidate: [keys.graphData(graph.id), keys.graphs],
   });
   const savedId = React.useRef<string>();
+  React.useEffect(() => {
+    if (open) {
+      setV(
+        entity
+          ? { name: entity.name, type: entity.type, description: entity.description, aliases: entity.aliases }
+          : { name: '', type: types[0] ?? 'concept', description: '', aliases: [] },
+      );
+      setErrors({});
+      savedId.current = undefined;
+    }
+  }, [open, entity, types]);
   const submit = () => {
     const r = validate(entityInputSchema, v);
     setErrors(r.errors);
@@ -515,7 +551,7 @@ function EntityDialog({
   };
   return (
     <Dialog
-      visible
+      visible={open}
       title={entity ? '编辑实体' : '添加实体'}
       okText="保存"
       onOk={submit}
@@ -531,6 +567,7 @@ function EntityDialog({
           </FieldRow>
           <FieldRow label="类型" htmlFor="e-type">
             <AutoComplete
+              style={{ width: '100%' }}
               id="e-type"
               data={types}
               value={v.type}
@@ -550,11 +587,13 @@ function EntityDialog({
 }
 
 function RelationDialog({
+  open,
   graph,
   data,
   from,
   onDone,
 }: {
+  open: boolean;
   graph: Graph;
   data: GraphData;
   from?: string;
@@ -579,12 +618,24 @@ function RelationDialog({
     return r.data ? save.mutateAsync(r.data).catch(() => false) : false;
   };
   const options = data.entities.map((e) => ({ value: e.id, label: `${e.name}（${e.type}）` }));
+  React.useEffect(() => {
+    if (open) {
+      setV({
+        source: from ?? '',
+        target: '',
+        relationType: graph.relationTypes[0] ?? 'RELATED_TO',
+        description: '',
+      });
+      setErrors({});
+    }
+  }, [open, from, graph]);
   return (
-    <Dialog visible title="添加关系" width="medium" okText="保存" onOk={submit} onClose={onDone}>
+    <Dialog visible={open} title="添加关系" width="medium" okText="保存" onOk={submit} onClose={onDone}>
       <Form labelPosition="top">
         <div className="axc-graphs-relation">
           <FieldRow label="起点" htmlFor="r-src" required error={errors.source}>
             <Select
+              style={{ width: '100%' }}
               id="r-src"
               placeholder="选择实体"
               filter
@@ -595,6 +646,7 @@ function RelationDialog({
           </FieldRow>
           <FieldRow label="关系" htmlFor="r-type" required error={errors.relationType}>
             <AutoComplete
+              style={{ width: '100%' }}
               id="r-type"
               data={graph.relationTypes}
               value={v.relationType}
@@ -603,6 +655,7 @@ function RelationDialog({
           </FieldRow>
           <FieldRow label="终点" htmlFor="r-dst" required error={errors.target}>
             <Select
+              style={{ width: '100%' }}
               id="r-dst"
               placeholder="选择实体"
               filter

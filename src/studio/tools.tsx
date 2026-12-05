@@ -5,6 +5,8 @@ import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
 import { Drawer } from '@axclogo/uikit/drawer';
 import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import type { PluginField, PluginInfo } from './schema';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, matches } from './page';
 import { usePlugins } from './agents';
@@ -39,8 +41,8 @@ export function ToolCatalog() {
       >
         <SearchBox value={keyword} onChange={setKeyword} placeholder="搜索插件" />
       </PageHeader>
-      <PageBody className="axc-tools-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && rows.length === 0 && <Empty title="没有匹配的插件" />}
         <div className="axc-tools-groups">
           {groups

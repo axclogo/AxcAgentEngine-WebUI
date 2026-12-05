@@ -1,10 +1,8 @@
-.axc-agents-body {
-  padding: 16px;
-}
 .axc-agents-name {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   max-width: 420px;
   padding: 0;
   border: 0;
@@ -13,6 +11,8 @@
   cursor: pointer;
 }
 .axc-agents-name-text {
+  flex: 1;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -47,6 +47,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  flex-wrap: wrap;
 }
 .axc-agents-grow {
   flex: 1;
@@ -54,6 +55,7 @@
 }
 .axc-agents-form {
   margin-top: 8px;
+  container-type: inline-size;
 }
 .axc-agents-identity {
   display: grid;
@@ -69,14 +71,31 @@
   gap: 4px;
   padding: 8px;
 }
-.axc-agents-avatars .semi-dropdown-item {
-  justify-content: center;
-  font-size: 18px;
-}
 .axc-agents-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
+}
+.axc-agents-grid > * {
+  min-width: 0;
+}
+.axc-agents-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.axc-agents-section {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.axc-agents-section > legend {
+  padding: 0;
+  margin-bottom: 16px;
+  color: var(--semi-color-text-0);
+  font-size: 16px;
+  font-weight: 600;
 }
 .axc-agents-span {
   grid-column: 1 / -1;
@@ -104,17 +123,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
-  padding: 12px;
-  border: 1px solid var(--semi-color-border);
-  border-radius: var(--semi-border-radius-medium);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--semi-color-border);
 }
 .axc-agents-setting-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
 }
-.axc-agents-number {
-  width: 96px;
+.axc-agents-setting-control {
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
 }
 .axc-agents-box {
@@ -124,6 +145,7 @@
   padding: 12px;
   border: 1px solid var(--semi-color-border);
   border-radius: var(--semi-border-radius-medium);
+  margin-top: 16px;
 }
 .axc-agents-grants,
 .axc-agents-caps,
@@ -163,17 +185,14 @@
   line-height: 1.6;
 }
 .axc-agents-plugin {
-  border: 1px solid var(--semi-color-border);
-  border-radius: var(--semi-border-radius-medium);
-}
-.axc-agents-plugin.is-on {
-  border-color: var(--semi-color-primary);
+  border-bottom: 1px solid var(--semi-color-border);
 }
 .axc-agents-plugin-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 12px 0;
+  flex-wrap: wrap;
 }
 .axc-agents-plugin-toggle {
   display: flex;
@@ -195,6 +214,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.axc-agents-plugin-count {
+  white-space: nowrap;
 }
 .axc-agents-chevron {
   flex-shrink: 0;
@@ -216,4 +240,40 @@
 .axc-agents-plugin-config {
   padding: 16px;
   border-top: 1px solid var(--semi-color-border);
+}
+
+@container (max-width: 540px) {
+  .axc-agents-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .axc-agents-plugin-count {
+    width: 100%;
+    order: 1;
+    padding-left: 24px;
+  }
+  .axc-agents-grants > li,
+  .axc-agents-caps > li {
+    flex-wrap: wrap;
+  }
+  .axc-agents-grants .axc-agents-grow {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .axc-agents-setting {
+    flex-wrap: wrap;
+  }
+  .axc-agents-setting-text {
+    flex-basis: 180px;
+  }
+  .axc-agents-footer > button:first-child {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .axc-agents-chevron {
+    transition: none;
+  }
 }

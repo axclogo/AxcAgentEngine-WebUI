@@ -1,6 +1,3 @@
-.axc-skills-body {
-  padding: 16px;
-}
 .axc-skills-link {
   display: flex;
   flex-direction: column;
@@ -11,7 +8,7 @@
   background: none;
   text-align: left;
 }
-.axc-skills-link:hover .semi-typography-strong {
+.axc-skills-link:hover {
   text-decoration: underline;
 }
 .axc-skills-sub {

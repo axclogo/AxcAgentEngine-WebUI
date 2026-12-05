@@ -33,3 +33,7 @@ window.matchMedia = vi
 // The Semi UI entry loads lottie-web, which draws on a 2D canvas at import time; jsdom has no canvas.
 // Semi UI 入口会加载 lottie-web，导入时即调用 2D canvas；jsdom 没有 canvas 实现。
 HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ fillRect: vi.fn() })) as never;
+
+// CodeMirror measures text ranges; jsdom has no layout engine. / CodeMirror 需测量文本范围，jsdom 不计算布局。
+Range.prototype.getClientRects = vi.fn(() => [] as unknown as DOMRectList);
+Range.prototype.getBoundingClientRect = vi.fn(() => new DOMRect());

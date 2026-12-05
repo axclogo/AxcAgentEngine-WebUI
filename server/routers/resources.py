@@ -18,7 +18,7 @@ class CommandBody(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     type: Literal['send', 'stop', 'resume', 'fork', 'delete', 'archive', 'unarchive', 'start', 'pause', 'interview',
                   'generateReport', 'cancelRequest', 'respond', 'editPreview', 'editMessage', 'wake', 'listGrants',
-                  'revokeGrant', 'reorderQueue', 'steerQueued', 'sendQueued', 'setApprovalMode']
+                  'revokeGrant', 'reorderQueue', 'steerQueued', 'sendQueued', 'editQueued', 'setApprovalMode']
     requestId: str | None = None
     text: str | None = None
     attachments: list[dict] = Field(default_factory=list)
@@ -39,7 +39,8 @@ class CommandBody(BaseModel):
         required = {'send': ['requestId', 'text'], 'interview': ['requestId', 'target', 'question'], 'fork': ['checkpointId'],
                     'cancelRequest': ['requestId'], 'respond': ['promptId'], 'editPreview': ['messageId'],
                     'editMessage': ['requestId', 'messageId', 'text'], 'revokeGrant': ['grantId'],
-                    'reorderQueue': ['ids'], 'steerQueued': ['requestId'], 'setApprovalMode': ['approvalMode']}
+                    'reorderQueue': ['ids'], 'steerQueued': ['requestId'], 'editQueued': ['requestId', 'text'],
+                    'setApprovalMode': ['approvalMode']}
         value = self.model_dump(exclude_none=True)
         for key in required.get(self.type, []):
             if not value.get(key):

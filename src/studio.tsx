@@ -1,13 +1,11 @@
 import * as React from 'react';
-import { Empty, Tooltip, Typography } from '@douyinfe/semi-ui';
+import { Button, Empty, Nav, Tooltip, Typography } from '@douyinfe/semi-ui';
 import {
   IconArchive,
   IconBookOpenStroked,
   IconCheckList,
   IconComment,
   IconCommentStroked,
-  IconDoubleChevronLeft,
-  IconDoubleChevronRight,
   IconHistogram,
   IconMoon,
   IconPuzzle,
@@ -45,28 +43,27 @@ const SECTIONS: {
   id: SectionId;
   label: string;
   icon: typeof IconComment;
-  group: string;
 }[] = [
-  { id: 'chat', label: '对话', icon: IconComment, group: '工作' },
-  { id: 'video', label: '视频', icon: IconVideo, group: '工作' },
-  { id: 'code', label: '代码', icon: IconCode, group: '工作' },
-  { id: 'game', label: '游戏', icon: IconPlayCircle, group: '工作' },
-  { id: 'simulation', label: '推演', icon: IconCommentStroked, group: '工作' },
-  { id: 'archive', label: '归档', icon: IconArchive, group: '工作' },
-  { id: 'evals', label: '评估', icon: IconCheckList, group: '工作' },
-  { id: 'analytics', label: '分析', icon: IconHistogram, group: '工作' },
-  { id: 'agents', label: 'Agent', icon: IconUser, group: '配置' },
-  { id: 'models', label: '模型', icon: IconSetting, group: '配置' },
-  { id: 'skills', label: 'Skills', icon: IconStar, group: '资源' },
-  { id: 'knowledge', label: '知识库', icon: IconBookOpenStroked, group: '资源' },
-  { id: 'graphs', label: '图谱', icon: IconShareStroked, group: '资源' },
-  { id: 'mcp', label: 'MCP 服务', icon: IconServer, group: '资源' },
-  { id: 'memory', label: '记忆', icon: IconBulb, group: '资源' },
-  { id: 'tools', label: '工具目录', icon: IconPuzzle, group: '资源' },
+  { id: 'chat', label: '对话', icon: IconComment },
+  { id: 'video', label: '视频', icon: IconVideo },
+  { id: 'code', label: '代码', icon: IconCode },
+  { id: 'game', label: '游戏', icon: IconPlayCircle },
+  { id: 'simulation', label: '推演', icon: IconCommentStroked },
+  { id: 'archive', label: '归档', icon: IconArchive },
+  { id: 'evals', label: '评估', icon: IconCheckList },
+  { id: 'analytics', label: '分析', icon: IconHistogram },
+  { id: 'agents', label: 'Agent', icon: IconUser },
+  { id: 'models', label: '模型', icon: IconSetting },
+  { id: 'skills', label: 'Skills', icon: IconStar },
+  { id: 'knowledge', label: '知识库', icon: IconBookOpenStroked },
+  { id: 'graphs', label: '图谱', icon: IconShareStroked },
+  { id: 'mcp', label: 'MCP 服务', icon: IconServer },
+  { id: 'memory', label: '记忆', icon: IconBulb },
+  { id: 'tools', label: '工具目录', icon: IconPuzzle },
 ];
 
 export interface AgentStudioProps extends Omit<StudioProviderProps, 'children'> {
-  /** Sections to show, in this order. Default: all. / 要展示的分区，默认全部。 */
+  /** Sections to show, in this order. Defaults to implemented sections. / 按指定顺序显示，默认只展示已接入分区。 */
   sections?: SectionId[];
   /** Controlled section; omit for internal state. */
   section?: SectionId;
@@ -85,24 +82,17 @@ export interface AgentStudioProps extends Omit<StudioProviderProps, 'children'> 
  * 完整的 Agent 工坊；每个分区也单独导出，宿主可自行组合。
  */
 export function AgentStudio({
-  sections = SECTIONS.map((s) => s.id),
+  sections = SECTIONS.filter((s) => !(s.id in PENDING)).map((s) => s.id),
   section,
   onSectionChange,
   scope = { key: 'local' },
-  brand = (
-    <>
-      <Typography.Text strong className="axc-shell-brand-mark">
-        AXC
-      </Typography.Text>
-      <Typography.Text type="tertiary">Agent Studio</Typography.Text>
-    </>
-  ),
+  brand = 'Agent Studio',
   onThemeChange,
   ...provider
 }: AgentStudioProps) {
   const [inner, setInner] = React.useState<NavTarget>({ section: section ?? sections[0] });
   const current = section ? { ...inner, section } : inner;
-  const [collapsed, setCollapsed] = React.useState(false);
+
   const navigate = React.useCallback(
     (t: NavTarget) => {
       setInner({ ...t, key: Date.now() } as NavTarget);
@@ -110,8 +100,12 @@ export function AgentStudio({
     },
     [onSectionChange],
   );
-  const visible = SECTIONS.filter((s) => sections.includes(s.id));
-  const groups = [...new Set(visible.map((s) => s.group))];
+  const visible = sections.map((id) => SECTIONS.find((s) => s.id === id)!);
+  const navItems = visible.map(({ id, label, icon: Icon }) => ({
+    itemKey: id,
+    text: label,
+    icon: <Icon aria-hidden />,
+  }));
   const dark = provider.theme === 'dark';
   const page = (() => {
     const k = (current as NavTarget & { key?: number }).key;
@@ -158,69 +152,41 @@ export function AgentStudio({
   return (
     <StudioProvider {...provider}>
       <NavContext.Provider value={navigate}>
-        <div className={collapsed ? 'axc-shell axc-shell-collapsed' : 'axc-shell'}>
+        <div className="axc-shell">
           <nav aria-label="工坊导航" className="axc-shell-nav">
-            <div className="axc-shell-brand">{brand}</div>
-            <ul className="axc-shell-list">
-              {groups.map((g, gi) => (
-                <React.Fragment key={g}>
-                  {gi > 0 && <li aria-hidden className="axc-shell-divider" />}
-                  {visible
-                    .filter((s) => s.group === g)
-                    .map((s) => {
-                      const Icon = s.icon;
-                      const active = current.section === s.id;
-                      const button = (
-                        <button
-                          type="button"
-                          aria-current={active ? 'page' : undefined}
-                          onClick={() => navigate({ section: s.id })}
-                          className={active ? 'axc-shell-item axc-shell-item-active' : 'axc-shell-item'}
-                        >
-                          <Icon className="axc-shell-icon" />
-                          <span className="axc-shell-label">{s.label}</span>
-                        </button>
-                      );
-                      return (
-                        <li key={s.id}>
-                          {collapsed ? (
-                            <Tooltip content={s.label} position="right">
-                              {button}
-                            </Tooltip>
-                          ) : (
-                            button
-                          )}
-                        </li>
-                      );
-                    })}
-                </React.Fragment>
-              ))}
-            </ul>
-            <div className="axc-shell-footer">
+            <Nav
+              className="axc-shell-navigation"
+              defaultIsCollapsed
+              selectedKeys={[current.section]}
+              items={navItems}
+              onSelect={({ itemKey }) => navigate({ section: itemKey as SectionId })}
+              header={{
+                logo: (
+                  <Typography.Text strong className="axc-shell-brand-mark">
+                    AXC
+                  </Typography.Text>
+                ),
+                text: brand,
+              }}
+            >
               {onThemeChange && (
-                <button
-                  type="button"
-                  onClick={() => onThemeChange(dark ? 'light' : 'dark')}
-                  className="axc-shell-item"
-                >
-                  {dark ? <IconSun className="axc-shell-icon" /> : <IconMoon className="axc-shell-icon" />}
-                  <span className="axc-shell-label">{dark ? '浅色' : '深色'}</span>
-                </button>
+                <Nav.Footer>
+                  <Tooltip content={dark ? '浅色' : '深色'} position="right">
+                    <Button
+                      aria-label={dark ? '浅色' : '深色'}
+                      theme="borderless"
+                      type="tertiary"
+                      icon={dark ? <IconSun /> : <IconMoon />}
+                      onClick={() => onThemeChange(dark ? 'light' : 'dark')}
+                    />
+                  </Tooltip>
+                </Nav.Footer>
               )}
-              <button
-                type="button"
-                aria-label={collapsed ? '展开导航' : '收起导航'}
-                onClick={() => setCollapsed((v) => !v)}
-                className="axc-shell-item axc-shell-toggle"
-              >
-                {collapsed ? (
-                  <IconDoubleChevronRight className="axc-shell-icon" />
-                ) : (
-                  <IconDoubleChevronLeft className="axc-shell-icon" />
-                )}
-                {!collapsed && <span>收起</span>}
-              </button>
-            </div>
+              <Nav.Footer
+                collapseButton
+                collapseText={(collapsed) => (collapsed ? '展开导航' : '收起导航')}
+              />
+            </Nav>
           </nav>
           <div className="axc-shell-main">{page}</div>
         </div>

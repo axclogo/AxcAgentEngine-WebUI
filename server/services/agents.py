@@ -17,11 +17,10 @@ from pydantic import ValidationError
 import yaml
 from axc_agent_engine.host import BUILTIN_PLUGINS, AgentModels, LocalPythonProgramExecutor, Host, PluginRegistry, create_host, task_runtime_plugin
 from axc_agent_engine.plugins.general.context.graph.host import InMemoryGraphStore
-from axc_agent_engine.plugins.general.context.knowledge.host import HashEmbeddingClient
 from axc_agent_engine.plugins.video.video_editing.host import VideoEditingPlugin
-from ..models import EmbeddingClient, FixtureModel, VisionRouter, openai_client
+from ..models import FixtureModel, VisionRouter, openai_client
 from ..schemas import AgentInput
-from .common import Collection, now, uid
+from .common import Collection, NotFound, now, uid
 
 # Plugins enabled and configured by bindings or runtime switches, hidden from the plugin list.
 # 由资源绑定或运行开关托管的插件，不出现在插件列表。
@@ -64,7 +63,7 @@ def plugin_catalog(registry: PluginRegistry) -> list[dict]:
             'kind': 'strategy' if is_strategy(registry, name) else 'plugin',
             'managed': name in MANAGED,
             'fields': [_field(f) for f in schema.fields],
-            # Engine declarations (3.4.0): tools, capabilities and the full prerequisite list.
+            # Public engine declarations: tools, capabilities and the full prerequisite list.
             # 引擎声明：工具、能力与完整前置插件列表。
             'tools': [{'name': t.name, 'displayName': t.display_name, 'capability': t.capability,
                        'riskLevel': t.risk_level, 'loadable': t.loadable} for t in declared.tools],
@@ -93,6 +92,8 @@ class AgentService:
         self.program_executor = LocalPythonProgramExecutor()
         self.sessions = None  # Set by the host; mounted as sessions.service. / 由宿主设置，挂载为 sessions.service。
         self.cache: dict[str, tuple[str, Any, list]] = {}
+        self.owned_clients = []
+        self.validation_hosts = []
 
     # ---------- CRUD ----------
     def model_status(self, row: dict) -> str:
@@ -136,9 +137,12 @@ class AgentService:
         errors = [{'path': 'plugins', 'message': f'未知插件：{p}'} for p in sorted(set(row['plugins']) - set(self.registry.list_plugin_ids()))]
         errors += [{'path': 'bindings.mcp', 'message': f'MCP 服务不存在：{i}'} for i in row['bindings']['mcp']
                    if self.mcp.items.find(i) is None]
-        # The knowledge plugin mounts one embedding client per agent. / 知识库插件每个 Agent 只挂载一个向量模型。
-        if len(self.knowledge.embedding_models(row['bindings']['knowledge'])) > 1:
-            errors.append({'path': 'bindings.knowledge', 'message': '绑定的知识库必须使用同一个向量模型（或都不使用）'})
+        if 'knowledge' in row['plugins']:
+            errors.append({'path': 'plugins.knowledge', 'message': '知识库模式与后端只通过知识库绑定配置'})
+        try:
+            self.knowledge.binding_mode(row['bindings']['knowledge'])
+        except (ValueError, NotFound) as exc:
+            errors.append({'path': 'bindings.knowledge', 'message': str(exc)})
         for plugin, caps in row['capabilityGrants'].items():
             if plugin not in self.registry.list_plugin_ids() and not caps:
                 errors.append({'path': 'capabilityGrants', 'message': f'未知插件：{plugin}'})
@@ -170,9 +174,9 @@ class AgentService:
         bound = self._bound_skills(row)
         if bound:
             plugins['skill'] = {**settings.get('skill', {}).get('config', {}), 'enabled': True, 'paths': [str(skill_dir)]}
-        sources = self.knowledge.sources(row['bindings']['knowledge'])
-        if sources:
-            plugins['knowledge'] = {**settings.get('knowledge', {}).get('config', {}), 'enabled': True, 'sources': []}
+        mode = self.knowledge.binding_mode(row['bindings']['knowledge'])
+        if mode:
+            plugins['knowledge'] = {'enabled': True, 'mode': mode}
         if self._bound_graph(row):
             plugins['graph'] = {**settings.get('graph', {}).get('config', {}), 'enabled': True, 'sources': []}
         # Approval is always on: every moderate or riskier call is raised, and the conversation's approval mode
@@ -226,23 +230,6 @@ class AgentService:
             except OSError:
                 shutil.copytree(target, folder / skill['id'])
 
-    def knowledge_mount(self, row):
-        """Mount authorized documents outside agent workspaces. / 显式挂载工作区之外的已授权知识文档。"""
-        from axc_agent_engine.plugins.general.context.knowledge.host import LocalFileIngestionPipeline, SemanticChunker
-        sources = self.knowledge.sources(row['bindings']['knowledge'])
-        if not sources:
-            return {}
-        config = row['plugins'].get('knowledge', {}).get('config', {})
-        chunker = SemanticChunker(max_chunk_size=config.get('chunk_size', 512),
-                                 chunk_overlap=config.get('chunk_overlap', 50))
-        result = LocalFileIngestionPipeline(chunker=chunker, workspace=str(self.data),
-                    namespace=config.get('namespace', ''), default_metadata=config.get('metadata', {})).ingest(sources)
-        if result.errors:
-            raise ValueError('; '.join(result.errors))
-        if not result.documents:
-            raise ValueError('绑定知识库没有可读取的文档')
-        return {'knowledge.documents': list(result.documents)}
-
     def yaml_text(self, row: dict) -> str:
         config = self.render(row, row['name'], self.runtime_dir / 'skills' / row['id'])
         return yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
@@ -254,6 +241,8 @@ class AgentService:
             return {'ok': False, 'errors': _errors(exc), 'yaml': ''}
         row = {**body.dump(), 'id': 'validate'}
         errors = self.definition_errors(row)
+        if errors:
+            return {'ok': False, 'errors': errors, 'yaml': ''}
         with tempfile.TemporaryDirectory() as tmp:
             skill_dir = Path(tmp) / 'skills'
             self.link_skills(row, skill_dir)
@@ -261,21 +250,31 @@ class AgentService:
             text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
             engine = create_host(plugin_registry=self.registry,
                                  runtime_plugins=(task_runtime_plugin(self.task_resources),))
-            errors += [{'path': '.'.join(map(str, issue.path)), 'message': issue.message}
-                       for issue in engine.validate_agent_config(config)]
-            if errors:
-                return {'ok': False, 'errors': errors, 'yaml': text}
-            path = Path(tmp) / 'agent.yaml'
-            path.write_text(yaml.safe_dump({**config, 'name': 'validate'}, allow_unicode=True), encoding='utf-8')
+            self.validation_hosts.append(engine)
+            resource = None
             try:
-                mounts = {'graph.store': InMemoryGraphStore(), **self.knowledge_mount(row)}
-                if self.knowledge.embedding_models(row['bindings']['knowledge']) - {None}:
-                    mounts['knowledge.embedding'] = HashEmbeddingClient()
+                errors = [{'path': '.'.join(map(str, issue.path)), 'message': issue.message}
+                          for issue in engine.validate_agent_config(config)]
+                if errors:
+                    return {'ok': False, 'errors': errors, 'yaml': text}
+                path = Path(tmp) / 'agent.yaml'
+                path.write_text(text, encoding='utf-8')
+                resource = await self.knowledge.acquire(row['bindings']['knowledge'], 'validate-' + uid(), temporary=True)
+                mounts = {'graph.store': InMemoryGraphStore()}
+                if resource:
+                    mounts['knowledge.index'] = resource.index
+                if needs_program_executor(self.registry, row['strategy']):
+                    mounts['program.executor'] = self.program_executor
+                if row['runtime']['sessionOperations']:
+                    mounts['sessions.service'] = self.sessions
                 await engine.load_agent_template(path).instantiate(models=AgentModels(default=FixtureModel()), mounts=mounts)
-            except Exception as exc:  # Engine plugin init errors carry the reason. / 插件初始化错误。
+            except Exception as exc:
                 return {'ok': False, 'errors': [{'path': 'plugins', 'message': str(exc)}], 'yaml': text}
             finally:
                 await engine.close()
+                self.validation_hosts.remove(engine)
+                if resource:
+                    await resource.close()
         return {'ok': True, 'errors': [], 'yaml': text}
 
     # ---------- runtime ----------
@@ -300,6 +299,7 @@ class AgentService:
             provider, entry, key = resolved
             value = openai_client(provider['baseUrl'], key, entry['id'], row['runtime']['thinking'])
             clients.append(value)
+            self.owned_clients.append(value)
             return value
         default = client(main)
         vision = self.providers.resolve(row['models']['vision'])
@@ -308,21 +308,6 @@ class AgentService:
         utility = self.providers.resolve(row['models']['utility'])
         utility = client(utility) if utility and utility[1]['type'] == 'llm' else None
         return AgentModels(default=default, utility=utility), clients
-    def _embedding(self, row: dict, override, clients: list):
-        """``knowledge.embedding`` mount: engine hash embedding in fixture mode. / 向量模型挂载。"""
-        refs = self.knowledge.embedding_models(row['bindings']['knowledge']) - {None}
-        if not refs:
-            return None
-        if override is not None:
-            return HashEmbeddingClient()
-        resolved = self.providers.resolve(next(iter(refs)))
-        if not resolved or resolved[1]['type'] != 'embedding':
-            raise ValueError('知识库的向量模型不可用')
-        provider, entry, key = resolved
-        client = EmbeddingClient(provider['baseUrl'], key, entry['id'])
-        clients.append(client)
-        return client
-
     def judge_model(self, ident: str, override):
         """Utility model, else main; None in fixture mode. / 裁判模型。"""
         if override is not None:
@@ -341,22 +326,43 @@ class AgentService:
         cached = self.cache.get(ident)
         if cached and (cached[0] == version or busy):
             return cached[1]
-        if cached:
-            await self.unload(engine, ident)
-        models, clients = self._models(row, override)
-        # Each agent owns a persistent working directory; never use the host repository as its command cwd.
-        # 每个 Agent 使用独立持久工作目录，命令工作目录不指向宿主仓库。
+        errors = self.definition_errors(row)
+        if errors:
+            raise ValueError(errors[0]['message'])
+        # Prepare the new index before releasing a working Agent. / 新索引准备成功后才卸载有效 Agent。
+        resource = await self.knowledge.acquire(row['bindings']['knowledge'], 'agent-' + ident)
+        clients = [resource] if resource else []
+        self.owned_clients.extend(clients)
+        try:
+            models, model_clients = self._models(row, override)
+            clients.extend(model_clients)
+            path, mounts, overrides = self._assembly(row, resource)
+            if cached:
+                await self.unload(engine, ident)
+        except BaseException as error:
+            try:
+                await self.close_clients(clients)
+            except BaseException as cleanup:
+                raise BaseExceptionGroup('Agent 准备及资源清理失败', [error, cleanup]) from None
+            raise
+        # Failed plugin rollback may retain borrowers; keep their clients until Host.close succeeds.
+        # 插件回滚失败可能保留使用者；宿主关闭成功后才释放这些客户端。
+        agent = await engine.load_agent_template(path).instantiate(models=models, mounts=mounts, overrides=overrides)
+        self.cache[ident] = (version, agent, clients)
+        return agent
+
+    def _assembly(self, row, resource):
+        ident = row['id']
         (self.data / 'workspaces' / ident).mkdir(parents=True, exist_ok=True)
         folder = self.runtime_dir / 'skills' / ident
         self.link_skills(row, folder)
         agents = self.runtime_dir / 'agents'
         agents.mkdir(parents=True, exist_ok=True)
         path = agents / f'{ident}.yaml'
-        # agent.yaml on disk keeps MCP secrets masked; real values go in as overrides. / 磁盘上的 YAML 不含 MCP 密钥。
         path.write_text(yaml.safe_dump(self.render(row, ident, folder), allow_unicode=True, sort_keys=False), encoding='utf-8')
         servers = self._mcp_servers(row, secrets=True)
+        mounts = {'knowledge.index': resource.index} if resource else {}
         graph = self._bound_graph(row)
-        mounts = self.knowledge_mount(row)
         if graph:
             mounts['graph.store'] = self.graphs.store(graph)
         if row['runtime']['sessionOperations']:
@@ -364,24 +370,33 @@ class AgentService:
                 raise ValueError('宿主未提供会话服务，不能启用会话操作')
             mounts['sessions.service'] = self.sessions
         if needs_program_executor(self.registry, row['strategy']):
-            # Local Python process, no filesystem or network isolation, like the shell tool. / 本地进程，不隔离。
             mounts['program.executor'] = self.program_executor
-        try:
-            embedding = self._embedding(row, override, clients)
-            if embedding is not None:
-                mounts['knowledge.embedding'] = embedding
-            agent = await engine.load_agent_template(path).instantiate(
-                models=models, mounts=mounts, overrides={'plugins.mcp.servers': servers} if servers else None)
-        except Exception:
-            for c in clients:
-                await c.close()
-            raise
-        self.cache[ident] = (version, agent, clients)
-        return agent
+        return path, mounts, {'plugins.mcp.servers': servers} if servers else None
+
+    async def close_validation_hosts(self):
+        """Keep failed validation consumers until their cleanup succeeds. / 校验消费者清理失败时保留所有权。"""
+        for engine in list(self.validation_hosts):
+            await engine.close()
+            self.validation_hosts.remove(engine)
+
+    async def close_clients(self, clients):
+        errors = []
+        for client in list(clients):
+            try:
+                await client.close()
+            except BaseException as exc:
+                errors.append(exc)
+            else:
+                clients.remove(client)
+                if client in self.owned_clients:
+                    self.owned_clients.remove(client)
+        if errors:
+            raise BaseExceptionGroup('宿主资源关闭失败，可重试', errors)
 
     async def unload(self, engine: Host, ident: str) -> None:
-        cached = self.cache.pop(ident, None)
+        cached = self.cache.get(ident)
         if cached:
-            await engine.unload_agent(ident)
-            for c in cached[2]:
-                await c.close()
+            if engine.find_agent(ident) is not None:
+                await engine.unload_agent(ident)
+            await self.close_clients(cached[2])
+            del self.cache[ident]

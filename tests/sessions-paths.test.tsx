@@ -2,6 +2,7 @@ import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { AgentEditor, ArchiveManager, Workbench, type Prompt } from '../src/index';
 import type { MessagePart } from '../src/core';
+import { NavContext } from '../src/studio/nav';
 import { blankAgent } from '../src/studio/agents';
 import { fixtureHost, snapshot, message, studio } from './fixtures';
 
@@ -119,7 +120,7 @@ it('operate consent shows the target agent and space', async () => {
     prompts: [prompt],
   }));
   await openA(host);
-  const card = await screen.findByRole('region', { name: '会话授权' });
+  const card = await screen.findByRole('region', { name: /Agent 想.*会话「客户访谈」/ });
   expect(within(card).getByText(/操作会话「客户访谈」/)).toBeTruthy();
   expect(within(card).getByText(/所属 Agent：intel · 空间：topic:7 · 操作包括发消息/)).toBeTruthy();
 });
@@ -206,7 +207,7 @@ it('session settings without catalog defaults, empty inputs and removed grants',
     mcp: { list: vi.fn(async () => []) },
     validateAgent: vi.fn(async () => ({ ok: true, errors: [], yaml: '' })),
   };
-  render(<AgentEditor initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
+  render(<AgentEditor open initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '长任务' } });
   fireEvent.click(screen.getByRole('tab', { name: '运行参数' }));
   fireEvent.click(await screen.findByRole('switch', { name: '允许操作其他会话' }));
@@ -250,6 +251,9 @@ it('the approval menu shows the mode and switches it', async () => {
     },
   }));
   await openA(host);
+  expect(
+    screen.getByRole('button', { name: '审批方式：自动审批' }).closest('.axc-chat-composer-tools'),
+  ).toBeTruthy();
   act(() => fireEvent.click(screen.getByRole('button', { name: '审批方式：自动审批' })));
   expect(await screen.findByText('只在可能不安全的操作前问你')).toBeTruthy();
   expect(screen.getByLabelText('当前')).toBeTruthy();
@@ -439,4 +443,19 @@ it('tool calls and progress show Chinese names; unknown tools keep their own', a
   expect(screen.getByText('mcp_weather')).toBeTruthy();
   fireEvent.click(screen.getByText('执行进度'));
   expect(await screen.findByText('检索知识库')).toBeTruthy();
+});
+
+it('restoring an archive uses the UIKit notification action to navigate', async () => {
+  const { host } = fixtureHost();
+  const navigate = vi.fn();
+  host.list = vi.fn(async () => [archived('e', { capabilities: caps({ archive: true }) })]);
+  render(
+    <NavContext.Provider value={navigate}>
+      <ArchiveManager scope={{ key: 'x' }} />
+    </NavContext.Provider>,
+    { wrapper: studio(host) },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '恢复 会话 e' }));
+  fireEvent.click(await screen.findByRole('button', { name: '去对话' }));
+  expect(navigate).toHaveBeenCalledWith({ section: 'chat', id: snapshot('e').meta.agentId });
 });

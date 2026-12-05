@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-/** Geometry for the UIKit virtual list (ChatThread) in jsdom, where every element has zero size. Copied from AxcUIKit list/tests. / jsdom 下 VirtualList 的尺寸桩。 */
+/** Geometry for the UIKit virtual list (ChatThread) in jsdom, where every element has zero size. UIKit 0.8.0 does not export testing helpers. / jsdom 下 VirtualList 的尺寸桩。 */
 export interface Geometry {
   /** Height of one item by index. */
   itemHeight: (index: number) => number;
@@ -27,12 +27,7 @@ export function installGeometry(options: {
     parseFloat((element.firstElementChild as HTMLElement).style.height) || 0;
   const max = (element: Element) => Math.max(space(element) - options.viewport, 0);
   const saved = ['clientHeight', 'scrollHeight', 'scrollTop', 'offsetHeight', 'scrollTo'].map(
-    (name) =>
-      [
-        name,
-        Object.getOwnPropertyDescriptor(proto, name) ??
-          Object.getOwnPropertyDescriptor(Element.prototype, name),
-      ] as const,
+    (name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const,
   );
   const define = (name: string, descriptor: PropertyDescriptor) =>
     Object.defineProperty(proto, name, { configurable: true, ...descriptor });

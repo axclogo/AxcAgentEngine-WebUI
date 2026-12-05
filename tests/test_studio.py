@@ -361,18 +361,20 @@ def test_fork_records_parent_and_checkpoint_message(client):
     assert listed[child] == conv and listed[conv] is None
 
 
-def test_seed_is_idempotent_and_skippable(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_seed_is_idempotent_and_skippable(tmp_path, monkeypatch):
     monkeypatch.setenv('AXC_SECRET_KEY', 'suqzeVCj3y0XqPUlSGllxZTTFFdHAQX49Qh3-MuKHMs=')
-    import asyncio
     host = HostService(tmp_path, FixtureModel(), seed=True)
+    await host.recover()
     counts = [len(host.db.items(b)) for b in ('agent', 'skill', 'knowledge', 'graph')]
-    asyncio.run(host.close())
+    await host.close()
     host = HostService(tmp_path, FixtureModel(), seed=True)
+    await host.recover()
     assert [len(host.db.items(b)) for b in ('agent', 'skill', 'knowledge', 'graph')] == counts == [2, 1, 1, 1]
-    asyncio.run(host.close())
+    await host.close()
     empty = HostService(tmp_path / 'empty', FixtureModel(), seed=False)
     assert empty.db.items('agent') == [] and empty.catalog({'key': 'local'})['create'] is False
-    asyncio.run(empty.close())
+    await empty.close()
 def test_every_reply_is_forkable_and_archive_keeps_the_fork_tree(client):
     conv, state = chat(client, GENERAL_ID, '第一句')
     conv, state = chat(client, GENERAL_ID, '第二句', conv=conv)

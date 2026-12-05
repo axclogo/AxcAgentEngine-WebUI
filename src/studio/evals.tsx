@@ -154,8 +154,8 @@ export function EvalManager() {
         title="评估"
         description="用一组用例衡量 Agent 的回答质量和工具使用；裁判模型为该 Agent 的辅助模型，6 分及以上为通过。"
       />
-      <PageBody className="axc-evals-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<EvalTask>
             rows={rows}
@@ -163,6 +163,7 @@ export function EvalManager() {
             columns={columns}
             actions={actions}
             actionOverflow={1}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
@@ -176,12 +177,7 @@ export function EvalManager() {
           />
         )}
       </PageBody>
-      <EvalEditor
-        key={editing === undefined ? 'closed' : (editing?.id ?? 'new')}
-        open={editing !== undefined}
-        task={editing ?? null}
-        onDone={() => setEditing(undefined)}
-      />
+      <EvalEditor open={editing !== undefined} task={editing ?? null} onDone={() => setEditing(undefined)} />
       {current ? (
         <EvalDetail task={current} onRun={() => run.mutate(current)} onClose={() => setOpen(undefined)} />
       ) : null}

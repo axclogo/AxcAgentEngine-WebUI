@@ -1,20 +1,18 @@
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import type { ZodType } from 'zod';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Form, Input, Select, Space, Switch, Tag, TagInput, Typography } from '@douyinfe/semi-ui';
 import { IconDelete, IconEdit, IconLink, IconPlus } from '@douyinfe/semi-icons';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Drawer } from '@axclogo/uikit/drawer';
+import { EditorModal, FieldRow, validate } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import { ParamObjectEditor, type JsonFieldDefinition, type JsonValue } from '@axclogo/uikit/json-editor';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
-import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/json-editor/styles.css';
 import { useStudio } from '../provider';
 import { mcpInputSchema, type McpInput, type McpServer, type McpTest } from './schema';
-import { Page, PageBody, PageHeader, LoadState, keys, formatTime, matches } from './page';
+import { Page, PageBody, PageHeader, LoadState, useAction, keys, formatTime, matches } from './page';
 import { errorText } from '../state';
 import './mcp.css';
 const blank: McpInput = {
@@ -47,34 +45,25 @@ export function useMcpServers() {
   return useQuery({ queryKey: keys.mcp, queryFn: ({ signal }) => client.mcp.list(signal) });
 }
 /** Mutation that refreshes MCP data and reports through UIKit toasts. / 刷新 MCP 数据并以 UIKit 提示反馈。 */
-function useMcpAction<V, R>(fn: (v: V) => Promise<R>, success?: string) {
-  const qc = useQueryClient();
-  const invalidate: QueryKey[] = [keys.mcp, keys.agents, ['catalog']];
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => {
-      for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
-      if (success) notify.success(success);
-    },
-    onError: (e) => notify.error(errorText(e)),
-  });
-}
 export function McpManager() {
   const { client } = useStudio();
   const q = useMcpServers();
   const [keyword, setKeyword] = React.useState('');
-  const [editor, setEditor] = React.useState<{ open: boolean; server: McpServer | null; key: number }>({
+  const [editor, setEditor] = React.useState<{ open: boolean; server: McpServer | null }>({
     open: false,
     server: null,
-    key: 0,
   });
   const [deleting, setDeleting] = React.useState<McpServer>();
   const [tested, setTested] = React.useState<{ server: McpServer; result: McpTest }>();
-  const edit = (server: McpServer | null) => setEditor((e) => ({ open: true, server, key: e.key + 1 }));
-  const toggle = useMcpAction((m: McpServer) =>
-    client.mcp.update(m.id, { ...toInput(m), enabled: !m.enabled }),
+  const edit = (server: McpServer | null) => setEditor({ open: true, server });
+  const toggle = useAction(
+    (m: McpServer) => client.mcp.update(m.id, { ...toInput(m), enabled: !m.enabled }),
+    { invalidate: [keys.mcp, keys.agents] },
   );
-  const remove = useMcpAction((m: McpServer) => client.mcp.remove(m.id), '已删除');
+  const remove = useAction((m: McpServer) => client.mcp.remove(m.id), {
+    invalidate: [keys.mcp, keys.agents],
+    success: '已删除',
+  });
   const rows = (q.data ?? []).filter((m) => matches(keyword, m.name, m.description, m.command, m.url));
   const columns: DataColumn<McpServer>[] = [
     {
@@ -149,8 +138,8 @@ export function McpManager() {
         title="MCP 服务"
         description="接入外部 MCP Server 的工具。在 Agent 的「知识与技能」里绑定后，Agent 就能调用这些工具。"
       />
-      <PageBody className="axc-mcp-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<McpServer>
             rows={rows}
@@ -158,12 +147,13 @@ export function McpManager() {
             columns={columns}
             actions={actions}
             actionOverflow={1}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称、命令或地址"
             primaryActions={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => edit(null)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden="true" />} onClick={() => edit(null)}>
                 添加 MCP 服务
               </Button>
             }
@@ -176,12 +166,12 @@ export function McpManager() {
         )}
       </PageBody>
       <McpEditor
-        key={editor.key}
         open={editor.open}
         server={editor.server}
         onClose={() => setEditor((e) => ({ ...e, open: false }))}
       />
       <Dialog
+        closeOnly
         visible={!!tested}
         title={
           tested && (tested.result.ok ? `${tested.server.name} 连接成功` : `${tested.server.name} 连接失败`)
@@ -224,44 +214,6 @@ export function McpManager() {
   );
 }
 /** Label + hint/error row on Semi Form.Slot; values stay in React state. / 基于 Semi Form.Slot 的字段行，值由组件状态持有。 */
-export function FieldRow({
-  label,
-  htmlFor,
-  required,
-  error,
-  hint,
-  className,
-  children,
-}: {
-  label: React.ReactNode;
-  htmlFor?: string;
-  required?: boolean;
-  error?: string;
-  hint?: React.ReactNode;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Form.Slot
-      className={className}
-      label={{ text: label, required, name: htmlFor }}
-      error={{ error, helpText: hint, validateStatus: error ? 'error' : 'default' }}
-    >
-      {children}
-    </Form.Slot>
-  );
-}
-/** Validate with the zod contract; issues keyed by dotted path. / 用 zod 契约校验，问题按点路径索引。 */
-export function validate<T>(
-  schema: ZodType<T>,
-  values: unknown,
-): { data?: T; errors: Record<string, string> } {
-  const r = schema.safeParse(values);
-  if (r.success) return { data: r.data, errors: {} };
-  const errors: Record<string, string> = {};
-  for (const issue of r.error.issues) errors[issue.path.join('.')] ??= issue.message;
-  return { errors };
-}
 function McpEditor({
   open,
   server,
@@ -274,11 +226,17 @@ function McpEditor({
   const { client } = useStudio();
   const [v, setV] = React.useState<McpInput>(() => (server ? toInput(server) : blank));
   const [errors, setErrors] = React.useState<Record<string, string>>({});
+  React.useEffect(() => {
+    if (open) {
+      setV(server ? toInput(server) : blank);
+      setErrors({});
+    }
+  }, [open, server]);
   const set = <K extends keyof McpInput>(key: K, value: McpInput[K]) => setV((p) => ({ ...p, [key]: value }));
-  const save = useMcpAction(
-    (v: McpInput) => (server ? client.mcp.update(server.id, v) : client.mcp.create(v)),
-    server ? '已保存' : '已添加 MCP 服务',
-  );
+  const save = useAction((v: McpInput) => (server ? client.mcp.update(server.id, v) : client.mcp.create(v)), {
+    invalidate: [keys.mcp, keys.agents],
+    success: server ? '已保存' : '已添加 MCP 服务',
+  });
   const submit = () => {
     const r = validate(mcpInputSchema, v);
     setErrors(r.errors);
@@ -299,9 +257,8 @@ function McpEditor({
     </FieldRow>
   );
   return (
-    <Drawer
-      open={open}
-      size="small"
+    <EditorModal
+      visible={open}
       title={server ? `编辑 ${server.name}` : '添加 MCP 服务'}
       onClose={onClose}
       footer={
@@ -385,6 +342,6 @@ function McpEditor({
           <Typography.Text>启用</Typography.Text>
         </Space>
       </Form>
-    </Drawer>
+    </EditorModal>
   );
 }

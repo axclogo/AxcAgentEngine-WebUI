@@ -96,9 +96,18 @@ it('manager reuses detail and saves validated form; filters sent to host', async
   await screen.findByLabelText('推演详情');
   fireEvent.click(screen.getByText('返回'));
   await screen.findByText('新建推演');
-  fireEvent.click(screen.getByText('新建推演'));
+  fireEvent.click(screen.getByRole('button', { name: /新建推演/ }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.querySelector('.axc-sim-form')).toBeTruthy();
+  expect(document.querySelector('.semi-sidesheet')).toBeNull();
+  expect(dialog.textContent?.match(/新建推演/g)).toHaveLength(1);
   fireEvent.click(screen.getByText('保存'));
   expect(await screen.findByRole('alert')).toBeTruthy();
+  for (const label of ['任务名称', '目标']) {
+    const input = screen.getByLabelText(label);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBeTruthy();
+  }
 });
 it('form edit shows mode fields and reports host save failure', async () => {
   render(
@@ -140,7 +149,7 @@ it('management create/edit/delete, empty state and errors follow the host', asyn
     ),
   );
   await waitFor(() => expect(screen.queryByLabelText('任务名称')).toBeNull());
-  fireEvent.click(screen.getByText('新建推演'));
+  fireEvent.click(screen.getByRole('button', { name: /新建推演/ }));
   fireEvent.click(screen.getByText('取消'));
   await waitFor(() => expect(screen.queryByText('任务名称')).toBeNull());
   await choose('类型筛选', '社会模拟');
@@ -172,7 +181,7 @@ it('management create/edit/delete, empty state and errors follow the host', asyn
       '删除',
     ),
   );
-  await screen.findByText('暂无推演任务');
+  await screen.findByText('没有符合条件的推演');
 });
 it('participant interview, delayed report and snapshot error stay isolated on task switch', async () => {
   const { host, subscriptions } = fixtureHost();
@@ -243,5 +252,24 @@ it('mode-specific form fields and participant changes submit canonical values', 
         maxSteps: 200,
       }),
     ),
+  );
+});
+
+it('simulation filtering distinguishes no matches, clears filters, and keeps a real zero round', async () => {
+  const { host } = fixtureHost();
+  host.list = vi.fn(async (_kind, _scope, filter) => (filter?.keyword ? [] : [snapshot('a').meta]));
+  render(<SimulationManager scope={{ key: 'x' }} />, { wrapper: studio(host) });
+  const row = (await screen.findByText('a')).closest('tr')!;
+  expect(within(row).getByRole('gridcell', { name: '0' })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('搜索推演'), { target: { value: '不存在的任务' } });
+  await screen.findByText('没有符合条件的推演');
+  fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+  await screen.findByText('a');
+  expect((screen.getByLabelText('搜索推演') as HTMLInputElement).value).toBe('');
+  expect(host.list).toHaveBeenCalledWith(
+    'simulation',
+    { key: 'x' },
+    { keyword: '', mode: '', status: '' },
+    expect.anything(),
   );
 });

@@ -45,6 +45,7 @@ export const partSchema = z.object({
   text: z.string(),
   title: z.string().optional(),
   status: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 export type MessagePart = z.infer<typeof partSchema>;
 export const attachmentSchema = z.object({
@@ -259,6 +260,7 @@ export type Command =
       mode: 'send' | 'insert' | 'enqueue' | 'priority';
     }
   | { type: 'cancelRequest'; requestId: string }
+  | { type: 'editQueued'; requestId: string; text: string }
   | { type: 'stop' | 'resume' | 'start' | 'pause' | 'delete' | 'archive' | 'unarchive' | 'generateReport' }
   | { type: 'fork'; checkpointId: string }
   | { type: 'interview'; requestId: string; target: string; question: string }

@@ -2,6 +2,7 @@
    dark mode follows body[theme-mode="dark"] through the Semi tokens.
    SDK 样式入口：只含外壳规则，基于 Semi 变量；各组件自带 CSS，暗色随 body[theme-mode] 切换。 */
 .axc-root {
+  color-scheme: light;
   position: relative;
   height: 100%;
   min-height: 0;
@@ -12,12 +13,15 @@
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
+body[theme-mode='dark'] .axc-root {
+  color-scheme: dark;
+}
 .axc-root *,
 .axc-root *::before,
 .axc-root *::after {
   box-sizing: border-box;
 }
-.axc-root :focus-visible {
+.axc-root :focus-visible:not(:where(.axc-chat-composer textarea)) {
   outline: 2px solid var(--semi-color-primary);
   outline-offset: 2px;
 }

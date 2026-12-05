@@ -6,6 +6,7 @@ import {
   Empty,
   Form,
   Input,
+  Modal,
   Select,
   Space,
   TabPane,
@@ -29,11 +30,10 @@ import {
   IconStop,
 } from '@douyinfe/semi-icons';
 import { DataTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Drawer } from '@axclogo/uikit/drawer';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
-import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import {
   definitionSchema,
   modes,
@@ -49,7 +49,7 @@ import { useResource, errorText } from './state';
 import { Markdown } from './markdown';
 import { modeLabel, modeLabels, phaseLabel, statusLabel } from './labels';
 import { useStudio } from './provider';
-import { Page, PageBody, PageHeader, SearchBox, keys, formatTime } from './studio/page';
+import { Page, PageBody, PageHeader, LoadState, SearchBox, keys, formatTime } from './studio/page';
 import './simulation-view.css';
 
 export interface SimulationDetailProps {
@@ -195,6 +195,9 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
           activeKey={tab}
           onChange={(k) => setTab(k as 'process')}
           keepDOM
+          tabPaneMotion={false}
+          tabBarStyle={{ padding: '0 16px' }}
+          contentStyle={{ flex: 1, minHeight: 0, padding: 0 }}
           aria-label="阅读视图"
           tabBarExtraContent={
             !readOnly &&
@@ -216,6 +219,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
           }
         >
           <TabPane
+            style={{ height: '100%' }}
             itemKey="process"
             tab={
               <span className="axc-sim-tab">
@@ -256,6 +260,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
             </div>
           </TabPane>
           <TabPane
+            style={{ height: '100%' }}
             itemKey="report"
             tab={
               <span className="axc-sim-tab">
@@ -458,7 +463,17 @@ export function SimulationForm({
       key={key}
       className={opts.wide ? 'axc-sim-form-wide' : undefined}
       label={{ text: label, name: `sf-${key}` }}
-      error={{ error: errors[key], helpText: opts.hint, validateStatus: errors[key] ? 'error' : 'default' }}
+      error={{
+        error: errors[key],
+        errorMessageId: `sf-${key}-error`,
+        helpTextId: `sf-${key}-hint`,
+        helpText: opts.hint && (
+          <Typography.Text id={`sf-${key}-hint`} type="tertiary" size="small">
+            {opts.hint}
+          </Typography.Text>
+        ),
+        validateStatus: errors[key] ? 'error' : 'default',
+      }}
     >
       {children}
     </Form.Slot>
@@ -475,7 +490,10 @@ export function SimulationForm({
         <TextArea
           id={`sf-${key}`}
           aria-label={label}
+          aria-invalid={!!errors[key]}
+          aria-describedby={errors[key] ? `sf-${key}-error` : opts.hint ? `sf-${key}-hint` : undefined}
           rows={3}
+          validateStatus={errors[key] ? 'error' : 'default'}
           value={String(v[key])}
           onChange={(x) => setV({ ...v, [key]: x })}
         />
@@ -483,6 +501,8 @@ export function SimulationForm({
         <Input
           id={`sf-${key}`}
           aria-label={label}
+          aria-invalid={!!errors[key]}
+          aria-describedby={errors[key] ? `sf-${key}-error` : opts.hint ? `sf-${key}-hint` : undefined}
           value={String(v[key])}
           validateStatus={errors[key] ? 'error' : 'default'}
           onChange={(x) => setV({ ...v, [key]: x })}
@@ -497,6 +517,9 @@ export function SimulationForm({
       <Input
         id={`sf-${key}`}
         aria-label={label}
+        aria-invalid={!!errors[key]}
+        aria-describedby={errors[key] ? `sf-${key}-error` : undefined}
+        validateStatus={errors[key] ? 'error' : 'default'}
         type="number"
         min={1}
         max={200}
@@ -524,84 +547,78 @@ export function SimulationForm({
   return (
     <Form labelPosition="top" className="axc-sim-form" aria-label="推演任务表单" onSubmit={submit}>
       <div className="axc-sim-form-scroll">
-        <div className="axc-sim-form-inner">
-          <Typography.Title heading={5}>{initial ? '编辑推演' : '新建推演'}</Typography.Title>
-          <div className="axc-sim-form-grid">
-            {text('name', '任务名称')}
-            {row(
-              'mode',
-              '模式',
-              <LabelledSelect
-                id="sf-mode"
-                label="模式"
-                className="axc-sim-full"
-                value={v.mode}
-                onSelect={(m) => setV({ ...v, mode: m as SimulationDefinition['mode'] })}
-                options={Object.keys(modes).map((m) => ({ value: m, label: modeLabel(m) }))}
-              />,
+        <div className="axc-sim-form-grid">
+          {text('name', '任务名称')}
+          {row(
+            'mode',
+            '模式',
+            <LabelledSelect
+              id="sf-mode"
+              label="模式"
+              className="axc-sim-full"
+              value={v.mode}
+              onSelect={(m) => setV({ ...v, mode: m as SimulationDefinition['mode'] })}
+              options={Object.keys(modes).map((m) => ({ value: m, label: modeLabel(m) }))}
+            />,
+          )}
+          {text('objective', '目标', { multiline: true })}
+          {['group_chat', 'supervisor', 'discussion'].includes(v.mode) &&
+            text('topic', '讨论议题', { hint: '留空时使用目标', wide: true })}
+          <fieldset className="axc-sim-form-wide axc-sim-agents">
+            <legend>
+              参与者{' '}
+              <Typography.Text type="tertiary" size="small">
+                至少 {modes[v.mode]} 名 · 已选 {v.agents.length}
+              </Typography.Text>
+            </legend>
+            <Space wrap>
+              {agents.map((a) => {
+                const on = v.agents.includes(a.id);
+                return (
+                  <Checkbox
+                    key={a.id}
+                    aria-label={a.name}
+                    checked={on}
+                    onChange={(e) =>
+                      setV({
+                        ...v,
+                        agents: e.target.checked ? [...v.agents, a.id] : v.agents.filter((id) => id !== a.id),
+                      })
+                    }
+                  >
+                    {a.avatar && <span aria-hidden>{a.avatar} </span>}
+                    {a.name}
+                  </Checkbox>
+                );
+              })}
+              {agents.length === 0 && <Typography.Text type="tertiary">没有可用的 Agent</Typography.Text>}
+            </Space>
+            {errors.agents && (
+              <Typography.Text type="danger" size="small">
+                {errors.agents}
+              </Typography.Text>
             )}
-            {text('objective', '目标', { multiline: true })}
-            {['group_chat', 'supervisor', 'discussion'].includes(v.mode) &&
-              text('topic', '讨论议题', { hint: '留空时使用目标', wide: true })}
-            <fieldset className="axc-sim-form-wide axc-sim-agents">
-              <legend>
-                参与者{' '}
-                <Typography.Text type="tertiary" size="small">
-                  至少 {modes[v.mode]} 名 · 已选 {v.agents.length}
-                </Typography.Text>
-              </legend>
-              <Space wrap>
-                {agents.map((a) => {
-                  const on = v.agents.includes(a.id);
-                  return (
-                    <Checkbox
-                      key={a.id}
-                      aria-label={a.name}
-                      type="pureCard"
-                      checked={on}
-                      onChange={(e) =>
-                        setV({
-                          ...v,
-                          agents: e.target.checked
-                            ? [...v.agents, a.id]
-                            : v.agents.filter((id) => id !== a.id),
-                        })
-                      }
-                    >
-                      {a.avatar && <span aria-hidden>{a.avatar} </span>}
-                      {a.name}
-                    </Checkbox>
-                  );
-                })}
-                {agents.length === 0 && <Typography.Text type="tertiary">没有可用的 Agent</Typography.Text>}
-              </Space>
-              {errors.agents && (
-                <Typography.Text type="danger" size="small">
-                  {errors.agents}
-                </Typography.Text>
-              )}
-            </fieldset>
-            {v.mode === 'redblue' ? (
-              <>
-                {text('redObjective', '红方目标')}
-                {text('blueObjective', '蓝方目标')}
-              </>
-            ) : (
-              ['interview', 'social'].includes(v.mode) && text('persona', '角色设定', { wide: true })
-            )}
-            {text('background', '背景', { multiline: true })}
-          </div>
-          <fieldset className="axc-sim-form-params">
-            <legend className="axc-sim-sr-only">运行参数</legend>
-            <Typography.Text type="tertiary" size="small">
-              运行参数
-            </Typography.Text>
-            <div className="axc-sim-form-grid axc-sim-form-narrow">
-              {num('maxRounds', '最大轮次')}
-              {num('maxSteps', '最大步骤')}
-            </div>
           </fieldset>
+          {v.mode === 'redblue' ? (
+            <>
+              {text('redObjective', '红方目标')}
+              {text('blueObjective', '蓝方目标')}
+            </>
+          ) : (
+            ['interview', 'social'].includes(v.mode) && text('persona', '角色设定', { wide: true })
+          )}
+          {text('background', '背景', { multiline: true })}
         </div>
+        <fieldset className="axc-sim-form-params">
+          <legend className="axc-sim-sr-only">运行参数</legend>
+          <Typography.Text type="tertiary" size="small">
+            运行参数
+          </Typography.Text>
+          <div className="axc-sim-form-grid axc-sim-form-narrow">
+            {num('maxRounds', '最大轮次')}
+            {num('maxSteps', '最大步骤')}
+          </div>
+        </fieldset>
       </div>
       <footer className="axc-sim-form-footer">
         {error ? (
@@ -636,9 +653,6 @@ function Manager({ scope }: SimulationManagerProps) {
   const [selected, setSelected] = React.useState<string>();
   const [editing, setEditing] = React.useState<Meta | null | undefined>();
   const [deleting, setDeleting] = React.useState<Meta>();
-  // Keep the last title while the drawer animates closed. / 抽屉收起动画期间保留上次标题。
-  const lastEditing = React.useRef<Meta | null>(null);
-  if (editing !== undefined) lastEditing.current = editing;
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
@@ -693,7 +707,7 @@ function Manager({ scope }: SimulationManagerProps) {
       width: 100,
       render: ({ row }) => <Tag color={tone(row.status)}>{statusLabel(row.status)}</Tag>,
     },
-    { key: 'round', title: '轮次', width: 70, render: ({ row }) => row.round || '—' },
+    { key: 'round', title: '轮次', width: 70, align: 'right', render: ({ row }) => row.round },
     {
       key: 'createdAt',
       title: '创建时间',
@@ -766,13 +780,30 @@ function Manager({ scope }: SimulationManagerProps) {
           ]}
         />
       </PageHeader>
-      {fault && (
-        <div role="alert" className="axc-sim-error">
-          <Typography.Text type="danger">{errorText(fault)}</Typography.Text>
-        </div>
-      )}
-      <PageBody className="axc-sim-list">
-        {list.data?.length === 0 && <Empty image={<IconComment size="extra-large" />} title="暂无推演任务" />}
+      <PageBody>
+        <LoadState
+          loading={list.isLoading || catalog.isLoading}
+          error={fault}
+          onRetry={() => {
+            void list.refetch();
+            void catalog.refetch();
+          }}
+        />
+        {!list.isLoading && !list.error && list.data?.length === 0 && (
+          <Empty
+            image={<IconComment size="extra-large" />}
+            title={filter.keyword || filter.mode || filter.status ? '没有符合条件的推演' : '还没有推演任务'}
+            description={
+              filter.keyword || filter.mode || filter.status ? (
+                <Button theme="borderless" onClick={() => setFilter({ keyword: '', mode: '', status: '' })}>
+                  清除筛选
+                </Button>
+              ) : (
+                '新建任务，选择参与者和目标，再启动推演。'
+              )
+            }
+          />
+        )}
         {!!list.data?.length && (
           <DataTable<Meta>
             rows={list.data}
@@ -780,15 +811,19 @@ function Manager({ scope }: SimulationManagerProps) {
             columns={columns}
             actions={actions}
             actionOverflow={3}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
           />
         )}
       </PageBody>
-      <Drawer
-        open={editing !== undefined}
-        size="medium"
-        title={lastEditing.current ? '编辑推演' : '新建推演'}
-        onClose={() => setEditing(undefined)}
+      <Modal
+        visible={editing !== undefined}
+        centered
+        width={640}
+        style={{ maxWidth: 'calc(100vw - 32px)' }}
+        title={editing ? '编辑推演' : '新建推演'}
+        footer={null}
+        onCancel={() => setEditing(undefined)}
       >
         {editing !== undefined && (
           <SimulationForm
@@ -803,7 +838,7 @@ function Manager({ scope }: SimulationManagerProps) {
             }}
           />
         )}
-      </Drawer>
+      </Modal>
       <Dialog
         visible={!!deleting}
         title={`删除推演「${deleting?.title}」？`}

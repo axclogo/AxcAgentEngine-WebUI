@@ -1,14 +1,14 @@
 """Strict configuration and deterministic real-engine fixture. / 严格配置及真实引擎确定性模型夹具。"""
+from copy import deepcopy
+from dataclasses import replace
 import asyncio
 import json
+import math
 import os
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 import httpx
 from axc_agent_engine.host import LLMConfig, LLMMessage, LLMResponse, LLMStreamChunk, LLMUsage, OpenAIClient
-# Task contracts are only readable from the task prompt; the engine exposes no public form of it.
-# 任务契约只能从任务提示中读取，引擎没有公开形式。
-from axc_agent_engine.plugins.runtime.task_runtime.domain.context import TASK_PROMPT_PREFIX
 MODES = dict(group_chat=2, supervisor=2, debate=2, redblue=2, discussion=1, interview=1, social=1, retrospective=1, backcast=1, sandbox=1)
 
 class TopicContext(BaseModel):
@@ -76,11 +76,9 @@ class FixtureModel:
             text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束', 'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)
         else:
             text = '真实引擎已执行：中文流式输出。\n\n|检查|结果|\n|---|---|\n|状态|通过|'
-        required = next((m['content'] for m in messages if isinstance(m.get('content'), str)
-                         and m['content'].startswith(TASK_PROMPT_PREFIX)), None)
-        if required:
-            body = json.loads(required[len(TASK_PROMPT_PREFIX):])
-            contract = body['contract']
+        if prompt.startswith('将当前任务分解为可独立验收的子任务') or any(
+                t.get('function', {}).get('name') == 'submit_task_result' for t in tools or []):
+            contract = self.task_contract(messages)
             refs = [r['requirement_id'] for r in contract['requirements']]
             if prompt.startswith('将当前任务分解为可独立验收的子任务'):
                 text = json.dumps({'tasks': [{'task_id': contract['task_id'] + '-child',
@@ -101,6 +99,21 @@ class FixtureModel:
         # Deterministic usage so token accounting is exercised end to end. / 确定性用量，便于验证 token 统计。
         yield LLMStreamChunk(usage=LLMUsage(input_tokens=len(prompt), output_tokens=len(text)))
 
+    def task_contract(self, messages):
+        """The fixture reads model input, without importing private prompt constants. / 夹具读取模型输入，不导入私有提示常量。"""
+        from axc_agent_engine.host import TaskContract
+        for message in messages:
+            text = message.get('content')
+            if not isinstance(text, str) or '{' not in text:
+                continue
+            try:
+                payload, _ = json.JSONDecoder().raw_decode(text[text.index('{'):])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict) and 'contract' in payload:
+                return TaskContract.model_validate_json(json.dumps(payload['contract'])).model_dump(mode='json')
+        raise ValueError('夹具模型没有收到任务契约')
+
     async def ask(self, prompt, **options):
         return '{"action":"done","step_ok":true,"goal_achieved":true}'
 
@@ -116,40 +129,52 @@ def configured_model():
     """Shared model override: FixtureModel in fixture mode, else None (each agent resolves its own providers).
     共享模型覆盖：fixture 模式返回夹具模型，否则返回 None（按 Agent 配置解析提供商）。"""
     return FixtureModel() if model_mode() == 'fixture' else None
-class CompatibleClient(OpenAIClient):
-    """OpenAI-compatible client that sends a thinking field real providers accept.
-    The engine forwards runtime.thinking verbatim as {"type": "auto"|"always"}, which OpenAI-compatible
-    providers such as DeepSeek reject (422: expected adaptive/enabled/disabled). Map it here:
-    auto → omit (provider default), always → enabled.
-    引擎把 thinking 原样发成 {"type": "auto"}，DeepSeek 等兼容服务会以 422 拒绝；这里映射：auto 省略，always → enabled。"""
-    async def stream(self, messages, tools=None, **kwargs):
-        async for chunk in super().stream(messages, tools, include_usage=True, **kwargs):
-            yield chunk
-    def _build_payload(self, messages, tools=None, *, include_usage=False, **kwargs):
-        payload = super()._build_payload(messages, tools, **kwargs)
-        # OpenAI-compatible servers only report usage on streams when asked to; stream_options is rejected on
-        # non-stream calls, so only stream() sets it. / 流式请求须显式要求用量；非流式请求不能带该字段。
-        if include_usage:
-            payload['stream_options'] = {'include_usage': True}
-        thinking = payload.get('thinking')
-        if isinstance(thinking, dict):
-            if thinking.get('type') == 'always':
-                payload['thinking'] = {**thinking, 'type': 'enabled'}
-            elif thinking.get('type') == 'auto':
-                payload.pop('thinking')
-        # The engine replays assistant tool_calls without "type": "function"; strict providers reject that.
-        # 引擎回放的 tool_calls 缺少 type 字段，严格的兼容服务会拒绝。
-        for message in payload.get('messages', []):
+class ProviderClient:
+    """Provider wire options via public LLMConfig, never private payload hooks. / 通过公开配置设置提供商参数。"""
+    def __init__(self, config, thinking):
+        self.config, self.thinking = config, thinking
+        self.model, self.tool_name_mapping = config.model, config.tool_name_mapping
+        self.clients = {}
+
+    def prepare(self, streaming, messages, options):
+        mode = options.pop('thinking', self.thinking)
+        budget = options.pop('thinking_budget', 10000)
+        extra = {'stream_options': {'include_usage': True}} if streaming else {}
+        if mode == 'always':
+            extra['thinking'] = {'type': 'enabled', 'budget_tokens': budget}
+        elif mode == 'never':
+            extra['thinking'] = {'type': 'disabled'}
+        elif mode != 'auto':
+            raise ValueError(f'未知思考模式：{mode}')
+        key = json.dumps(extra, sort_keys=True)
+        if key not in self.clients:
+            self.clients[key] = OpenAIClient(replace(self.config, extra_params=extra))
+        messages = deepcopy(messages)
+        for message in messages:
             for call in message.get('tool_calls') or []:
                 call.setdefault('type', 'function')
-        return payload
+        return self.clients[key], messages
+
+    async def chat(self, messages, tools=None, **options):
+        client, messages = self.prepare(False, messages, options)
+        return await client.chat(messages, tools, **options)
+
+    async def stream(self, messages, tools=None, **options):
+        client, messages = self.prepare(True, messages, options)
+        async for chunk in client.stream(messages, tools, **options):
+            yield chunk
+
+    async def close(self):
+        for key, client in list(self.clients.items()):
+            await client.close()
+            del self.clients[key]
+
+
 def openai_client(base_url, api_key, model, thinking='auto'):
-    # Preserve explicit disable for direct client calls too. / 直接调用客户端时也保留显式禁用配置。
-    extra = {'thinking': {'type': 'disabled'}} if thinking == 'never' else {}
-    return CompatibleClient(LLMConfig(base_url=base_url, api_key=api_key, model=model, extra_params=extra))
+    return ProviderClient(LLMConfig(base_url=base_url, api_key=api_key, model=model), thinking)
+
 class EmbeddingClient:
-    """OpenAI-compatible ``POST {baseUrl}/embeddings``; mounted as engine ``knowledge.embedding``.
-    OpenAI 兼容的向量接口，挂载为引擎 knowledge.embedding。"""
+    """Host-owned embedding client borrowed by the external index. / 外部索引借用的宿主向量客户端。"""
     def __init__(self, base_url, api_key, model):
         self.model = model
         headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
@@ -158,7 +183,14 @@ class EmbeddingClient:
         response = await self.client.post('embeddings', json={'model': self.model, 'input': list(texts)})
         response.raise_for_status()
         rows = sorted(response.json()['data'], key=lambda row: row['index'])
-        return [row['embedding'] for row in rows]
+        if [row['index'] for row in rows] != list(range(len(texts))):
+            raise ValueError('向量服务返回的输入序号或数量不匹配')
+        vectors = [row['embedding'] for row in rows]
+        size = len(vectors[0]) if vectors else 0
+        if not size or any(not isinstance(v, list) or len(v) != size or
+                           any(type(x) not in (int, float) or not math.isfinite(x) for x in v) for v in vectors):
+            raise ValueError('向量服务必须返回有限、非空且等维的向量')
+        return vectors
     async def close(self):
         await self.client.aclose()
 def has_images(messages):

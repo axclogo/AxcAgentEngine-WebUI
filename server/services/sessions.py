@@ -298,11 +298,11 @@ class SessionsService:
         m = row['snapshot']['meta']
         if m['status'] != 'running':
             return {'stopped': True, 'status': m['status']}
-        try:
-            self.host.engine.cancel_run(m['runId'], reason='session_stop')
-        except NotFoundError:
+        if f'conversation:{session_id}' not in self.host.tasks:
             return {'stopped': False, 'status': m['status']}
-        return {'stopped': True, 'status': 'cancelled'}
+        await self.host.command('conversation', session_id, row['scopeObject'], {'type': 'stop'})
+        status = self.row(session_id)['snapshot']['meta']['status']
+        return {'stopped': status not in ('running', 'paused'), 'status': status}
 
     async def watch(self, caller: dict, session_id: str, enabled: bool) -> None:
         self._target(caller, session_id)

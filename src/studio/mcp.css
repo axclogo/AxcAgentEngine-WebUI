@@ -1,6 +1,3 @@
-.axc-mcp-body {
-  padding: 16px;
-}
 .axc-mcp-name {
   display: flex;
   flex-direction: column;
@@ -30,7 +27,7 @@
 }
 .axc-mcp-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
 .axc-mono,

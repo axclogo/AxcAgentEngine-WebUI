@@ -22,7 +22,6 @@ import {
   IconExternalOpen,
   IconFile,
   IconHandle,
-  IconKey,
   IconMore,
   IconPlay,
   IconPlus,
@@ -34,7 +33,13 @@ import {
   IconUnlock,
   IconUserGroup,
 } from '@douyinfe/semi-icons';
-import { ChatThread, type ChatSendPayload, type ChatQueueActions } from '@axclogo/uikit/chat';
+import {
+  ChatThread,
+  type ChatSendPayload,
+  type ChatQueueActions,
+  type ChatComposerHandle,
+  type ChatComposerDraftSnapshot,
+} from '@axclogo/uikit/chat';
 import type {
   ChatActor,
   ChatMessage,
@@ -44,7 +49,7 @@ import type {
   ChatQueueItem,
   ChatSendMode,
 } from '@axclogo/uikit/chat/core';
-import { Dialog } from '@axclogo/uikit/feedback';
+import { Dialog, useAsyncAction } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/chat/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
@@ -68,7 +73,7 @@ import { statusLabel, partLabel, activityLabel } from './labels';
 import { StructuredResult, parseStructured } from './structured';
 import { useStudio } from './provider';
 import { Combobox } from './select';
-import { keys, formatTime } from './studio/page';
+import { keys, formatTime, LoadState } from './studio/page';
 import { AgentEditor, agentToInput, blankAgent, usePlugins } from './studio/agents';
 import type { Agent } from './studio/schema';
 import './workbench.css';
@@ -100,6 +105,11 @@ export function Workbench(props: WorkbenchProps) {
   return <WorkbenchScope key={props.scope.key} {...props} />;
 }
 
+type ConversationDraft = {
+  snapshot: ChatComposerDraftSnapshot;
+  handle: ChatComposerHandle | null;
+};
+
 function WorkbenchScope({
   scope,
   className,
@@ -113,10 +123,15 @@ function WorkbenchScope({
   const [agentId, setAgentId] = React.useState(initialAgentId ?? '');
   const [selected, setSelected] = React.useState<string>();
   const [listOpen, setListOpen] = React.useState(false);
-  const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState('');
+  const { busy: creating, run: createConversation } = useAsyncAction((e) => setError(errorText(e)));
   const [editor, setEditor] = React.useState<{ agent?: Agent } | undefined>();
+  const editorInitial = React.useMemo(
+    () => (editor?.agent ? agentToInput(editor.agent) : blankAgent),
+    [editor],
+  );
   const [liveMeta, setLiveMeta] = React.useState<Meta>();
+  const drafts = React.useRef(new Map<string, ConversationDraft>());
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
@@ -159,16 +174,12 @@ function WorkbenchScope({
   };
   const agents = catalog.data?.agents ?? [];
   const create = () => {
-    setCreating(true);
-    setError('');
-    void client
-      .create(scope, agent)
-      .then((m) => {
-        choose(m.id);
-        reload();
-      })
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setCreating(false));
+    void createConversation(async () => {
+      setError('');
+      const conversation = await client.create(scope, agent);
+      choose(conversation.id);
+      reload();
+    });
   };
   const listToggle = (
     <Button
@@ -246,7 +257,7 @@ function WorkbenchScope({
           {catalog.data?.create && (
             <Button
               block
-              theme="solid"
+              theme={selected ? 'solid' : 'light'}
               icon={<IconPlus />}
               loading={creating}
               disabled={!agent}
@@ -254,11 +265,6 @@ function WorkbenchScope({
             >
               新会话
             </Button>
-          )}
-          {(error || catalog.error || list.error) && (
-            <Typography.Text type="danger" role="alert">
-              {error || errorText(catalog.error || list.error)}
-            </Typography.Text>
           )}
         </div>
         <Typography.Text type="tertiary" size="small" className="axc-wb-side-title">
@@ -275,11 +281,28 @@ function WorkbenchScope({
           )}
         </nav>
       </aside>
-      {listOpen && <div aria-hidden className="axc-wb-mask" onClick={() => setListOpen(false)} />}
+      {listOpen && (
+        <button
+          type="button"
+          aria-label="关闭会话侧栏遮罩"
+          className="axc-wb-mask"
+          onClick={() => setListOpen(false)}
+        />
+      )}
       <main className="axc-wb-main">
+        <LoadState
+          loading={!selected && catalog.isLoading}
+          error={error || catalog.error || list.error}
+          onRetry={() => {
+            setError('');
+            void catalog.refetch();
+            void list.refetch();
+          }}
+        />
         {selected ? (
           <Conversation
             key={resourceKey({ kind: 'conversation', scope, id: selected })}
+            drafts={drafts.current}
             scope={scope}
             id={selected}
             toolbar={toolbar}
@@ -303,11 +326,16 @@ function WorkbenchScope({
                 {agents.find((a) => a.id === agent)?.avatar ?? '🤖'}
               </div>
               <Typography.Title heading={4}>从一个问题开始</Typography.Title>
-              <Typography.Paragraph type="tertiary">
+              <Typography.Paragraph type="secondary" style={{ maxWidth: '40em' }}>
                 {agents.length
                   ? '选择 Agent 并新建会话，或打开一条历史会话。'
                   : '还没有可用的 Agent。先在「Agent」里新建并启用一个。'}
               </Typography.Paragraph>
+              {catalog.data?.create && (
+                <Button theme="solid" loading={creating} disabled={!agent} onClick={create}>
+                  开始对话
+                </Button>
+              )}
               {toolbar}
             </div>
           </div>
@@ -328,17 +356,16 @@ function WorkbenchScope({
       >
         已归档会话的消息与附件会被删除，无法恢复；它的分支会保留。
       </Dialog>
-      {editor && (
-        <AgentEditor
-          agent={editor.agent}
-          initial={editor.agent ? agentToInput(editor.agent) : blankAgent}
-          onDone={(saved) => {
-            setEditor(undefined);
-            void qc.invalidateQueries({ queryKey: ['catalog'] });
-            if (saved && !editor.agent) setAgentId(saved.id);
-          }}
-        />
-      )}
+      <AgentEditor
+        open={!!editor}
+        agent={editor?.agent}
+        initial={editorInitial}
+        onDone={(saved) => {
+          setEditor(undefined);
+          void qc.invalidateQueries({ queryKey: ['catalog'] });
+          if (saved && !editor?.agent) setAgentId(saved.id);
+        }}
+      />
     </section>
   );
 }
@@ -516,7 +543,7 @@ function useToolNames(): ToolNames {
   }, [plugins.data]);
 }
 // Always provided by Conversation. / 始终由 Conversation 提供。
-const Presentation = React.createContext<PresentationValue>(null as unknown as PresentationValue);
+const Presentation = React.createContext<PresentationValue | null>(null);
 
 /** Host-only parts ChatThread has no type for, rendered through `renderPart`. / ChatThread 无对应类型的宿主部件。 */
 type CustomData =
@@ -573,7 +600,15 @@ function toChat(
               };
             if (p.kind === 'tool') {
               if (o.sessions.has(p.title!)) return custom(p.id, { kind: 'session-tool', part: p });
-              const output = m.streaming ? undefined : parseStructured(p.text);
+              const evidence =
+                p.metadata &&
+                ((Array.isArray(p.metadata.artifacts) && p.metadata.artifacts.length > 0) ||
+                  p.metadata.file_changes);
+              const output = m.streaming
+                ? undefined
+                : evidence
+                  ? { result: parseStructured(p.text) ?? p.text, metadata: p.metadata }
+                  : parseStructured(p.text);
               return {
                 id: p.id,
                 type: 'tool',
@@ -639,7 +674,11 @@ function NoticeCard({ message: m, open }: { message: Message; open: (id: string)
           </Button>
         )}
       </header>
-      {body && <Typography.Paragraph className="axc-wb-notice-body">{body}</Typography.Paragraph>}
+      {body && (
+        <Typography.Paragraph type="secondary" style={{ margin: '8px 0 0' }} className="axc-wb-notice-body">
+          {body}
+        </Typography.Paragraph>
+      )}
     </section>
   );
 }
@@ -654,7 +693,7 @@ function StatusBadge({ meta }: { meta: Meta }) {
   );
 }
 function SessionStatus({ id }: { id: string }) {
-  const meta = React.useContext(Presentation).sessionMeta(id);
+  const meta = React.useContext(Presentation)!.sessionMeta(id);
   return meta ? <StatusBadge meta={meta} /> : null;
 }
 
@@ -670,7 +709,7 @@ function parseJson(text: string): Record<string, unknown> | null {
 }
 /** session_* tool call: target conversation, outcome and a jump link. / 会话工具卡片：目标、结果与跳转。 */
 function SessionToolCard({ part }: { part: MessagePart }) {
-  const p = React.useContext(Presentation);
+  const p = React.useContext(Presentation)!;
   const data = parseJson(part.text) ?? {};
   const target = typeof data.session_id === 'string' ? data.session_id : '';
   const meta = target ? p.sessionMeta(target) : undefined;
@@ -694,7 +733,7 @@ function SessionToolCard({ part }: { part: MessagePart }) {
                     ? '等待超时'
                     : '';
   return (
-    <div data-part-id={part.id} data-session-tool={part.title} className="axc-wb-card axc-wb-row">
+    <div data-session-tool={part.title} className="axc-wb-card axc-wb-row">
       <IconUserGroup size="small" />
       <Typography.Text type="tertiary">{p.tools.label(part.title!)}</Typography.Text>
       {target && (
@@ -730,7 +769,7 @@ function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean
   const { Link } = useStudio();
   const running = part.status === 'running';
   return (
-    <div data-part-id={part.id} className="axc-wb-card axc-wb-part">
+    <div className="axc-wb-card axc-wb-part">
       <Collapse>
         <Collapse.Panel
           itemKey="body"
@@ -766,6 +805,7 @@ function renderCustom(part: Extract<ChatPart, { type: 'custom' }>, open: (id: st
 
 // ---------- Conversation ----------
 function Conversation({
+  drafts,
   scope,
   id,
   toolbar,
@@ -775,6 +815,7 @@ function Conversation({
   onDelete,
   onUpdated,
 }: {
+  drafts: Map<string, ConversationDraft>;
   scope: Scope;
   id: string;
   toolbar?: React.ReactNode;
@@ -786,6 +827,48 @@ function Conversation({
 }) {
   const { client, Link, renderMessage } = useStudio();
   const resource = React.useMemo(() => ({ kind: 'conversation' as const, scope, id }), [scope, id]);
+  const threadId = resourceKey(resource);
+  const composer = React.useRef<ChatComposerHandle | null>(null);
+  const restored = React.useRef(false);
+  const savedDraft = React.useRef<ConversationDraft>();
+  // Keep a draft's identity across remounts; edits create a new entry, so late sends cannot clear new input.
+  // 草稿跨卸载保留身份，编辑后建立新记录，避免迟到的发送结果清空新输入。
+  const rememberDraft = React.useCallback(
+    (handle: ChatComposerHandle) => {
+      const snapshot = handle.getDraft();
+      const entry =
+        savedDraft.current?.snapshot.revision === snapshot.revision
+          ? savedDraft.current
+          : { snapshot, handle };
+      entry.snapshot = snapshot;
+      entry.handle = handle;
+      savedDraft.current = entry;
+      drafts.set(threadId, entry);
+      return entry;
+    },
+    [drafts, threadId],
+  );
+  const bindComposer = React.useCallback(
+    (handle: ChatComposerHandle | null) => {
+      if (!handle && composer.current) rememberDraft(composer.current).handle = null;
+      composer.current = handle;
+      if (handle) {
+        if (!restored.current) {
+          restored.current = true;
+          const entry = drafts.get(threadId);
+          if (entry) {
+            handle.setDraft(entry.snapshot);
+            entry.snapshot = handle.getDraft();
+            savedDraft.current = entry;
+          }
+        }
+        rememberDraft(handle);
+      }
+    },
+    [drafts, threadId, rememberDraft],
+  );
+  const [recall, setRecall] = React.useState<{ item: ChatQueueItem; draft: ChatComposerDraftSnapshot }>();
+  const recalling = React.useRef(false);
   const { snapshot: s, error, busy, command } = useResource(client, resource);
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
@@ -846,7 +929,36 @@ function Conversation({
   };
   const send = async ({ requestId, text, attachments, mode }: ChatSendPayload) => {
     setUploadError('');
+    const submitted = composer.current ? rememberDraft(composer.current) : undefined;
     await command({ type: 'send', requestId, text, attachments, mode });
+    if (!mounted.current && submitted && drafts.get(threadId) === submitted) {
+      if (submitted.handle) {
+        if (submitted.handle.setDraft({ text: '', attachments: [] }, submitted.snapshot))
+          submitted.snapshot = submitted.handle.getDraft();
+      } else drafts.delete(threadId);
+    }
+  };
+  const recallQueued = async () => {
+    const handle = composer.current;
+    if (!handle || !recall) return false;
+    // Confirmed replacement aborts pending uploads before the queue mutation. / 确认替换后先中止旧上传再修改队列。
+    if (!handle.setDraft(recall.draft, recall.draft)) {
+      setRecall({ ...recall, draft: handle.getDraft() });
+      throw new Error('草稿已变化，请核对后重新确认取回');
+    }
+    setRecall({ ...recall, draft: handle.getDraft() });
+    recalling.current = true;
+    try {
+      const result = await command({ type: 'cancelRequest', requestId: recall.item.id });
+      const event = result.events?.find((e) => e.kind === 'queue' && e.value.id === recall.item.id);
+      if (!event || event.kind !== 'queue') throw new Error('取回未返回排队消息，请刷新会话核对');
+      const draft = { text: event.value.text, attachments: event.value.attachments ?? [] };
+      if (!handle.setDraft(draft))
+        drafts.set(threadId, { snapshot: { ...draft, threadId, revision: 0 }, handle: null });
+      else handle.focus();
+    } finally {
+      recalling.current = false;
+    }
   };
   // Conversations referenced by session tools or notices, refreshed while any of them is running.
   // 会话工具或通知引用的会话；其中有运行中的会话时定期刷新。
@@ -903,37 +1015,47 @@ function Conversation({
         });
     return [...seen.values()];
   }, [s?.messages, agentInfo?.avatar]);
-  const pending = (s?.prompts ?? []).filter((p) => p.status === 'pending');
   const prompts = React.useMemo(
     () =>
-      pending.flatMap((p): ChatPrompt[] =>
-        p.kind === 'approval'
-          ? [
-              {
-                id: p.id,
-                type: 'approval',
-                title: 'Agent 想调用工具',
-                toolName: p.toolName ?? '',
-                ...(p.arguments && Object.keys(p.arguments).length ? { args: p.arguments } : {}),
-                ...(p.riskLevel ? { risk: `风险：${p.riskLevel}` } : {}),
-                allowReason: false,
-                status: p.status,
-              },
-            ]
-          : p.kind === 'question'
+      (s?.prompts ?? [])
+        .filter((p) => p.status === 'pending')
+        .flatMap((p): ChatPrompt[] =>
+          p.kind === 'approval'
             ? [
                 {
                   id: p.id,
-                  type: 'question',
-                  question: p.question ?? '',
-                  options: p.options ?? [],
-                  allowFreeText: true,
+                  type: 'approval',
+                  title: 'Agent 想调用工具',
+                  toolName: p.toolName ?? '',
+                  ...(p.arguments && Object.keys(p.arguments).length ? { args: p.arguments } : {}),
+                  ...(p.riskLevel ? { risk: `风险：${p.riskLevel}` } : {}),
+                  allowReason: false,
                   status: p.status,
                 },
               ]
-            : [],
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+            : p.kind === 'question'
+              ? [
+                  {
+                    id: p.id,
+                    type: 'question',
+                    question: p.question ?? '',
+                    options: p.options ?? [],
+                    allowFreeText: true,
+                    status: p.status,
+                  },
+                ]
+              : [
+                  {
+                    id: p.id,
+                    type: 'approval',
+                    title: `Agent 想${p.level === 'operate' ? '操作' : '读取'}会话「${p.targetTitle}」`,
+                    toolName: 'session_access',
+                    approveOptions: accessOptions,
+                    allowReason: false,
+                    status: p.status,
+                  },
+                ],
+        ),
     [s?.prompts],
   );
   const queued = (s?.queue ?? []).filter((q) => q.mode === 'queue' && q.status === 'pending');
@@ -966,18 +1088,10 @@ function Conversation({
     ...(!busy &&
       c?.cancelRequest && {
         remove: (requestId: string) => act({ type: 'cancelRequest', requestId }),
-        // Edit = cancel the request and send the edited text again, like taking it back into the composer.
-        // 编辑等同于取消原请求后重新发送修改后的文本（原来是取回输入框）。
-        edit: async (requestId: string, text: string) => {
-          const item = s.queue.find((q) => q.id === requestId);
-          await command({ type: 'cancelRequest', requestId });
-          await command({
-            type: 'send',
-            requestId: crypto.randomUUID(),
-            text,
-            attachments: item?.attachments ?? [],
-            mode: running && c?.enqueue ? 'enqueue' : 'send',
-          });
+        edit: (requestId: string, text: string) => command({ type: 'editQueued', requestId, text }),
+        recall: (item: ChatQueueItem) => {
+          const draft = composer.current?.getDraft();
+          if (draft) setRecall({ item, draft });
         },
       }),
   };
@@ -985,7 +1099,12 @@ function Conversation({
     <div className="axc-wb-header">
       <div className="axc-wb-header-bar">
         {listToggle}
-        <Typography.Title heading={6} ellipsis={{ showTooltip: true }} className="axc-wb-header-title">
+        <Typography.Title
+          heading={6}
+          ellipsis={{ showTooltip: true }}
+          style={{ margin: 0 }}
+          className="axc-wb-header-title"
+        >
           {s.meta.title}
         </Typography.Title>
         <span role="status">
@@ -1135,16 +1254,6 @@ function Conversation({
           </Button>
         </section>
       )}
-      {pending
-        .filter((p) => p.kind === 'session_access')
-        .map((p) => (
-          <SessionAccessCard
-            key={p.id}
-            prompt={p}
-            busy={busy || !c?.respond}
-            onRespond={(choice) => act({ type: 'respond', promptId: p.id, choice })}
-          />
-        ))}
       {c?.sendQueued && queued.length > 0 && (
         <section aria-label="队列已暂停" className="axc-wb-card axc-wb-row">
           <Typography.Text type="tertiary" size="small" className="axc-wb-grow">
@@ -1155,14 +1264,6 @@ function Conversation({
           </Button>
         </section>
       )}
-      {c?.approvalMode && s.meta.approvalMode && (
-        <div className="axc-wb-row">
-          <ApprovalMenu
-            mode={s.meta.approvalMode}
-            set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
-          />
-        </div>
-      )}
     </div>
   );
   return (
@@ -1171,6 +1272,7 @@ function Conversation({
         <ChatThread
           className="axc-wb-thread"
           threadId={resourceKey(resource)}
+          composerRef={bindComposer}
           messages={messages}
           actors={actors}
           prompts={prompts}
@@ -1185,16 +1287,40 @@ function Conversation({
           upload={c?.upload && client.upload && !blocked ? upload : undefined}
           Link={Link}
           toolLabel={tools.label}
-          slots={{ header, composerTop }}
+          inputLabel="消息"
+          placeholder="输入消息"
+          slots={{
+            header,
+            composerTop,
+            composerTools: c?.approvalMode && s.meta.approvalMode && (
+              <ApprovalMenu
+                mode={s.meta.approvalMode}
+                set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
+              />
+            ),
+          }}
+          showActorName={(message, previous) => message.actorId !== previous?.actorId}
+          renderPromptDetail={(prompt) => {
+            const source = s.prompts.find((p) => p.id === prompt.id)!;
+            return source.kind === 'session_access' ? <SessionAccessDetail prompt={source} /> : null;
+          }}
           renderPart={(part) => renderCustom(part, onSelect)}
           onRespond={
             c?.respond
-              ? (promptId, answer) =>
-                  command({
+              ? (promptId, answer) => {
+                  const source = s.prompts.find((p) => p.id === promptId)!;
+                  if (source.kind === 'session_access' && 'approved' in answer) {
+                    const choice = answer.approved
+                      ? accessOptions.find((option) => option.id === answer.option)!.id
+                      : 'deny';
+                    return command({ type: 'respond', promptId, choice });
+                  }
+                  return command({
                     type: 'respond',
                     promptId,
                     ...('answer' in answer ? { answer: answer.answer } : { approved: answer.approved }),
-                  })
+                  });
+                }
               : undefined
           }
           onCopy={(m) => navigator.clipboard.writeText(hostMessage(m).text)}
@@ -1225,7 +1351,20 @@ function Conversation({
           }
         />
       </div>
-      <Dialog visible={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息">
+      <Dialog
+        visible={!!recall}
+        title="取回排队消息"
+        okText="取回编辑"
+        onClose={() => {
+          if (!recalling.current) setRecall(undefined);
+        }}
+        onOk={recallQueued}
+      >
+        {recall && (recall.draft.text || recall.draft.attachments.length)
+          ? '将替换输入框中现有的文字和附件。取回的消息会退出发送队列，编辑后需重新发送。'
+          : '这条消息和附件将回到输入框并退出发送队列，编辑后需重新发送。'}
+      </Dialog>
+      <Dialog closeOnly visible={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息">
         <Descriptions
           size="small"
           data={[
@@ -1259,7 +1398,7 @@ function Conversation({
         />
         {c?.grants && infoOpen && <GrantList command={command} />}
       </Dialog>
-      <Dialog visible={forkOpen} onClose={() => setForkOpen(false)} title="开分支" width="medium">
+      <Dialog closeOnly visible={forkOpen} onClose={() => setForkOpen(false)} title="开分支" width="medium">
         {forkOpen && (
           <ForkPicker
             messages={s.messages}
@@ -1362,45 +1501,18 @@ function ForkPicker({
   );
 }
 
-/**
- * Session-access request: the run is paused until the user picks a scope. ChatPrompt has no three-way
- * choice, so it stays a host card above the composer.
- * 会话授权请求：选择范围前运行暂停；ChatPrompt 不支持三选一，保留为输入框上方的宿主卡片。
- */
-function SessionAccessCard({
-  prompt: p,
-  busy,
-  onRespond,
-}: {
-  prompt: Prompt;
-  busy: boolean;
-  onRespond: (choice: AccessChoice) => void;
-}) {
+const accessOptions: { id: Exclude<AccessChoice, 'deny'>; label: string }[] = [
+  { id: 'session', label: '仅这个会话' },
+  { id: 'agent', label: '该 Agent 的全部会话' },
+];
+/** Host authorization context inside UIKit's approval card. / UIKit 审批卡中的宿主授权上下文。 */
+function SessionAccessDetail({ prompt: p }: { prompt: Prompt }) {
   return (
-    <section aria-label="会话授权" className="axc-wb-card axc-wb-access">
-      <header className="axc-wb-row">
-        <IconKey size="small" className="axc-wb-warn" />
-        <Typography.Text strong>
-          Agent 想{p.level === 'operate' ? '操作' : '读取'}会话「{p.targetTitle}」
-        </Typography.Text>
-      </header>
-      <Typography.Text type="tertiary" size="small">
-        所属 Agent：{p.targetAgentName || p.targetAgentId}
-        {p.targetScope && p.targetScope !== 'local' && ` · 空间：${p.targetScope}`}
-        {p.level === 'operate' && ' · 操作包括发消息、停止，并包含读取'}
-      </Typography.Text>
-      <div className="axc-wb-actions">
-        <Button size="small" disabled={busy} onClick={() => onRespond('deny')}>
-          拒绝
-        </Button>
-        <Button size="small" disabled={busy} onClick={() => onRespond('agent')}>
-          该 Agent 的全部会话
-        </Button>
-        <Button size="small" theme="solid" disabled={busy} onClick={() => onRespond('session')}>
-          仅这个会话
-        </Button>
-      </div>
-    </section>
+    <Typography.Text type="tertiary" size="small">
+      所属 Agent：{p.targetAgentName || p.targetAgentId}
+      {p.targetScope && p.targetScope !== 'local' && ` · 空间：${p.targetScope}`}
+      {p.level === 'operate' && ' · 操作包括发消息、停止，并包含读取'}
+    </Typography.Text>
   );
 }
 

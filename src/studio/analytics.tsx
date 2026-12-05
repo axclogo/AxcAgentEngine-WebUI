@@ -4,6 +4,8 @@ import { Button, Card, Empty, Space, TabPane, Tabs, Tag, Typography } from '@dou
 import { IconAlertTriangle, IconBulb, IconCoinMoneyStroked } from '@douyinfe/semi-icons';
 import { DataTable, type DataColumn } from '@axclogo/uikit/table';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
 import { Combobox } from '../select';
 import { Page, PageBody, PageHeader, LoadState, keys, formatTokens } from './page';
@@ -128,7 +130,7 @@ export function AnalyticsManager() {
           ]}
         />
       </PageHeader>
-      <PageBody className="axc-analytics-body">
+      <PageBody>
         <Tabs type="button" defaultActiveKey="failures" className="axc-analytics-tabs">
           <TabPane
             itemKey="failures"
@@ -188,7 +190,7 @@ function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id:
     queryKey: keys.analytics('failures', query.agentId ?? '', query.days),
     queryFn: ({ signal }) => client.analytics.failures(query, signal),
   });
-  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
+  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   if (!r.records)
     return (
@@ -244,7 +246,7 @@ function Distill({ query }: { query: AnalyticsQuery }) {
     queryKey: keys.analytics('distill', query.agentId ?? '', query.days),
     queryFn: ({ signal }) => client.analytics.distill(query, signal),
   });
-  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
+  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   if (!r.traces) return <Empty image={<IconBulb size="extra-large" />} title="这段时间还没有运行记录" />;
   const rules = (title: string, list: typeof r.rules, tone: 'blue' | 'red') =>
@@ -325,7 +327,7 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
     queryKey: keys.analytics('cost', query.agentId ?? '', query.days),
     queryFn: ({ signal }) => client.analytics.cost(query, signal),
   });
-  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} />;
+  if (!q.data) return <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   if (!r.samples)
     return <Empty image={<IconCoinMoneyStroked size="extra-large" />} title="这段时间还没有运行记录" />;

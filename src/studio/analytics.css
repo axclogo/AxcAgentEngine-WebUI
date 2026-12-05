@@ -1,6 +1,3 @@
-.axc-analytics-body {
-  padding: 20px 24px;
-}
 .axc-analytics-tabs {
   max-width: 1024px;
 }
@@ -13,12 +10,12 @@
 .axc-analytics-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   padding-top: 16px;
 }
 .axc-analytics-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
   gap: 12px;
 }
 .axc-analytics-num {
@@ -69,10 +66,7 @@
   font-size: 12px;
 }
 .axc-analytics-examples li {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .axc-analytics-h {
   margin-bottom: 8px;
@@ -85,5 +79,9 @@
 .axc-analytics-split {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: 24px;
+}
+.axc-analytics-split > * {
+  flex: 1 1 320px;
+  min-width: 0;
 }

@@ -1,6 +1,3 @@
-.axc-evals-body {
-  padding: 16px;
-}
 .axc-evals-name {
   display: flex;
   flex-direction: column;
@@ -97,4 +94,10 @@
 }
 .axc-evals-verdict {
   width: 112px;
+}
+
+@media (hover: none) {
+  .axc-evals-case-delete {
+    opacity: 1;
+  }
 }

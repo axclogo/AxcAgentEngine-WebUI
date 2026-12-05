@@ -150,9 +150,3 @@ export const studio = (host: Host, extra: Partial<React.ComponentProps<typeof St
       children,
     });
   };
-export function clickMenu(name: string) {
-  // Radix menus open on pointerdown/keyboard; Enter works the same in jsdom. / Radix 菜单在 jsdom 中用键盘打开。
-  const { fireEvent, screen } = require('@testing-library/react');
-  const trigger = screen.getByRole('button', { name });
-  fireEvent.keyDown(trigger, { key: 'Enter' });
-}

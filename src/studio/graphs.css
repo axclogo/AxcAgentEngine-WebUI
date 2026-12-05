@@ -1,6 +1,3 @@
-.axc-graphs-body {
-  padding: 16px;
-}
 .axc-graphs-name {
   display: flex;
   flex-direction: column;
@@ -127,17 +124,18 @@
 }
 .axc-graphs-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
 .axc-graphs-relation {
   display: grid;
-  grid-template-columns: 1fr 160px 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   align-items: start;
   gap: 16px;
 }
-.axc-graphs-relation .semi-select,
-.axc-graphs-pair .semi-autocomplete,
-.axc-graphs-relation .semi-autocomplete {
-  width: 100%;
+
+@media (hover: none) {
+  .axc-graphs-row-action {
+    opacity: 1;
+  }
 }

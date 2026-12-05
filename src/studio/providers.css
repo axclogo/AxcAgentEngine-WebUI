@@ -1,6 +1,3 @@
-.axc-providers-body {
-  padding: 16px;
-}
 .axc-providers-link {
   cursor: pointer;
   padding: 0;
@@ -66,10 +63,11 @@
 .axc-providers-grid {
   border: 1px solid var(--semi-color-border);
   border-radius: var(--semi-border-radius-medium);
-  overflow: hidden;
+  overflow: auto;
 }
 .axc-providers-grid-row {
   display: grid;
+  min-width: 720px;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 96px 56px 80px 80px 32px;
   align-items: center;
   gap: 8px;

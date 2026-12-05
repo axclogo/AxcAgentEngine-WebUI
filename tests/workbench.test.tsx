@@ -101,6 +101,78 @@ it('slow old send cannot clear another session draft', async () => {
   fireEvent.change(input(), { target: { value: 'B 草稿' } });
   await act(async () => pending.resolve({}));
   expect(input().value).toBe('B 草稿');
+  fireEvent.click(screen.getByText('a'));
+  await screen.findByRole('heading', { name: 'a' });
+  await waitFor(() => expect(input().value).toBe(''));
+});
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'a late send settles the restored draft without clearing new edits (%s, %s)',
+  async (edited, leaveAgain) => {
+    const { host } = fixtureHost();
+    const pending = deferred<{}>();
+    host.command = vi.fn(() => pending.promise);
+    await open(host);
+    fireEvent.change(input(), { target: { value: 'A 已发送内容' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    fireEvent.click(screen.getByText('b'));
+    await screen.findByRole('heading', { name: 'b' });
+    fireEvent.click(screen.getByText('a'));
+    await screen.findByRole('heading', { name: 'a' });
+    await waitFor(() => expect(input().value).toBe('A 已发送内容'));
+    if (edited) fireEvent.change(input(), { target: { value: 'A 新草稿' } });
+    if (leaveAgain) {
+      fireEvent.click(screen.getByText('b'));
+      await screen.findByRole('heading', { name: 'b' });
+    }
+    await act(async () => pending.resolve({}));
+    if (leaveAgain) {
+      fireEvent.click(screen.getByText('a'));
+      await screen.findByRole('heading', { name: 'a' });
+    }
+    await waitFor(() => expect(input().value).toBe(edited ? 'A 新草稿' : ''));
+  },
+);
+it('queue editing updates the existing request once and retains failed input', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: { ...snapshot(r.id).meta, capabilities: { ...snapshot().meta.capabilities, cancelRequest: true } },
+    queue: [
+      {
+        id: 'q',
+        order: 1,
+        text: '原排队消息',
+        status: 'pending' as const,
+        mode: 'queue' as const,
+        attachments: [{ id: 'att', name: 'proof.txt', url: '/proof', contentType: 'text/plain', size: 5 }],
+      },
+    ],
+  }));
+  host.command = vi.fn(async () => {
+    throw new Error('队列写入失败');
+  });
+  await open(host);
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  const row = (await screen.findAllByText('原排队消息'))
+    .at(-1)!
+    .closest('.axc-chat-queue-row') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: '编辑' }));
+  const editor = within(row).getByRole('textbox');
+  fireEvent.change(editor, { target: { value: '修改后' } });
+  fireEvent.click(within(row).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
+  expect(host.command).toHaveBeenCalledWith(expect.anything(), {
+    type: 'editQueued',
+    requestId: 'q',
+    text: '修改后',
+  });
+  await waitFor(() => expect((editor as HTMLInputElement).value).toBe('修改后'));
+  expect(input().value).toBe('');
 });
 it('attachment upload failure, cancellation and retry retain the same composer', async () => {
   const { host } = fixtureHost();
@@ -139,6 +211,94 @@ it('attachment upload failure, cancellation and retry retain the same composer',
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
   expect(vi.mocked(host.command).mock.calls[0][1]).toMatchObject({ attachments: [{ id: 'asset' }] });
+});
+it('recalling a queued message restores its attachments without uploading them again', async () => {
+  const { host } = fixtureHost();
+  const attachment = { id: 'att', name: 'proof.txt', url: '/proof', contentType: 'text/plain' };
+  host.upload = vi.fn(async () => attachment);
+  const queued = {
+    id: 'q',
+    order: 1,
+    text: '排队草稿',
+    mode: 'queue' as const,
+    status: 'pending' as const,
+    attachments: [attachment],
+  };
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    queue: [queued],
+    meta: {
+      ...snapshot(r.id).meta,
+      capabilities: { ...snapshot().meta.capabilities, cancelRequest: true, upload: true },
+    },
+  }));
+  host.command = vi.fn(async (_r, c) =>
+    c.type === 'cancelRequest'
+      ? { events: [{ seq: 2, kind: 'queue' as const, value: { ...queued, status: 'cancelled' as const } }] }
+      : {},
+  );
+  await open(host);
+  fireEvent.change(input(), { target: { value: '已有草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回' }));
+  await screen.findByText(/将替换输入框中现有/);
+  expect(host.command).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  await waitFor(() => expect(input().value).toBe('排队草稿'));
+  await screen.findByText('proof.txt');
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledTimes(2));
+  expect(host.command).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      type: 'send',
+      text: '排队草稿',
+      attachments: [attachment],
+    }),
+  );
+  expect(host.upload).not.toHaveBeenCalled();
+});
+it('failed recall preserves the queue and the existing draft', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: { ...snapshot(r.id).meta, capabilities: { ...snapshot().meta.capabilities, cancelRequest: true } },
+    queue: [{ id: 'q', order: 1, text: '排队草稿', mode: 'queue' as const, status: 'pending' as const }],
+  }));
+  host.command = vi.fn(async () => {
+    throw new Error('取回被拒绝');
+  });
+  await open(host);
+  fireEvent.change(input(), { target: { value: '保留现有草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
+  await screen.findAllByText('取回被拒绝');
+  expect(input().value).toBe('保留现有草稿');
+  expect(screen.getAllByText('排队草稿').length).toBeGreaterThan(0);
+});
+it('conversation switches retain separate draft text and local attachments', async () => {
+  const { host } = fixtureHost();
+  host.upload = vi.fn(async () => ({ id: 'a', name: 'local.txt', url: '/a', contentType: 'text/plain' }));
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: { ...snapshot(r.id).meta, capabilities: { ...snapshot().meta.capabilities, upload: true } },
+  }));
+  await open(host);
+  fireEvent.change(input(), { target: { value: 'A 草稿' } });
+  fireEvent.paste(input(), {
+    clipboardData: { files: [new File(['proof'], 'local.txt', { type: 'text/plain' })], getData: () => '' },
+  });
+  await screen.findByText(/local\.txt/);
+  fireEvent.click(screen.getByText('b'));
+  await screen.findByRole('heading', { name: 'b' });
+  fireEvent.change(input(), { target: { value: 'B 草稿' } });
+  expect(screen.queryByText(/local\.txt/)).toBeNull();
+  fireEvent.click(screen.getByText('a'));
+  await screen.findByRole('heading', { name: 'a' });
+  await waitFor(() => expect(input().value).toBe('A 草稿'));
+  await screen.findByText(/local\.txt/);
 });
 it('topic switches discard slow list and old subscriptions; workshop source is read-only', async () => {
   const { host } = fixtureHost();
@@ -355,4 +515,44 @@ it('tool cards display the name returned by the plugin catalog', async () => {
   await open(host);
   expect(await screen.findByText('声明提供的查询名称')).toBeTruthy();
   expect((host as any).plugins).toHaveBeenCalled();
+});
+it('consecutive messages hide repeated sender names and IME Escape preserves an edit', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot('a'),
+    meta: { ...snapshot('a').meta, capabilities: { ...snapshot('a').meta.capabilities, editMessage: true } },
+    messages: [
+      message('1', '第一段', '同一助手'),
+      message('2', '第二段', '同一助手'),
+      { ...message('3', '原始消息', '用户'), role: 'user' as const, startsRun: true, rewindable: true },
+    ],
+  }));
+  await open(host);
+  expect(screen.getAllByText('同一助手')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  const editor = screen.getByLabelText('编辑消息');
+  fireEvent.change(editor, { target: { value: '编辑中' } });
+  fireEvent.compositionStart(editor);
+  fireEvent.keyDown(editor, { key: 'Escape', keyCode: 229, isComposing: true });
+  expect(screen.getByLabelText('编辑消息')).toBeTruthy();
+  fireEvent.compositionEnd(editor);
+  fireEvent.keyDown(editor, { key: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(screen.queryByLabelText('编辑消息')).toBeNull());
+  expect(host.command).not.toHaveBeenCalled();
+});
+
+it('both conversation entry points share one pending operation and failures stay in the main area', async () => {
+  const { host } = fixtureHost();
+  const pending = deferred<ReturnType<typeof snapshot>['meta']>();
+  host.create = vi.fn(() => pending.promise);
+  render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host) });
+  fireEvent.click(await screen.findByRole('button', { name: '开始对话' }));
+  fireEvent.click(screen.getByRole('button', { name: '新会话' }));
+  expect(host.create).toHaveBeenCalledTimes(1);
+  await act(async () => pending.reject(new Error('暂时无法创建会话')));
+  expect(within(screen.getByRole('main')).getByRole('alert').textContent).toContain('暂时无法创建会话');
+  host.create = vi.fn(async () => snapshot('new').meta);
+  fireEvent.click(screen.getByRole('button', { name: '开始对话' }));
+  await screen.findByPlaceholderText('输入消息');
+  expect(host.create).toHaveBeenCalledTimes(1);
 });

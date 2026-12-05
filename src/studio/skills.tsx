@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Button,
   Empty,
@@ -15,15 +15,14 @@ import {
 import type { FormApi } from '@douyinfe/semi-ui/lib/es/form/interface';
 import { IconDelete, IconEdit, IconPlus, IconStar, IconUpload } from '@douyinfe/semi-icons';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Drawer } from '@axclogo/uikit/drawer';
+import { EditorModal } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
-import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import { skillInputSchema, type Skill, type SkillInput } from './schema';
-import { Page, PageBody, PageHeader, LoadState, keys, formatTime, matches } from './page';
+import { Page, PageBody, PageHeader, LoadState, useAction, keys, formatTime, matches } from './page';
 import { Markdown } from '../markdown';
 import { errorText } from '../state';
 import './skills.css';
@@ -39,22 +38,6 @@ const blank: SkillInput = {
 const toInput = ({ id: _i, createdAt: _c, updatedAt: _u, ...rest }: Skill): SkillInput => rest;
 
 /** Mutation that refreshes skill data and reports through UIKit toasts. / 刷新技能数据并以 UIKit 提示反馈。 */
-function useSkillAction<V, R>(
-  fn: (v: V) => Promise<R>,
-  invalidate: QueryKey[],
-  success?: string | ((r: R) => string),
-) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: (r) => {
-      for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
-      if (success) notify.success(typeof success === 'function' ? success(r) : success);
-    },
-    onError: (e) => notify.error(errorText(e)),
-  });
-}
-
 export function SkillManager() {
   const { client } = useStudio();
   const q = useQuery({ queryKey: keys.skills, queryFn: ({ signal }) => client.skills.list(signal) });
@@ -66,20 +49,17 @@ export function SkillManager() {
   });
   const [deleting, setDeleting] = React.useState<Skill>();
   const edit = (skill: Skill | null) => setEditor((e) => ({ open: true, skill, key: e.key + 1 }));
-  const importer = useSkillAction(
-    (f: File) => client.skills.import(f),
-    [keys.skills],
-    (s) => `已导入技能「${s.name}」`,
-  );
-  const toggle = useSkillAction(
-    (s: Skill) => client.skills.update(s.id, { ...toInput(s), enabled: !s.enabled }),
-    [keys.skills, keys.agents],
-  );
-  const remove = useSkillAction(
-    (s: Skill) => client.skills.remove(s.id),
-    [keys.skills, keys.agents],
-    '已删除',
-  );
+  const importer = useAction((f: File) => client.skills.import(f), {
+    invalidate: [keys.skills],
+    success: (s) => `已导入技能「${s.name}」`,
+  });
+  const toggle = useAction((s: Skill) => client.skills.update(s.id, { ...toInput(s), enabled: !s.enabled }), {
+    invalidate: [keys.skills, keys.agents],
+  });
+  const remove = useAction((s: Skill) => client.skills.remove(s.id), {
+    invalidate: [keys.skills, keys.agents],
+    success: '已删除',
+  });
   const rows = (q.data ?? []).filter((s) => matches(keyword, s.name, s.description, ...s.triggerKeywords));
   const columns: DataColumn<Skill>[] = [
     {
@@ -149,8 +129,8 @@ export function SkillManager() {
         title="Skills"
         description="可复用的技能说明（SKILL.md）。绑定到 Agent 后，模型按需加载并遵循其中的指令。"
       />
-      <PageBody className="axc-skills-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<Skill>
             rows={rows}
@@ -158,6 +138,7 @@ export function SkillManager() {
             columns={columns}
             actions={actions}
             actionOverflow={1}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
@@ -198,7 +179,7 @@ export function SkillManager() {
         )}
       </PageBody>
       <SkillEditor
-        key={editor.key}
+        formKey={editor.key}
         open={editor.open}
         skill={editor.skill}
         onClose={() => setEditor((e) => ({ ...e, open: false }))}
@@ -216,15 +197,27 @@ export function SkillManager() {
   );
 }
 
-function SkillEditor({ open, skill, onClose }: { open: boolean; skill: Skill | null; onClose: () => void }) {
+function SkillEditor({
+  open,
+  skill,
+  onClose,
+  formKey,
+}: {
+  open: boolean;
+  skill: Skill | null;
+  onClose: () => void;
+  formKey: number;
+}) {
   const { client } = useStudio();
   const initial = skill ? toInput(skill) : blank;
   const formApi = React.useRef<FormApi<SkillInput>>();
   const [instructions, setInstructions] = React.useState(initial.instructions);
-  const save = useSkillAction(
+  React.useEffect(() => {
+    if (open) setInstructions(skill ? toInput(skill).instructions : blank.instructions);
+  }, [open, skill]);
+  const save = useAction(
     (v: SkillInput) => (skill ? client.skills.update(skill.id, v) : client.skills.create(v)),
-    [keys.skills, keys.agents],
-    skill ? '已保存' : '已创建技能',
+    { invalidate: [keys.skills, keys.agents], success: skill ? '已保存' : '已创建技能' },
   );
   const submit = () => {
     const parsed = skillInputSchema.safeParse({ ...initial, ...(formApi.current?.getValues() ?? {}) });
@@ -242,9 +235,9 @@ function SkillEditor({ open, skill, onClose }: { open: boolean; skill: Skill | n
     void save.mutateAsync(parsed.data).then(onClose, () => undefined);
   };
   return (
-    <Drawer
-      open={open}
-      size="large"
+    <EditorModal
+      visible={open}
+      width={720}
       title={skill ? `编辑 ${skill.name}` : '新建技能'}
       onClose={onClose}
       footer={
@@ -260,6 +253,7 @@ function SkillEditor({ open, skill, onClose }: { open: boolean; skill: Skill | n
         保存为 SKILL.md，与引擎技能插件的目录格式一致。
       </Typography.Text>
       <Form<SkillInput>
+        key={formKey}
         labelPosition="top"
         initValues={initial}
         getFormApi={(api) => (formApi.current = api)}
@@ -302,6 +296,6 @@ function SkillEditor({ open, skill, onClose }: { open: boolean; skill: Skill | n
           </TabPane>
         </Tabs>
       </Form>
-    </Drawer>
+    </EditorModal>
   );
 }

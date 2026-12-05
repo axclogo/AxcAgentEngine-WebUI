@@ -1,11 +1,7 @@
-"""Single-user local host: resources, commands, durable state, engine execution. / 本地单用户宿主。
-
-``HostService`` owns the engine, the database and every management service; conversations and
-simulations follow the resource + snapshot + SSE event protocol in ``src/core.ts``.
-"""
+"""Own single-user resources, commands and engine execution. / 管理本地单用户资源、命令和引擎执行。"""
 import asyncio
 import base64
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing
 from copy import deepcopy
 import json
 import logging
@@ -16,6 +12,7 @@ from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, RunO
 from axc_agent_engine.sidecar.multi_agent import MultiAgentSession, SessionMode, SessionConfig
 from axc_agent_engine.sidecar.simulation import SIMULATION_MODE_ADAPTERS, AgentPolicyAdapter, AgentProfile
 from ..crypto import SecretBox
+from ..artifacts import PersistentArtifactStore
 from ..db import Checkpoints, Database, KVStore, Messages
 from ..models import LocalScope, configured_model, openai_client
 from .agents import AgentService, build_registry, plugin_catalog
@@ -50,9 +47,6 @@ RECEIPTED = ('send', 'interview', 'editMessage')
 HALT_TIMEOUT = 10  # Seconds to wait for a cancelled run to settle during edit. / 编辑时等待被停止运行结束的秒数。
 logger = logging.getLogger(__name__)
 
-
-
-
 def scoped(scope):
     parsed = LocalScope.model_validate(scope)
     if parsed.shortcut:
@@ -77,18 +71,10 @@ class HostService:
         self.registry = build_registry()
         self.kv = KVStore(self.db)
         self.tool_failures = ToolFailures()
+        self.artifacts = PersistentArtifactStore(self.db)
         self.host_tasks = HostTasks(self.data)
         self.host_tasks.host = self
-        workspaces = self.data / 'workspaces'
-        workspaces.mkdir(parents=True, exist_ok=True)
-        self.video = VideoProjects(self.db, self.data)
-        self.engine = create_host(
-            plugin_registry=self.registry,
-            runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
-            # Commands run inside {data}/workspaces; each agent's runtime.workspace is a folder there. Not an OS sandbox.
-            # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
-            services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
-                                  audit_sink=self.tool_failures, command_executor=WorkspaceCommandExecutor(str(workspaces))))
+        self.engine = self.create_engine()
         # Shared model override (tests / fixture mode); None resolves each agent's providers.
         # 共享模型覆盖（测试或 fixture 模式）；None 表示按 Agent 解析提供商。
         self.model = model if model is not None else configured_model()
@@ -109,16 +95,29 @@ class HostService:
         self.memories = MemoryService(self.kv)
         self.tasks = {}
         self.running: set[asyncio.Task] = set()
+        self.stopping: set[asyncio.Task] = set()  # Consumers already cleaning after cancel_run. / 已取消、正在清理的消费者。
         self.replies: dict[str, _Reply] = {}  # Each conversation's current reply. / 各会话当前运行的回复。
         self.channels: dict[str, PromptChannel] = {}
         self.closing = False
+        self.closed = False
         self.gates = {}
         self.listeners = {}
         self.locks = {}
         self.agent_lock = asyncio.Lock()
         self.restart_state()
-        if seed:
-            seed_demo(self)
+        self.seed_requested = seed
+
+    def create_engine(self):
+        workspaces = self.data / 'workspaces'
+        workspaces.mkdir(parents=True, exist_ok=True)
+        self.video = VideoProjects(self.db, self.data)
+        return create_host(
+            plugin_registry=self.registry,
+            runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
+            # Commands run inside {data}/workspaces; each agent's runtime.workspace is a folder there. Not an OS sandbox.
+            # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
+            services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
+                                  audit_sink=self.tool_failures, artifact_store=self.artifacts, command_executor=WorkspaceCommandExecutor(str(workspaces))))
 
     # ---------- agents ----------
     def agent_row(self, agent_id):
@@ -146,6 +145,8 @@ class HostService:
         self.agent_row(agent_id)
         await self.host_tasks.initialize()
         async with self.agent_lock:
+            if self.closing:
+                raise RuntimeError('宿主正在关闭')
             busy = self.busy(agent_id) or await self.host_tasks.agent_busy(agent_id)
             return await self.agents_svc.instance(self.engine, agent_id, self.model, busy)
 
@@ -436,65 +437,45 @@ class HostService:
                 return saved
             cap = {'generateReport': 'report', 'unarchive': 'archive', 'editPreview': 'editMessage',
                    'listGrants': 'grants', 'revokeGrant': 'grants', 'reorderQueue': 'cancelRequest',
-                   'steerQueued': 'cancelRequest', 'setApprovalMode': 'approvalMode'}.get(action, action)
+                   'steerQueued': 'cancelRequest', 'editQueued': 'cancelRequest',
+                   'setApprovalMode': 'approvalMode'}.get(action, action)
             if action == 'send':
                 cap = command['mode']
             if not self.capabilities(row, scope).get(cap):
                 raise ValueError(f'动作不可用: {action}')
-            result = await self.execute(key, row, scope, command)
+            stopping = self.tasks.get(key) if action == 'stop' else None
+            stopped_run = row['snapshot']['meta']['runId']
+            result = await self.execute(key, row, command)
             if request_id:
                 self.db.put('receipt', receipt_key, result)
-            return result
+        if stopping:
+            # Release the command lock before joining: completed chat tails may drain their queue.
+            # 收拢前释放命令锁，已完成聊天的收尾可能需要此锁处理队列。
+            outcome, = await asyncio.gather(asyncio.shield(stopping), return_exceptions=True)
+            if isinstance(outcome, BaseException) and not isinstance(outcome, asyncio.CancelledError):
+                raise outcome
+            if (not self.closed and self.owns(key, stopped_run)
+                    and self.db.get('resource', key)['snapshot']['meta']['status'] in ('running', 'paused')):
+                # Cancellation before coroutine entry cannot run its exception handler. / 入口前取消不会执行异常处理。
+                status = 'interrupted' if kind == 'conversation' and self.closing else 'cancelled'
+                self.meta(key, status=status)
+                if kind == 'conversation' and not self.closing:
+                    await self.sessions.settled(ident, stopped_run, 'cancelled', False)
+        return result
 
-    async def execute(self, key, row, scope, c):
+    async def execute(self, key, row, c):
         action = c['type']
         m = row['snapshot']['meta']
         if action == 'send':
-            text = c['text'].strip()
-            if not text:
-                raise ValueError('消息不能为空')
-            attachments = self.owned_attachments(key, c.get('attachments') or [])
-            if c['mode'] in ('enqueue', 'priority'):
-                return {'events': [self.enqueue(key, c, text, attachments)]}
-            if m['status'] == 'running':
-                if attachments:
-                    raise ValueError('运行中插入的消息暂不支持附件')
-                await (await self.agent(m['agentId'])).send_message(m['runId'], text, session_id=m['id'], message_id=c['requestId'])
-                self.emit(key, 'queue', dict(id=c['requestId'], order=row['snapshot']['seq'] + 1, text=text,
-                                             status='accepted', runId=m['runId']))
-                if m['autoWakeups']:
-                    self.meta(key, autoWakeups=0)
-                return {'events': [self.live_message(key, text, '你', 'chat', ident=c['requestId'], runId=m['runId'])]}
-            turn = Turn(personal=True, attachments=tuple(attachments), message=dict(ident=c['requestId']))
-            return {'events': [(await self.start_turn(key, text, turn))['event']]}
+            return await self.send_command(key, row, c)
         if action in ('wake', 'editPreview', 'editMessage', 'listGrants', 'revokeGrant'):
             return await self.session_command(key, m, c)
-        if action in ('cancelRequest', 'reorderQueue', 'steerQueued', 'sendQueued'):
+        if action in ('cancelRequest', 'reorderQueue', 'steerQueued', 'sendQueued', 'editQueued'):
             return await self.queue_command(key, m, c)
         if action == 'setApprovalMode':  # Read at each approval, so it applies immediately. / 每次审批时读取，立即生效。
             return {'events': [self.meta(key, approvalMode=c['approvalMode'])]}
-        if action == 'stop':
-            if row['kind'] == 'conversation':
-                try:
-                    self.engine.cancel_run(m['runId'], reason='user_stop')
-                except NotFoundError as exc:
-                    raise ValueError('运行尚未就绪或已结束，请刷新后重试') from exc
-            else:
-                self.tasks[key].cancel()
-                await asyncio.gather(self.tasks[key], return_exceptions=True)
-                # Cancellation before coroutine entry cannot execute its exception handler.
-                if self.db.get('resource', key)['snapshot']['meta']['status'] in ('running', 'paused'):
-                    self.meta(key, status='cancelled')
-            return {}
-        if action == 'resume':
-            if row['kind'] == 'conversation':
-                await self.agent(m['agentId'])
-                self.meta(key, status='running')
-                self.spawn(key, self.run_chat(key, None, m['runId']))
-            else:
-                self.gates[key].set()
-                self.meta(key, status='running')
-            return {}
+        if action in ('stop', 'resume', 'start', 'pause'):
+            return await self.control_command(key, row, action)
         if action == 'fork':
             return await self.fork(row, c['checkpointId'])
         if action in ('archive', 'unarchive'):
@@ -516,6 +497,65 @@ class HostService:
                     self.db.remove('attachment', att_key)
                     (self.data / 'attachments' / f"{att_key}{att['ext']}").unlink(missing_ok=True)
             return {}
+        if action == 'interview':
+            return await self.interview_command(key, m, c)
+        if action == 'respond':
+            prompt = next((p for p in row['snapshot']['prompts'] if p['id'] == c['promptId']), None)
+            channel = self.channels.get(key)
+            if prompt is None or prompt['status'] != 'pending' or channel is None:
+                raise ValueError('该提示不存在或已处理')
+            return {'events': [await channel.respond(prompt, c.get('approved'), c.get('answer'), c.get('choice'))]}
+        if action == 'generateReport':
+            content = render_report(m, row['snapshot']['messages'], self.display)
+            return {'events': [self.emit(key, 'report', content)]}
+        raise ValueError('未知命令')
+
+    async def send_command(self, key, row, c):
+        m = row['snapshot']['meta']
+        text = c['text'].strip()
+        if not text:
+            raise ValueError('消息不能为空')
+        attachments = self.owned_attachments(key, c.get('attachments') or [])
+        if c['mode'] in ('enqueue', 'priority'):
+            return {'events': [self.enqueue(key, c, text, attachments)]}
+        if m['status'] == 'running':
+            if attachments:
+                raise ValueError('运行中插入的消息暂不支持附件')
+            await (await self.agent(m['agentId'])).send_message(m['runId'], text, session_id=m['id'], message_id=c['requestId'])
+            self.emit(key, 'queue', dict(id=c['requestId'], order=row['snapshot']['seq'] + 1, text=text,
+                                         status='accepted', runId=m['runId']))
+            if m['autoWakeups']:
+                self.meta(key, autoWakeups=0)
+            return {'events': [self.live_message(key, text, '你', 'chat', ident=c['requestId'], runId=m['runId'])]}
+        turn = Turn(personal=True, attachments=tuple(attachments), message=dict(ident=c['requestId']))
+        return {'events': [(await self.start_turn(key, text, turn))['event']]}
+
+    async def control_command(self, key, row, action):
+        m = row['snapshot']['meta']
+        if action == 'stop':
+            if row['kind'] == 'conversation':
+                task = self.tasks[key]
+                if task not in self.stopping and not task.done() and not task.cancelling():
+                    try:
+                        self.engine.cancel_run(m['runId'], reason='user_stop')
+                    except NotFoundError:
+                        # The host owns the consumer even before the engine registers its run.
+                        # 引擎登记运行前，消费者任务也由宿主持有并负责取消。
+                        task.cancel()
+                    self.stopping.add(task)
+            else:
+                if not self.tasks[key].cancelling():
+                    self.tasks[key].cancel()
+            return {}
+        if action == 'resume':
+            if row['kind'] == 'conversation':
+                await self.agent(m['agentId'])
+                self.meta(key, status='running')
+                self.spawn(key, self.run_chat(key, None, m['runId']))
+            else:
+                self.gates[key].set()
+                self.meta(key, status='running')
+            return {}
         if action == 'start':
             for agent_id in m['definition']['agents']:
                 await self.agent(agent_id)
@@ -527,30 +567,21 @@ class HostService:
         if action == 'pause':
             self.gates[key].clear()
             return {'events': [self.meta(key, status='paused')]}
-        if action == 'interview':
-            d = m['definition']
-            if c['target'] != 'all' and c['target'] not in d['agents']:
-                raise ValueError('采访对象不属于任务')
-            if not c['question'].strip():
-                raise ValueError('采访问题不能为空')
-            targets = d['agents'] if c['target'] == 'all' else [c['target']]
-            answers = []
-            for target in targets:
-                agent = await self.agent(target)
-                answer = await agent.run(f"任务目标：{d['objective']}\n采访问题：{c['question']}", session_id=f"interview:{m['id']}:{target}")
-                answers.append(f'{self.display(target)}: {answer}')
-            event = self.message(key, '\n\n'.join(answers), '采访', kind='interview', ident=c['requestId'], target=c['target'], question=c['question'])
-            return {'events': [event]}
-        if action == 'respond':
-            prompt = next((p for p in row['snapshot']['prompts'] if p['id'] == c['promptId']), None)
-            channel = self.channels.get(key)
-            if prompt is None or prompt['status'] != 'pending' or channel is None:
-                raise ValueError('该提示不存在或已处理')
-            return {'events': [await channel.respond(prompt, c.get('approved'), c.get('answer'), c.get('choice'))]}
-        if action == 'generateReport':
-            content = render_report(m, row['snapshot']['messages'], self.display)
-            return {'events': [self.emit(key, 'report', content)]}
-        raise ValueError('未知命令')
+
+    async def interview_command(self, key, m, c):
+        d = m['definition']
+        if c['target'] != 'all' and c['target'] not in d['agents']:
+            raise ValueError('采访对象不属于任务')
+        if not c['question'].strip():
+            raise ValueError('采访问题不能为空')
+        targets = d['agents'] if c['target'] == 'all' else [c['target']]
+        answers = []
+        for target in targets:
+            agent = await self.agent(target)
+            answer = await agent.run(f"任务目标：{d['objective']}\n采访问题：{c['question']}", session_id=f"interview:{m['id']}:{target}")
+            answers.append(f'{self.display(target)}: {answer}')
+        event = self.message(key, '\n\n'.join(answers), '采访', kind='interview', ident=c['requestId'], target=c['target'], question=c['question'])
+        return {'events': [event]}
 
     @staticmethod
     def engine_provenance(provenance):
@@ -602,10 +633,15 @@ class HostService:
         for _ in range(int(HALT_TIMEOUT / 0.05)):
             if self.db.get('resource', key)['snapshot']['meta']['status'] != 'running':
                 return
-            try:
-                self.engine.cancel_run(m['runId'], reason='host_halt')
-            except NotFoundError:
-                pass  # Not registered yet or already ended; the loop re-checks the status. / 循环会重新检查状态。
+            task = self.tasks.get(key)
+            if task not in self.stopping and not (task and task.cancelling()):
+                try:
+                    self.engine.cancel_run(m['runId'], reason='host_halt')
+                except NotFoundError:
+                    pass  # Not registered yet or already ended; re-check status. / 尚未登记或已结束，重新检查状态。
+                else:
+                    if task and not task.done():
+                        self.stopping.add(task)
             await asyncio.sleep(0.05)
         raise RuntimeError(f'会话未能在 {HALT_TIMEOUT} 秒内停止：{m["title"]}')
 
@@ -668,6 +704,11 @@ class HostService:
         item = next((q for q in pending if q['id'] == c['requestId']), None)
         if item is None:
             raise ValueError('该排队消息不存在或已发送')
+        if action == 'editQueued':
+            text = c['text'].strip()
+            if not text:
+                raise ValueError('消息不能为空')
+            return {'events': [self.emit(key, 'queue', {**item, 'text': text})]}
         if action == 'cancelRequest':
             return {'events': [self.emit(key, 'queue', {**item, 'status': 'cancelled'})]}
         if m['status'] != 'running':
@@ -795,39 +836,19 @@ class HostService:
             else:
                 prompt = [LLMMessage(role='user', content=self.content_parts(text, attachments))] if attachments else text
                 stream = agent.stream_run(prompt, session_id=m['id'], options=options)
-            async for event in stream:
-                typ = event.type.value
-                tool_error = None
-                if typ == 'cost_update':
-                    # Cumulative for the run (core/llm_caller.py). / 本次运行的累计值。
-                    record['inputTokens'] = event.metadata['input_tokens']
-                    record['outputTokens'] = event.metadata['output_tokens']
-                    reply.usage = {'inputTokens': record['inputTokens'], 'outputTokens': record['outputTokens']}
-                elif typ == 'tool_result':
-                    tool_error = self.tool_failures.pop(m['id'], event.tool_call_id)
-                    record['toolCalls'].append(dict(name=event.tool_name, success=tool_error is None, error=tool_error or ''))
-                if reply.handle(event, typ, tool_error):
-                    pass
-                elif typ in ('done', 'cancelled', 'error'):
-                    settled_status = self.terminal(reply, record, event, typ)
-                elif typ in ('plan_created', 'step_start', 'step_completed', 'state_change'):
-                    kind = 'step' if typ.startswith('step_') else 'plan' if typ == 'plan_created' else 'round'
-                    stable = f'{run}:step:{event.step_id}' if event.step_id else f'{run}:{typ}'
-                    reply.activity(event, kind, stable, 'completed' if typ == 'step_completed' else typ)
-                self.ack_queue(key, event)
-                if typ not in ('stream_delta', 'thinking_delta', 'tool_args_preview'):
-                    await self.sync_checkpoints(key, run)
+            async with aclosing(stream):
+                async for event in stream:
+                    typ = self.fold_chat_event(reply, record, event)
+                    if typ in ('done', 'cancelled', 'error'):
+                        settled_status = self.terminal(reply, record, event, typ)
+                    self.ack_queue(key, event)
+                    if typ not in ('stream_delta', 'thinking_delta', 'tool_args_preview'):
+                        await self.sync_checkpoints(key, run)
             if settled_status:
                 await self.mark_rewindable(key, run)
             await self.sync_checkpoints(key, run, final=True)
-        except asyncio.CancelledError:
-            if settled_status:
-                # Cancelled during the tail: the run already finished; keep it and let startup notify.
-                # 收尾阶段被取消：运行已结束，保留终态，由启动时补发通知。
-                self.sessions.settle(run, settled_status)
-            elif self.owns(key, run):
-                self.meta(key, status='interrupted')
-            raise
+        except asyncio.CancelledError as exc:
+            settled_status = self.settle_chat_cancel(key, run, settled_status, exc)
         except Exception as exc:
             settled_status = self.failed(reply, record, exc, settled_status)
         finally:
@@ -837,6 +858,41 @@ class HostService:
             await self.sessions.settled(m['id'], run, settled_status, self.closing)
             if settled_status == 'done' and not self.closing:
                 await self.drain(key)
+
+    def settle_chat_cancel(self, key, run, settled_status, error):
+        if settled_status:
+            # Cancelled during the tail: the run already finished; keep it and let startup notify.
+            # 收尾阶段被取消：运行已结束，保留终态，由启动时补发通知。
+            self.sessions.settle(run, settled_status)
+            raise error
+        elif asyncio.current_task() in self.stopping and not self.closing:
+            settled_status = 'cancelled'
+            if self.owns(key, run):
+                self.meta(key, status='cancelled')
+        else:
+            if self.owns(key, run):
+                self.meta(key, status='interrupted')
+            raise error
+        return settled_status
+
+    def fold_chat_event(self, reply, record, event):
+        typ = event.type.value
+        tool_error = None
+        if typ == 'cost_update':
+            # Cumulative for the run (core/llm_caller.py). / 本次运行的累计值。
+            record['inputTokens'] = event.metadata['input_tokens']
+            record['outputTokens'] = event.metadata['output_tokens']
+            reply.usage = {'inputTokens': record['inputTokens'], 'outputTokens': record['outputTokens']}
+        elif typ == 'tool_result':
+            tool_error = self.tool_failures.pop(record['conversationId'], event.tool_call_id)
+            record['toolCalls'].append(dict(name=event.tool_name, success=tool_error is None, error=tool_error or ''))
+        if reply.handle(event, typ, tool_error):
+            pass
+        elif typ in ('plan_created', 'step_start', 'step_completed', 'state_change'):
+            kind = 'step' if typ.startswith('step_') else 'plan' if typ == 'plan_created' else 'round'
+            stable = f'{reply.run}:step:{event.step_id}' if event.step_id else f'{reply.run}:{typ}'
+            reply.activity(event, kind, stable, 'completed' if typ == 'step_completed' else typ)
+        return typ
 
     async def close_run(self, channel, reply, record):
         """Release what a run held; a newer run may own the conversation by now.
@@ -958,31 +1014,36 @@ class HostService:
         return [x for x in snapshot['messages'] if not x.get('streaming')
                 and (start is None or x['order'] < start or x.get('runId') == run)]
 
+    async def run_discussion(self, key, agents, d, task_ids):
+        m = self.db.get('resource', key)['snapshot']['meta']
+        factory = await self.host_tasks.discussion(f"{m['id']}-{uid()}", d, task_ids)
+        session = MultiAgentSession(
+            agents=agents[1:] if d['mode'] == 'supervisor' else agents,
+            runtime=self.engine.tasks, contract_factory=factory,
+            config=SessionConfig(mode=SessionMode(d['mode']),
+                topic=f"{d['topic']}\n目标：{d['objective']}\n{d['background']}\n{d['persona']}",
+                max_rounds=d['maxRounds'], supervisor=agents[0] if d['mode'] == 'supervisor' else None))
+        async for event in session.stream():
+            await self.gates[key].wait()
+            typ = str(event.type)
+            self.meta(key, round=event.round_num)
+            if typ == 'message':
+                self.message(key, event.content, self.display(event.agent_name))
+            elif typ in ('round_start', 'round_end', 'system'):
+                self.message(key, event.content or typ, '系统阶段', 'system', 'phase')
+            elif typ == 'error':
+                raise RuntimeError(event.content)
+            elif typ == 'done':
+                self.meta(key, status='completed')
+
     async def run_simulation(self, key):
         row = self.db.get('resource', key)
         m, d = row['snapshot']['meta'], row['snapshot']['meta']['definition']
+        task_ids = []
         try:
             agents = [await self.agent(agent_id) for agent_id in d['agents']]
             if d['mode'] in ('group_chat', 'supervisor'):
-                factory = await self.host_tasks.discussion(f"{m['id']}-{uid()}", d)
-                session = MultiAgentSession(
-                    agents=agents[1:] if d['mode'] == 'supervisor' else agents,
-                    runtime=self.engine.tasks, contract_factory=factory,
-                    config=SessionConfig(mode=SessionMode(d['mode']),
-                        topic=f"{d['topic']}\n目标：{d['objective']}\n{d['background']}\n{d['persona']}",
-                        max_rounds=d['maxRounds'], supervisor=agents[0] if d['mode'] == 'supervisor' else None))
-                async for event in session.stream():
-                    await self.gates[key].wait()
-                    typ = str(event.type)
-                    self.meta(key, round=event.round_num)
-                    if typ == 'message':
-                        self.message(key, event.content, self.display(event.agent_name))
-                    elif typ in ('round_start', 'round_end', 'system'):
-                        self.message(key, event.content or typ, '系统阶段', 'system', 'phase')
-                    elif typ == 'error':
-                        raise RuntimeError(event.content)
-                    elif typ == 'done':
-                        self.meta(key, status='completed')
+                await self.run_discussion(key, agents, d, task_ids)
             else:
                 adapter = SIMULATION_MODE_ADAPTERS[d['mode']]
                 profiles = [AgentProfile(name=a.name, role=d['persona'] or adapter.default_agents[i % len(adapter.default_agents)].role) for i, a in enumerate(agents)]
@@ -1003,6 +1064,13 @@ class HostService:
                     if typ == 'done':
                         self.meta(key, status='completed')
         except asyncio.CancelledError:
+            try:
+                if task_ids and not self.closing:
+                    await self.host_tasks.stop_discussion(task_ids)
+            except Exception as exc:
+                self.meta(key, status='failed')
+                self.message(key, str(exc), '运行错误', 'system', 'phase')
+                raise
             self.meta(key, status='cancelled')
             raise
         except Exception as exc:
@@ -1024,7 +1092,10 @@ class HostService:
                 self.evals.items.put({**row, 'status': 'failed', 'error': '宿主重启，评估已中断'})
 
     async def recover(self):
-        """Startup: deliver notices of runs that settled but were not notified (N5). / 启动时补发未投递的完成通知。"""
+        """Initialize demo resources and replay settled notices. / 初始化演示资源并补发已完成通知。"""
+        if self.seed_requested:
+            await seed_demo(self)
+            self.seed_requested = False
         await self.host_tasks.start()
         await self.sessions.replay()
 
@@ -1048,6 +1119,7 @@ class HostService:
 
     def _finished(self, task):
         self.running.discard(task)
+        self.stopping.discard(task)
         if not task.cancelled() and task.exception() is not None:
             logger.error('run task failed', exc_info=task.exception())
 
@@ -1057,20 +1129,36 @@ class HostService:
         return row is not None and row['snapshot']['meta']['runId'] == run
 
     async def close(self):
+        if self.closed:
+            return
         self.closing = True
-        # Repeat until no run is left: a notice being delivered can still start one. / 直到没有运行任务为止。
+        errors = []
         while tasks := [t for t in [*self.running, *self.evals.tasks.values()] if not t.done()]:
             for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        for agent_id in list(self.agents_svc.cache):
-            await self.agents_svc.unload(self.engine, agent_id)
-        await self.engine.close()
-        self.video.close()  # Agents borrowed the store until the engine closed. / 引擎关闭后才释放借出的存储。
+                if task not in self.stopping and not task.cancelling():
+                    task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            errors.extend(e for e in results if isinstance(e, BaseException) and not isinstance(e, asyncio.CancelledError))
+        # Do not release borrowed resources if engine shutdown fails. / 引擎未停止时不得释放其借用资源。
+        async with self.agent_lock:
+            await self.engine.close()
+            await self.agents_svc.close_validation_hosts()
+        try:
+            await self.agents_svc.close_clients(list(self.agents_svc.owned_clients))
+            await self.knowledge.close()
+            await self.mcp.close()
+        except BaseException as exc:
+            errors.append(exc)
+        if errors:
+            raise BaseExceptionGroup('宿主关闭失败，可重试', errors)
+        self.agents_svc.cache.clear()
+        self.video.close()
         self.agents_svc.runtime_directory.cleanup()
         if self.model is not None:
             await self.model.close()
         self.db.close()
+        self.closed = True
+
 
 
 class _Reply:
@@ -1140,11 +1228,7 @@ class _Reply:
             self.text_part = None
             self.emit(True)
         elif typ == 'tool_result':
-            ident = f'{self.id}:tool:{event.tool_call_id}'
-            part = next((p for p in self.parts if p['id'] == ident), None) or self._part('tool', title=event.tool_name)
-            part['text'] = event.content if isinstance(event.content, str) else json.dumps(event.content, ensure_ascii=False, default=str)
-            part['status'] = 'failed' if tool_error is not None else 'completed'
-            self.emit(True)
+            self.tool_result(event, tool_error)
         elif typ == 'sub_agent_start':
             name = str(event.metadata.get('agent_name') or event.tool_name or '子 Agent')
             self.agent_parts[name] = self._part('agent', event.content, title=self.host.display(name), status='running')
@@ -1158,6 +1242,14 @@ class _Reply:
         else:
             return False
         return True
+
+    def tool_result(self, event, tool_error):
+        ident = f'{self.id}:tool:{event.tool_call_id}'
+        part = next((p for p in self.parts if p['id'] == ident), None) or self._part('tool', title=event.tool_name)
+        part['text'] = event.content if isinstance(event.content, str) else json.dumps(event.content, ensure_ascii=False, default=str)
+        part['status'] = 'failed' if tool_error is not None else 'completed'
+        part['metadata'] = deepcopy(event.metadata)
+        self.emit(True)
 
     def activity(self, event, kind, ident, status):
         """Upsert one progress item of this run. / 更新本轮的一条执行进度。"""

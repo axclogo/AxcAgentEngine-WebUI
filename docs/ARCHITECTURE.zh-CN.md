@@ -31,10 +31,10 @@
 - `routers/` 只做 HTTP 解析与校验，`services/` 承担业务；`resources.py` 是会话与推演，其余各管一个分区。
 - SQLite 是权威状态；引擎的会话消息与检查点也存在同一数据库。
 - Agent 定义渲染成 agent.yaml 交给 `Engine.load_agent_template`；定义或其绑定资源变化后，下次使用时重建实例。
-- 技能按 Agent 软链到专属目录作为 skill 插件的 `paths`；知识库目录作为 knowledge 插件的 `sources`；图谱用持久化的 `GraphStore` 挂载为 `graph.store`，管理页与 Agent 共用同一份数据。
-- 插件与工具显示名、能力风险及前置依赖由引擎 3.4.0 声明提供；`services/agents.py` 将声明映射到 `/api/plugins`，前端工具卡片读取其 `tools[].displayName`。前置依赖使用引擎计算的完整闭包，WebUI 负责标签、一起开启/关闭的确认与状态更新，不维护工具名或能力表。
+- 技能按 Agent 软链到专属目录作为 skill 插件的 `paths`；知识库由宿主构建 WenSuo-BGE 或 External-Embedding 索引，通过 `knowledge.index` 挂载；图谱用持久化的 `GraphStore` 挂载为 `graph.store`，管理页与 Agent 共用同一份数据。
+- 插件与工具显示名、能力风险及前置依赖由固定的引擎公开契约声明提供；`services/agents.py` 将声明映射到 `/api/plugins`，前端工具卡片读取其 `tools[].displayName`。前置依赖使用引擎计算的完整闭包，WebUI 负责标签、一起开启/关闭的确认与状态更新，不维护工具名或能力表。
 - 能力授权保存在 Agent 的 `capabilityGrants: {插件名: [能力名]}`。safe 随启用自动授予；编辑器在插件刚开启时默认勾选 moderate，用户可取消；dangerous 需手动勾选。后端校验声明并仅汇总启用插件的有效授权到 `runtime.allowed_capabilities`。未声明能力返回 400（`插件 X 没有声明能力：c`），不静默忽略。工具调用风险和能力风险各有声明，审批模式独立于能力授权。
-- `models.py` 的 `CompatibleClient` 修正两处引擎请求与 OpenAI 兼容服务（如 DeepSeek）的不一致：`thinking` 字段取值、回放 `tool_calls` 缺少 `type`。
+- `models.py` 的 `ProviderClient` 通过公开 `LLMConfig` 配置提供商请求参数，并补齐回放 `tool_calls` 的 `type`，不覆盖引擎私有请求方法。
 - 分叉：引擎 3.3.0 的 `fork_run` 同时写入分支会话的历史（含工具调用与结果）；宿主只负责分支树、`forkCheckpointId` 和来源链。
 - 编辑重发：每条消息记录 `runId`。编辑时按 run 计算影响范围，用引擎 `rewind_session(before_run_id)` 回退会话历史；宿主删除对应消息与切点，归档受影响的分支和派生会话，再重新发送。
 
@@ -46,6 +46,7 @@
   - 授权：先查记录与调用方 Agent 的预先授权（`runtime.sessionGrants`；任何明确拒绝优先；拒绝读取会阻断操作；操作授权包含读取），没有记录时通过 `PromptChannel` 的宿主提示询问用户。宿主提示自己持有 future，不经过引擎审批队列；只开会话操作时不把审批队列交给引擎。
   - `max_active`：全局派发锁内统计发起方派发且仍在运行的会话数，达到上限直接拒绝，不排队。
   - 完成通知：运行结束（完成、停止、失败）后，给本轮的派发方和订阅方投递通知，文案、幂等 id 和投递方式由引擎 `notices` 模块决定（`start` 开新一轮、`inject` 作为 live input，两者都计一次唤醒；`hold` 只写记录、`drop` 丢弃）。`interrupted` 不通知；编辑时被停止的运行不通知被编辑的会话。终态先持久化再投递，关闭期间结束的运行在启动时补发（通知 id 幂等）。旧运行收尾时只写属于自己的状态和切点，不影响已经开始的新一轮；收尾阶段被取消的运行保留终态，由启动时补发通知。运行中的发起方 60 秒内仍不能接收通知时，投递直接报错、不标记已通知，下次启动补发。编辑的影响范围包含派生会话再新建出的会话（任意层）。用户亲自发消息、点「继续」、编辑时清零唤醒计数，并把积压通知带进新的一轮。
+- 工具产物：公开 `ArtifactStore` 由宿主 SQLite 实现，原始字节与引用原子保存，重启可读；借用的源文件只存引用，不接管删除。默认不设缓存过期，关闭顺序见 [知识库与资源归属](KNOWLEDGE.zh-CN.md)。
 - 排队与插话：排队消息由宿主保存在会话快照中，一轮正常完成后按顺序开启下一轮，不经过引擎；插话走引擎 live input，回复在模型读到插话时切分。
 - 回执仅去重 `send / interview / editMessage`；取消与转插话命令中的 `requestId` 指向队列项。分支快照的 seq 从已复制消息最大 order 起步，保证后续消息排在历史之后。
 - 审批模式：引擎人工审批插件以中等风险为阈值提交全部审批，宿主按会话的审批模式自动放行或交给用户；完全访问同时跳过会话授权弹窗，但不覆盖用户的明确拒绝。

@@ -34,3 +34,17 @@ it('lazy Mermaid renderer exposes parse failure with original source', async () 
   expect(screen.getAllByText(/not-a-diagram/).length).toBeGreaterThan(0);
   view.unmount();
 });
+it('resolves reference definitions across blocks and retains unsafe-link filtering', async () => {
+  render(
+    <Markdown
+      text={
+        '[正常][safe]\n\n[危险][unsafe]\n\n[safe]: https://example.com/report\n[unsafe]: javascript:alert(1)'
+      }
+    />,
+  );
+  expect((await screen.findByRole('link', { name: '正常' })).getAttribute('href')).toBe(
+    'https://example.com/report',
+  );
+  expect(screen.queryByRole('link', { name: '危险' })).toBeNull();
+  expect(screen.getByText('危险')).toBeTruthy();
+});

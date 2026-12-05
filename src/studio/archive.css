@@ -1,6 +1,3 @@
-.axc-archive-body {
-  padding: 20px 24px;
-}
 .axc-archive-groups {
   max-width: 896px;
 }
@@ -118,4 +115,10 @@ button.axc-archive-toggle:hover {
   position: absolute;
   top: 6px;
   right: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .axc-archive-toggle svg {
+    transition: none;
+  }
 }

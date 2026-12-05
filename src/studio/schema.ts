@@ -181,7 +181,8 @@ export const knowledgeInputSchema = z.object({
   name: z.string().trim().min(1, '名称不能为空'),
   description: z.string(),
   enabled: z.boolean(),
-  /** Embedding ModelRef; null = keyword (BM25) search only. / 向量模型；为空时仅关键词检索。 */
+  mode: z.enum(['WenSuo-BGE', 'External-Embedding']),
+  /** Required only for the external backend. / 仅外部模式必须选择。 */
   embeddingModel: z.string().nullable(),
 });
 export type KnowledgeInput = z.infer<typeof knowledgeInputSchema>;

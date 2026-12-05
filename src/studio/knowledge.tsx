@@ -42,9 +42,16 @@ const toInput = (k: KnowledgeBase): KnowledgeInput => ({
   name: k.name,
   description: k.description,
   enabled: k.enabled,
+  mode: k.mode,
   embeddingModel: k.embeddingModel,
 });
-const blank: KnowledgeInput = { name: '', description: '', enabled: true, embeddingModel: null };
+const blank: KnowledgeInput = {
+  name: '',
+  description: '',
+  enabled: true,
+  mode: 'WenSuo-BGE',
+  embeddingModel: null,
+};
 const EXTENSIONS = [
   '.md',
   '.markdown',
@@ -114,10 +121,10 @@ export function KnowledgeManager() {
       title: '检索',
       width: 200,
       render: ({ row }) => (
-        <Tag color={row.embeddingModel ? 'blue' : 'grey'}>
-          {row.embeddingModel
-            ? `向量 · ${modelLabel(providers.data, row.embeddingModel) ?? '模型不可用'}`
-            : '关键词'}
+        <Tag color="blue">
+          {row.mode === 'External-Embedding'
+            ? `External-Embedding · ${modelLabel(providers.data, row.embeddingModel) ?? '模型不可用'}`
+            : 'WenSuo-BGE'}
         </Tag>
       ),
     },
@@ -166,8 +173,8 @@ export function KnowledgeManager() {
         title="知识库"
         description="上传 Markdown、文本或 PDF 文档。绑定到 Agent 后，对话中可检索并引用。"
       />
-      <PageBody className="axc-knowledge-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<KnowledgeBase>
             rows={rows}
@@ -175,6 +182,7 @@ export function KnowledgeManager() {
             columns={columns}
             actions={actions}
             actionOverflow={1}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
@@ -189,7 +197,6 @@ export function KnowledgeManager() {
         )}
       </PageBody>
       <KnowledgeEditor
-        key={editing === undefined ? 'closed' : (editing?.id ?? 'new')}
         open={editing !== undefined}
         base={editing ?? null}
         onDone={() => setEditing(undefined)}
@@ -221,6 +228,10 @@ function KnowledgeEditor({
 }) {
   const { client } = useStudio();
   const providers = useProviders();
+  const [mode, setMode] = React.useState<KnowledgeInput['mode']>(base?.mode ?? 'WenSuo-BGE');
+  React.useEffect(() => {
+    if (open) setMode(base?.mode ?? 'WenSuo-BGE');
+  }, [open, base]);
   const save = useAction(
     (v: KnowledgeInput) => (base ? client.knowledge.update(base.id, v) : client.knowledge.create(v)),
     { invalidate: [keys.knowledge], success: base ? '已保存' : '已创建知识库' },
@@ -235,24 +246,62 @@ function KnowledgeEditor({
         const parsed = knowledgeInputSchema.parse({
           ...blank,
           ...values,
-          embeddingModel: values.embeddingModel ?? null,
+          embeddingModel: mode === 'WenSuo-BGE' ? null : (values.embeddingModel ?? null),
         });
         // useAction already toasts the error; false keeps the dialog open. / 错误已提示，返回 false 保持打开。
         return save.mutateAsync(parsed).catch(() => false);
       }}
     >
-      <Form.Input field="name" label="名称" aria-label="名称" required validate={nameError} />
-      <Form.TextArea field="description" label="描述" aria-label="描述" rows={3} />
-      <FormCombobox
-        field="embeddingModel"
-        label="向量模型"
-        aria-label="向量模型"
-        extraText="选择后检索为语义向量 + 关键词混合；不选则只按关键词检索。同一 Agent 绑定的知识库须使用同一个向量模型。"
-        groups={modelGroups(providers.data ?? [], 'embedding')}
-        placeholder="不使用（仅关键词）"
-        empty="没有向量模型，先在「模型」里把模型类型设为「向量」"
+      <Form.Input
+        field="name"
+        labelPosition="top"
+        labelWidth="auto"
+        label="名称"
+        aria-label="名称"
+        required
+        validate={nameError}
       />
-      <Form.Switch field="enabled" label="启用" aria-label="启用" />
+      <Form.TextArea
+        field="description"
+        labelPosition="top"
+        labelWidth="auto"
+        label="描述"
+        aria-label="描述"
+        rows={3}
+      />
+      <Form.Select
+        field="mode"
+        labelPosition="top"
+        labelWidth="auto"
+        label="检索模式"
+        aria-label="检索模式"
+        onChange={(v) => setMode(v as KnowledgeInput['mode'])}
+        optionList={[
+          { value: 'WenSuo-BGE', label: 'WenSuo-BGE（默认）' },
+          { value: 'External-Embedding', label: 'External-Embedding' },
+        ]}
+        extraText={
+          mode === 'WenSuo-BGE'
+            ? '使用文索内置 BGE 与关键词融合检索，支持引用和原文阅读。模型资产须由宿主预先准备。'
+            : '使用所选本地或远程模型生成文档及查询向量。此后端是内存参考索引，重启后重新生成向量。'
+        }
+      />
+      {mode === 'External-Embedding' && (
+        <FormCombobox
+          field="embeddingModel"
+          labelPosition="top"
+          labelWidth="auto"
+          label="向量模型"
+          aria-label="向量模型"
+          rules={[{ required: true, message: '请选择向量模型' }]}
+          validate={(value: unknown) => (value ? '' : '请选择向量模型')}
+          extraText="切换模型会重建全部文档向量，失败时保留原配置和索引。同一 Agent 绑定的知识库须使用相同模式和模型。"
+          groups={modelGroups(providers.data ?? [], 'embedding')}
+          placeholder="请选择向量模型"
+          empty="没有向量模型，先在「模型」里把模型类型设为「向量」"
+        />
+      )}
+      <Form.Switch field="enabled" labelPosition="top" labelWidth="auto" label="启用" aria-label="启用" />
     </FormDialog>
   );
 }

@@ -19,6 +19,16 @@ class Database:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO records VALUES (?,?,?)', (bucket, key, json.dumps(value, ensure_ascii=False)))
 
+    def write_records(self, changes):
+        """Publish related metadata atomically after index preparation. / 索引就绪后原子提交关联元数据。"""
+        with self.db:
+            for bucket, key, value in changes:
+                if value is None:
+                    self.db.execute('DELETE FROM records WHERE bucket=? AND key=?', (bucket, key))
+                else:
+                    self.db.execute('INSERT OR REPLACE INTO records VALUES (?,?,?)',
+                                    (bucket, key, json.dumps(value, ensure_ascii=False)))
+
     def get(self, bucket, key):
         row = self.db.execute('SELECT value FROM records WHERE bucket=? AND key=?', (bucket, key)).fetchone()
         return json.loads(row[0]) if row else None

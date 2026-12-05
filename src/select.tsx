@@ -1,10 +1,9 @@
-// Searchable single/multi select on Semi Select, with grouped options and an explicit "unavailable" state.
-// 基于 Semi Select 的可搜索单选/多选：支持分组，已失效的值显示为不可用。
+// Searchable data-driven selects with source labels and an explicit "unavailable" state.
+// 基于数据的可搜索选择器：显示选项来源，已失效的值标为不可用。
 import * as React from 'react';
 import { Select } from '@douyinfe/semi-ui';
 import type { OptionProps } from '@douyinfe/semi-ui/lib/es/select';
 import './select.css';
-// ---------- Combobox (Semi Select), supports grouped/cascading options ----------
 export interface ComboGroup {
   label: string;
   options: { value: string; label: string; hint?: string; keywords?: string[] }[];
@@ -77,22 +76,20 @@ export function Combobox({
         // 受控单选的 onChange 要等收起动画结束，onSelect 立即触发。
         onSelect={(v) => onChange(v as string)}
         onClear={() => onChange(null)}
-      >
-        {groups.map((g) => (
-          <Select.OptGroup key={g.label} label={g.label}>
-            {g.options.map((o) => (
-              <Select.Option
-                key={o.value}
-                value={o.value}
-                searchText={[g.label, o.label, o.value, ...(o.keywords ?? [])].join(' ')}
-              >
+        optionList={groups.flatMap((g) =>
+          g.options.map((o) => ({
+            value: o.value,
+            searchText: [g.label, o.label, o.value, ...(o.keywords ?? [])].join(' '),
+            label: (
+              <>
                 <span className="axc-select-label">{o.label}</span>
+                {groups.length > 1 && <span className="axc-select-hint">{g.label}</span>}
                 {o.hint && <span className="axc-select-hint">{o.hint}</span>}
-              </Select.Option>
-            ))}
-          </Select.OptGroup>
-        ))}
-      </Select>
+              </>
+            ),
+          })),
+        )}
+      />
     </>
   );
 }
@@ -131,14 +128,17 @@ export function MultiCombobox({
         emptyContent="暂无可选项"
         filter={(input: string, option: OptionProps) => matches(input, String(option.searchText ?? ''))}
         onChange={(v) => onChange(v as string[])}
-      >
-        {options.map((o) => (
-          <Select.Option key={o.value} value={o.value} searchText={`${o.label} ${o.value}`}>
-            <span className="axc-select-label">{o.label}</span>
-            {o.hint && <span className="axc-select-hint">{o.hint}</span>}
-          </Select.Option>
-        ))}
-      </Select>
+        optionList={options.map((o) => ({
+          value: o.value,
+          searchText: `${o.label} ${o.value}`,
+          label: (
+            <>
+              <span className="axc-select-label">{o.label}</span>
+              {o.hint && <span className="axc-select-hint">{o.hint}</span>}
+            </>
+          ),
+        }))}
+      />
     </>
   );
 }

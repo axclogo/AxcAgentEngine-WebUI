@@ -70,7 +70,7 @@ class HostTasks:
         return any((r.status in ACTIVE or any(a.reconciliation_required for a in r.attempts))
                    and name in agent_names(r) for r in await self.records())
 
-    async def discussion(self, ident, definition):
+    async def discussion(self, ident, definition, task_ids):
         """Turn-contract factory for a group discussion. / 群聊推演的发言契约工厂。"""
         await self.initialize()
         requirement_id = f'discussion-{ident}'
@@ -89,8 +89,35 @@ class HostTasks:
                                         values=tuple(definition['agents'])),),
                 checks=(AcceptanceCheck(check_id='format', verifier_id='discussion_format',
                                         requirement_ids=(requirement_id,)),))
+            task_ids.append(key)
             return TaskSubmission(contract=contract, idempotency_key=key)
         return factory
+
+    async def stop_discussion(self, task_ids):
+        """Cancel persisted turns and join their descendants without declaring effects safe. / 取消发言并收拢后代，不伪造效果核对。"""
+        async def cancel(ident):
+            record = await self.runtime.find_task(ident)
+            # Cancellation may precede submission; only persisted tasks need stopping.
+            # 取消可能先于提交，只有已持久化任务需要停止。
+            if record:
+                await self.runtime.cancel_task(ident, expected_version=None, reason='simulation_stopped')
+        for ident in task_ids:
+            await cancel(ident)
+        # Read descendants after root cancellation commits, including concurrent submissions.
+        # 根任务取消提交后再读取后代，包含取消前并发提交的任务。
+        records = await self.records()
+        owned = set(task_ids)
+        while children := {r.contract.task_id for r in records if r.contract.parent_task_id in owned} - owned:
+            owned.update(children)
+        for ident in sorted(owned - set(task_ids)):
+            await cancel(ident)
+        outcomes = await asyncio.gather(*(self.runtime.execute_task(r.contract.task_id)
+                                         for r in records if r.contract.task_id in owned), return_exceptions=True)
+        errors = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise BaseExceptionGroup('推演任务清理失败', errors)
 
 
 def agent_names(record):

@@ -1,7 +1,6 @@
 import type { ComponentType } from 'react';
 import { Descriptions, Typography } from '@douyinfe/semi-ui';
 import { Markdown, type LinkProps } from './markdown';
-import './markdown.css';
 // Only used for payloads the host marks as tool/artifact/activity output; plain speech is never parsed.
 // 仅用于宿主标记为工具、产物或进度的载荷；普通发言不做解析。
 export function parseStructured(text: string): Record<string, unknown> | unknown[] | undefined {

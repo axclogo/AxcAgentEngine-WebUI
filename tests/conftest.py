@@ -14,3 +14,22 @@ async def host(tmp_path):
     h.model.release()
     await h.close()
 
+
+
+import pytest
+from embedding_server import BgeModel, start_server
+
+
+@pytest.fixture(scope='session')
+def bge_model():
+    return BgeModel()
+
+
+@pytest.fixture
+def embedding_server(bge_model):
+    state, server, thread = start_server(bge_model)
+    yield state
+    state.release.set()
+    server.shutdown()
+    server.server_close()
+    thread.join()

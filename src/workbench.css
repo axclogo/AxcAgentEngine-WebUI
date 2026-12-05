@@ -34,7 +34,7 @@
 .axc-wb-side {
   display: flex;
   flex-direction: column;
-  width: 288px;
+  width: 240px;
   flex-shrink: 0;
   border-right: 1px solid var(--semi-color-border);
   background: var(--semi-color-bg-1);
@@ -62,6 +62,9 @@
   position: absolute;
   inset: 0;
   z-index: 20;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   background: var(--semi-color-overlay-bg);
 }
 .axc-wb-main {
@@ -77,9 +80,9 @@
   padding: 0 12px;
 }
 @container (min-width: 896px) {
-  .axc-wb-compact-only,
+  .axc-root .axc-wb .axc-wb-compact-only,
   .axc-wb-mask {
-    display: none !important;
+    display: none;
   }
 }
 @container (max-width: 895px) {
@@ -228,7 +231,7 @@
   height: 48px;
   align-items: center;
   justify-content: center;
-  border-radius: 16px;
+  border-radius: var(--semi-border-radius-large);
   background: var(--semi-color-fill-0);
   font-size: 24px;
 }
@@ -255,7 +258,6 @@
 }
 .axc-wb-header-title {
   min-width: 0;
-  margin: 0 !important;
 }
 .axc-wb-progress-list {
   max-height: 288px;
@@ -274,7 +276,7 @@
   border: 1px solid var(--semi-color-border);
   border-radius: var(--semi-border-radius-medium);
   background: var(--semi-color-bg-1);
-  font-size: 13px;
+  font-size: 14px;
 }
 .axc-wb-part {
   padding: 0;
@@ -290,30 +292,9 @@
   text-align: left;
 }
 .axc-wb-notice-body {
-  display: -webkit-box;
-  margin: 6px 0 0 22px !important;
-  overflow: hidden;
   white-space: pre-wrap;
-  color: var(--semi-color-text-2) !important;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
 }
-.axc-wb-access {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-color: var(--semi-color-warning);
-}
-.axc-wb-warn {
-  color: var(--semi-color-warning);
-}
-.axc-wb-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 /* Fork picker */
 .axc-wb-fork-list {
   gap: 6px;
@@ -347,7 +328,7 @@
   border-top: 1px solid var(--semi-color-border);
 }
 .axc-wb-approval {
-  width: 288px;
+  width: 240px;
 }
 .axc-wb-approval-item {
   display: flex;
@@ -356,9 +337,18 @@
   flex-direction: column;
   white-space: normal;
 }
-/* Semi borderless TextArea still draws a border and fill on hover/focus; the composer box already shows focus.
-   Remove once UIKit's chat styles do this. / Semi 无边框输入框悬停、聚焦时仍有边框和底色，输入区外框已显示聚焦。 */
-.axc-chat-composer-body .semi-input-textarea-wrapper {
-  border-color: transparent;
-  background-color: transparent;
+
+@media (hover: none) {
+  .axc-wb-node-actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .axc-wb-dot.is-running {
+    animation: none;
+  }
+  .axc-wb-caret,
+  .axc-wb-node-actions {
+    transition: none;
+  }
 }

@@ -12,13 +12,17 @@
 - **用量与分析**：每条回复显示 token 用量，Agent 列表显示累计；「分析」页用引擎的失败分析、经验蒸馏、成本分析模块生成报告（成本按模型的每千 token 价格估算）。
 - **Agent**：提示词、推理策略、三个模型槽位（主 / 辅助 / 视觉，按「提供商 → 模型」级联选择）、运行参数、引擎插件配置（按插件自带的 config_schema 生成表单）、绑定技能 / 知识库 / 图谱 / MCP 服务，YAML 校验与导出。
 - **模型**：OpenAI 兼容提供商，API Key 在服务端加密存储，页面只显示掩码；可测试连接并导入远端模型列表。
-- **Skills / 知识库 / 图谱 / MCP 服务 / 记忆 / 工具目录**：SKILL.md 编辑与导入；文档上传，可选向量模型做语义检索；实体关系画布与 JSONL 导入；MCP Server（本地命令或 HTTP）管理与连通测试，密钥只写不读；查看和删除 Agent 记下的记忆；引擎插件及配置项一览。
+- **Skills / 知识库 / 图谱 / MCP 服务 / 记忆 / 工具目录**：SKILL.md 编辑与导入；文档上传，默认 WenSuo-BGE 或显式选择 External-Embedding；实体关系画布与 JSONL 导入；MCP Server（本地命令或 HTTP）管理与连通测试，密钥只写不读；查看和删除 Agent 记下的记忆；引擎插件及配置项一览。
 
 | 对话（分支树、工具调用）                    | 归档                                     | 推演报告                                        |
 | ------------------------------------------- | ---------------------------------------- | ----------------------------------------------- |
 | ![对话](docs/screenshots/chat.png)          | ![归档](docs/screenshots/archive.png)    | ![推演](docs/screenshots/simulation-report.png) |
 | **Agent 模型级联**                          | **模型提供商**                           | **图谱**                                        |
 | ![Agent](docs/screenshots/agent-models.png) | ![提供商](docs/screenshots/provider.png) | ![图谱](docs/screenshots/graph.png)             |
+
+## 发布与安装包
+
+宿主通过 GitHub Release 发布源码与 SDK 安装包，正式版本为 `v0.2.0`。可下载 Release 中的 `axclogo-agent-workbench-0.2.0.tgz`，在 React 项目中执行 `npm install ./axclogo-agent-workbench-0.2.0.tgz`。引擎和 UIKit 分别从 PyPI、npm 安装，宿主不再内嵌联调制品。
 
 ## 目录
 
@@ -45,14 +49,13 @@ docs/       协议与架构说明
 
 ## 启动
 
-需要 Node 22+、Python 和包含新版 TaskRuntime 的 AxcAgentEngine 源码。已发布的 `3.3.2` 不提供所需接口，`server/requirements.txt` 按要求暂不改版本。本地验收使用 Python 3.13 和相邻引擎仓库的 editable 安装。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
+需要 Node 22+ 和 Python 3.11+。引擎固定为 `axc-agent-engine==4.0.0`，按 requirements 从 PyPI 安装，不依赖相邻源码仓库。本地验收使用 Python 3.13。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```sh
 npm ci
 uv venv .venv --python 3.13
 uv pip install --python .venv/bin/python -r server/requirements.txt
-# 当前工作区必须使用重构后的本地引擎；正式发布前不要仅凭版本号判断接口。
-uv pip install --python .venv/bin/python -e '../AxcAgentEngine[api]'
+.venv/bin/ws models download
 ```
 
 启动服务端与前端（两个终端）：
@@ -62,10 +65,20 @@ AXC_DATA=./data .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --po
 npm run dev        # http://127.0.0.1:5173 ，嵌入示例 /embed.html
 ```
 
-首次启动会生成示例 Agent、技能、知识库和图谱（`AXC_SEED=0` 关闭）。在「模型」里添加提供商，在「Agent」里选好主模型即可对话。环境变量见 `server/.env.example`：
+首次启动会生成示例 Agent、技能、知识库和图谱（`AXC_SEED=0` 关闭），示例知识库也需要真实 BGE。旧知识库数据须先停服并按[知识库接入](docs/KNOWLEDGE.zh-CN.md)迁移。在「模型」里添加提供商，在「Agent」里选好主模型即可对话。环境变量见 `server/.env.example`：
 
 - `AXC_MODEL_MODE=openai`（默认）：每个 Agent 使用界面里配置的模型。`fixture`：所有 Agent 用确定性的离线模型，供测试。
 - `AXC_SECRET_KEY`：加密 API Key 的 Fernet 密钥；未设置时生成 `$AXC_DATA/secret.key`（权限 0600）。
+
+## 宿主界面设计
+
+UIKit 固定使用 `0.9.0`，继续使用 Semi 2.79；完整草稿和队列取回使用新版公开接口；队列编辑保留原项 ID、顺序与附件，跨会话保留当前工作台内的文字和附件草稿。宿主负责业务字段、数据状态和页面组合，通用控件、浮层、表格与聊天交互由 Semi / UIKit 提供；样式不覆盖组件库内部类名。
+
+- 管理页以标题 → 用途说明 → 操作与筛选 → 数据为阅读顺序，标题与正文统一对齐；同一任务区域优先突出一个主操作。
+- 使用现有 Semi 字体、颜色和圆角变量；页面标题 20px、正文 14px、辅助信息 12px。保留用户选择的 Agent 头像，不把头像当成功能图标。
+- 表单按可用宽度重排，模型配置的二维网格只在局部横向滚动；Agent、模型、Skills、MCP 与推演的编辑使用定宽居中弹窗，查看上下文的详情保留抽屉。Agent 的运行参数按执行、超时、会话协作分组，权限逐行排列。
+- 区分无数据、筛选无结果和加载失败，提供清除筛选或重试；合法的 0 值不显示为缺失。长文本可在详情查看，分析样例与会话通知允许完整换行。
+- 宿主行操作在触屏下常显，动效响应减少动态效果设置；校验错误关联到字段，异步创建共用防重复提交入口。
 
 ## 作为 SDK 使用
 
@@ -78,6 +91,8 @@ const client = createHttpClient({ base: '/api', headers: () => ({ Authorization:
 <AgentStudio client={client} theme="light" sections={['chat', 'archive', 'agents', 'models']} />;
 ```
 
+导航默认收起，仅展示已接入的功能；`sections` 按传入顺序显示。Agent、模型、Skills、MCP、推演新建与编辑使用居中弹窗；独立嵌入 `SimulationForm` 时由宿主提供容器标题。`StudioProvider` 自带全高根布局，宿主容器须有明确高度。
+
 只嵌入某个界面时包一层 `StudioProvider`：
 
 ```tsx
@@ -89,9 +104,13 @@ const client = createHttpClient({ base: '/api', headers: () => ({ Authorization:
 ```
 
 - 宿主实现 `StudioClient` 接口即可接入自己的后端，不必走 HTTP；协议见 [docs/API.zh-CN.md](docs/API.zh-CN.md)。
+- Semi UI、`@axclogo/uikit@0.9.0` 及关系图依赖 `@antv/g6` 是 peer 依赖，由宿主安装一份，与宿主共用；`mermaid` 可选，用于对话中的 Mermaid 图。
+- 关系图从 `@axclogo/uikit/graph/relation` 导入，本项目不使用 GraphWorkbench，无需安装 React Flow 或 Dagre。
 - 界面基于 Semi UI 2.79 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`；暗色通过 `body[theme-mode="dark"]` 切换（`theme` 属性会写入），配色跟随 Semi token。样式不做隔离，嵌入页与 SDK 共用同一套 Semi 全局样式。
 - 组件按自身容器宽度响应，窄抽屉里会把会话列表收成可打开的面板。
 
 ## 测试
 
 见 [docs/TESTING.zh-CN.md](docs/TESTING.zh-CN.md)。
+
+知识库默认使用真实 WenSuo-BGE，也可选择外部向量模型。模型准备、索引生命周期和旧数据迁移见 [知识库接入](docs/KNOWLEDGE.zh-CN.md)。

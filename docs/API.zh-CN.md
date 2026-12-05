@@ -25,7 +25,7 @@ SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自�
 
 GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry` 与各插件 `config_schema`。`managed=true` 的插件（skill、knowledge、graph）由资源绑定自动启用和配置，Agent 表单不直接编辑它们的路径类字段。`kind=strategy` 为 react/por。
 
-本地引擎 3.4.0 声明接入新增以下字段，内容直接取自引擎，WebUI 不维护工具名或能力清单：
+引擎 4.0.0 声明接入新增以下字段，内容直接取自引擎，WebUI 不维护工具名或能力清单：
 
 | 字段                    | 含义                                                                     |
 | ----------------------- | ------------------------------------------------------------------------ |
@@ -53,7 +53,7 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 
 - `models.main` → `AgentModels.default`，`models.utility` → `AgentModels.utility`；vision 在消息含图片时替代 main；image 暂仅保存。
 - `bindings.skills` → 启用 skill 插件，`paths` 指向该 Agent 专属目录（软链接所选技能）。
-- `bindings.knowledge` → 启用 knowledge 插件，`sources` 为所选知识库目录。
+- `bindings.knowledge` → 启用 knowledge 插件，声明与宿主索引一致的 `mode`，只挂载 `knowledge.index`。
 - `bindings.graph` → 启用 graph 插件并挂载该图谱的持久化存储。
 - `AXC_MODEL_MODE=fixture` 时全部使用确定性夹具模型，忽略模型配置（用于测试与演示）。
 
@@ -88,6 +88,8 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 | POST           | `/api/knowledge/{id}/documents`         | multipart `file`（md/txt/pdf/json/yaml…）或 JSON `{title, content}` 文本文档 |
 | GET            | `/api/knowledge/{id}/documents/{docId}` | 原文件下载                                                                   |
 | DELETE         | `/api/knowledge/{id}/documents/{docId}` | 204                                                                          |
+
+`KnowledgeInput` / `KnowledgeBase` 的模式、向量模型约束及失败语义见下文「向量检索」。
 
 ## 图谱 `/api/graphs`
 
@@ -156,7 +158,7 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 
 - 发送命令的 `mode`：`send`（空闲时）；运行中 `enqueue`（排队到下一轮，默认）、`priority`（排到队首）、`insert`（立即插话，模型下一步读到）。
 - 排队消息在快照 `queue` 中，`mode='queue'`、`status='pending'`，可带 `attachments`（无附件时不写该字段）。这一轮正常完成后，宿主用队首消息开启下一轮；失败或被停止时队列暂停，`capabilities.sendQueued` 为真。
-- 命令：`{type:'reorderQueue', ids}`（ids 为全部排队消息的新顺序）、`{type:'cancelRequest', requestId}`、`{type:'steerQueued', requestId}`（转为插话，仅文本）、`{type:'sendQueued'}`。能力位 `enqueue`、`priority` 运行中为真，`cancelRequest` 有排队消息时为真。归档、编辑重发会清除排队消息。
+- 命令：`{type:'reorderQueue', ids}`（ids 为全部排队消息的新顺序）、`{type:'cancelRequest', requestId}`、`{type:'editQueued', requestId, text}`（原位修改待发送消息，保留 ID、顺序和附件）、`{type:'steerQueued', requestId}`（转为插话，仅文本）、`{type:'sendQueued'}`。能力位 `enqueue`、`priority` 运行中为真，`cancelRequest` 有排队消息时为真，也控制队列编辑。编辑与发送共用会话锁；已发送项拒绝编辑，写入失败保留原项。归档、编辑重发会清除排队消息。
 - 插话以 `mode='insert'` 出现在 `queue` 中直到被处理；对话里插话移到模型读到它的位置，之后的回复另起一条消息。
 
 ## 审批模式
@@ -206,9 +208,9 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 
 ## 向量检索
 
-- 知识库 `embeddingModel: ModelRef | null`（`type=embedding` 的模型）。Agent 绑定的知识库若配置了向量模型，宿主把该模型挂载为引擎 `knowledge.embedding`，检索变为向量 + BM25 混合；未配置则仅 BM25。
-- 同一个 Agent 绑定的知识库必须使用同一个向量模型（或都不使用），否则 Agent 校验与保存返回错误。
-- 模型类型只剩 `llm`、`embedding`；Agent 模型槽位只剩 `main/utility/vision`。
+知识库新增 `mode: 'WenSuo-BGE' | 'External-Embedding'`，创建时默认 WenSuo-BGE。BGE 模式要求 `embeddingModel=null`；外部模式必须选择宿主有效的 `type=embedding` 模型。模式切换、模型切换、增删文档先真实构建验证，再提交；失败返回明确错误并保留原配置与文档。同一 Agent 的绑定知识库必须具有相同模式及模型。具体资源、重建与迁移边界见 [知识库接入](KNOWLEDGE.zh-CN.md)。
+
+工具消息内容块新增可选 `metadata: Record<string, unknown>`，保留公开引擎事件的产物引用和文件变化等证据，成功与失败均保留；正文仍为 `text`，状态仍由实际结果决定。
 
 ## MCP 服务 `/api/mcp`
 
@@ -260,3 +262,11 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 - `EvalResult` 新增 `inputTokens/outputTokens/manualPassed/note`。任务的通过率按 `manualPassed ?? passed` 计算。
 - `PUT /api/evals/{id}/results/{caseId}`，body `EvalReview` → `EvalResult`。
 - `GET /api/evals/{id}/report` → `text/markdown` 附件：汇总（引擎 `generate_report`）、逐条结果、人工标注。
+
+## 聊天、推演停止与任务取消
+
+普通聊天的 `stop` 会等待原运行的流消费者完成清理后返回；等待在会话命令锁之外，不阻塞运行尾部处理。尚未登记到引擎的消费者也由宿主取消并收拢。重复停止、停止与关服交叠不会再次打断同一清理；旧停止请求不会覆盖新一轮状态。清理失败保留 `failed` 和实际错误，成功取消为 `cancelled`；停服导致的聊天中断仍为 `interrupted`，重启不自动续跑。`session_stop` 使用相同宿主流程，返回实际停止后的状态。
+
+群聊及主持人推演的 `stop` 会显式取消该次推演提交的引擎任务，通过 `cancel_task(expected_version=None)` 原子提交停止意图，再等待这些任务及其后代的执行清理；取消上层等待协程本身不算停止引擎任务。清理异常返回错误、推演记为失败，不伪装为成功取消。停服与已有停止操作并发时，不重复打断正在进行的清理。
+
+界面的 `cancelled` 表示推演已停止，不表示外部效果已回滚。引擎任务可能仍为 `blocked`，并保存 `outcome_unknown`、`reconciliation_required` 和实际错误；这些记录跨宿主关闭与重启保留，不能据此自动重试或声明效果安全。

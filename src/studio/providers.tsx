@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery, type QueryKey } from '@tanstack/react-query';
 import { Button, Checkbox, Empty, Form, Input, Space, Switch, Tag, Typography } from '@douyinfe/semi-ui';
 import type { FormApi } from '@douyinfe/semi-ui/lib/es/form/interface';
 import {
@@ -12,16 +12,15 @@ import {
   IconServer,
 } from '@douyinfe/semi-icons';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Drawer } from '@axclogo/uikit/drawer';
+import { EditorModal } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
-import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import { Combobox } from '../select';
 import { providerInputSchema, type Provider, type ProviderInput } from './schema';
-import { Page, PageHeader, PageBody, LoadState, keys, formatTime, matches } from './page';
+import { Page, PageHeader, PageBody, LoadState, useAction, keys, formatTime, matches } from './page';
 import { errorText } from '../state';
 import './providers.css';
 
@@ -44,19 +43,6 @@ const blankModel = (id = ''): Model => ({
 });
 const invalidate: QueryKey[] = [keys.providers, keys.agents];
 
-/** Mutation that refreshes provider data and reports through UIKit toasts. / 刷新提供商数据并以 UIKit 提示反馈。 */
-function useProviderAction<V, R>(fn: (v: V) => Promise<R>, success?: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => {
-      for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
-      if (success) notify.success(success);
-    },
-    onError: (e) => notify.error(errorText(e)),
-  });
-}
-
 export function ProviderManager() {
   const { client } = useStudio();
   const q = useQuery({ queryKey: keys.providers, queryFn: ({ signal }) => client.providers.list(signal) });
@@ -68,10 +54,14 @@ export function ProviderManager() {
   });
   const [deleting, setDeleting] = React.useState<Provider>();
   const edit = (provider: Provider | null) => setEditor((e) => ({ open: true, provider, key: e.key + 1 }));
-  const toggle = useProviderAction((p: Provider) =>
-    client.providers.update(p.id, { ...p, apiKey: '', enabled: !p.enabled }),
+  const toggle = useAction(
+    (p: Provider) => client.providers.update(p.id, { ...p, apiKey: '', enabled: !p.enabled }),
+    { invalidate },
   );
-  const remove = useProviderAction((p: Provider) => client.providers.remove(p.id), '已删除提供商');
+  const remove = useAction((p: Provider) => client.providers.remove(p.id), {
+    invalidate,
+    success: '已删除提供商',
+  });
   const rows = (q.data ?? []).filter((p) =>
     matches(keyword, p.name, p.baseUrl, ...p.models.map((m) => m.id)),
   );
@@ -168,8 +158,8 @@ export function ProviderManager() {
         title="模型"
         description="配置 OpenAI 兼容的模型服务。密钥只保存在服务端，创建 Agent 时可按提供商级联选择模型。"
       />
-      <PageBody className="axc-providers-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<Provider>
             rows={rows}
@@ -177,6 +167,7 @@ export function ProviderManager() {
             columns={columns}
             actions={actions}
             actionOverflow={1}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
@@ -201,7 +192,7 @@ export function ProviderManager() {
         )}
       </PageBody>
       <ProviderEditor
-        key={editor.key}
+        formKey={editor.key}
         open={editor.open}
         provider={editor.provider}
         onClose={() => setEditor((e) => ({ ...e, open: false }))}
@@ -222,10 +213,12 @@ export function ProviderManager() {
 type Head = Omit<ProviderInput, 'models'>;
 
 function ProviderEditor({
+  formKey,
   open,
   provider,
   onClose,
 }: {
+  formKey: number;
   open: boolean;
   provider: Provider | null;
   onClose: () => void;
@@ -245,9 +238,16 @@ function ProviderEditor({
   const [modelErrors, setModelErrors] = React.useState<Set<number>>(new Set());
   const [remote, setRemote] = React.useState<string[]>();
   const [testing, setTesting] = React.useState(false);
-  const save = useProviderAction(
+  React.useEffect(() => {
+    if (open) {
+      setModels(provider?.models ?? blank.models);
+      setModelErrors(new Set());
+      setRemote(undefined);
+    }
+  }, [open, provider]);
+  const save = useAction(
     (v: ProviderInput) => (provider ? client.providers.update(provider.id, v) : client.providers.create(v)),
-    provider ? '已保存' : '已添加提供商',
+    { invalidate, success: provider ? '已保存' : '已添加提供商' },
   );
   const values = (): ProviderInput => {
     const { models: _m, ...head } = initial;
@@ -293,9 +293,9 @@ function ProviderEditor({
     setModels((ms) => ms.map((m, j) => (j === i ? { ...m, ...p } : m)));
   const price = (v: string) => (v === '' ? null : Number(v));
   return (
-    <Drawer
-      open={open}
-      size="medium"
+    <EditorModal
+      visible={open}
+      width={800}
       title={provider ? `编辑 ${provider.name}` : '添加模型提供商'}
       onClose={onClose}
       footer={
@@ -311,6 +311,7 @@ function ProviderEditor({
         支持任何 OpenAI 兼容的 /chat/completions 接口。
       </Typography.Text>
       <Form<Head>
+        key={formKey}
         labelPosition="top"
         initValues={initial}
         getFormApi={(api) => (formApi.current = api)}
@@ -472,6 +473,6 @@ function ProviderEditor({
           </div>
         )}
       </div>
-    </Drawer>
+    </EditorModal>
   );
 }

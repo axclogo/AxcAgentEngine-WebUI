@@ -31,11 +31,10 @@ import {
   IconTick,
 } from '@douyinfe/semi-icons';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
-import { Drawer } from '@axclogo/uikit/drawer';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
-import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
 import { agentInputSchema, type Agent, type AgentInput, type PluginInfo, type Validation } from './schema';
 import {
@@ -51,7 +50,8 @@ import {
 } from './page';
 import { modelGroups, modelLabel, useNavigate, useProviders, type ModelSlot } from './nav';
 import { PluginConfigForm } from './plugin-form';
-import { FieldRow, useMcpServers, validate } from './mcp';
+import { useMcpServers } from './mcp';
+import { EditorModal, FieldRow, validate } from './form';
 import { Combobox, MultiCombobox } from '../select';
 import { errorText } from '../state';
 import './agents.css';
@@ -107,10 +107,9 @@ export function AgentManager() {
   const providers = useProviders();
   const [keyword, setKeyword] = React.useState('');
   const [status, setStatus] = React.useState('');
-  const [editing, setEditing] = React.useState<{ agent?: Agent; initial: AgentInput; key: number }>();
+  const [editing, setEditing] = React.useState<{ agent?: Agent; initial: AgentInput }>();
   const [deleting, setDeleting] = React.useState<Agent>();
-  const edit = (agent: Agent | undefined, initial: AgentInput) =>
-    setEditing((e) => ({ agent, initial, key: (e?.key ?? 0) + 1 }));
+  const edit = (agent: Agent | undefined, initial: AgentInput) => setEditing({ agent, initial });
   const toggle = useAction(
     (a: Agent) => client.agents.update(a.id, { ...agentToInput(a), enabled: !a.enabled }),
     {
@@ -272,8 +271,8 @@ export function AgentManager() {
         title="Agent"
         description="定义提示词、模型、运行参数、插件，以及可用的技能、知识库和图谱。"
       />
-      <PageBody className="axc-agents-body">
-        <LoadState loading={q.isLoading} error={q.error} />
+      <PageBody>
+        <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />
         {q.data && (
           <DataCrudTable<Agent>
             rows={rows}
@@ -281,6 +280,7 @@ export function AgentManager() {
             columns={columns}
             actions={actions}
             actionOverflow={navigate ? 1 : 0}
+            actionColumnFixed={false}
             onActionError={(e) => notify.error(errorText(e))}
             keyword={keyword}
             onKeywordChange={setKeyword}
@@ -317,14 +317,12 @@ export function AgentManager() {
           />
         )}
       </PageBody>
-      {editing && (
-        <AgentEditor
-          key={editing.key}
-          agent={editing.agent}
-          initial={editing.initial}
-          onDone={() => setEditing(undefined)}
-        />
-      )}
+      <AgentEditor
+        open={!!editing}
+        agent={editing?.agent}
+        initial={editing?.initial ?? blankAgent}
+        onDone={() => setEditing(undefined)}
+      />
       <Dialog
         visible={!!deleting}
         title={`删除 Agent「${deleting?.name}」？`}
@@ -348,14 +346,15 @@ interface FormPart {
 }
 
 /**
- * Agent editor drawer; mounting it opens it, so callers render it only while editing. Also used from the chat page.
- * Agent 编辑抽屉，挂载即打开；对话页（新建 / 编辑 Agent）也复用。
+ * Bounded Agent editor, shared with the chat page. / 对话页复用的定宽 Agent 编辑弹窗。
  */
 export function AgentEditor({
+  open,
   agent,
   initial,
   onDone,
 }: {
+  open: boolean;
   agent?: Agent;
   initial: AgentInput;
   onDone: (saved?: Agent) => void;
@@ -367,6 +366,16 @@ export function AgentEditor({
   const [validation, setValidation] = React.useState<Validation>();
   const [validating, setValidating] = React.useState(false);
   const [tab, setTab] = React.useState('basic');
+  const [confirm, setConfirm] = React.useState<PluginConfirmation | null>(null);
+  React.useEffect(() => {
+    if (open) {
+      setValue(initial);
+      setErrors({});
+      setValidation(undefined);
+      setTab('basic');
+      setConfirm(null);
+    }
+  }, [open, initial]);
   const save = useAction(
     (v: AgentInput) => (agent ? client.agents.update(agent.id, v) : client.agents.create(v)),
     {
@@ -386,15 +395,17 @@ export function AgentEditor({
   const set = <K extends keyof AgentInput>(key: K, v: AgentInput[K]) => setValue((p) => ({ ...p, [key]: v }));
   const part: FormPart = { value, setValue, errors };
   return (
-    <Drawer
-      open
-      size="large"
+    <EditorModal
+      visible={open}
+      width={800}
+      closeOnEsc={!validation && !confirm}
       title={agent ? `编辑 ${agent.name}` : '新建 Agent'}
       onClose={() => onDone()}
       footer={
         <div className="axc-agents-footer">
           <Button
-            icon={<IconTick />}
+            icon={<IconTick aria-hidden="true" />}
+            style={{ marginLeft: 0 }}
             loading={validating}
             onClick={checked(async (v) => {
               setValidating(true);
@@ -410,9 +421,12 @@ export function AgentEditor({
             校验并预览 YAML
           </Button>
           <span className="axc-agents-grow" />
-          <Button onClick={() => onDone()}>取消</Button>
+          <Button style={{ marginLeft: 0 }} onClick={() => onDone()}>
+            取消
+          </Button>
           <Button
             theme="solid"
+            style={{ marginLeft: 0 }}
             loading={save.isPending}
             onClick={checked((v) => save.mutateAsync(v).then(onDone, () => undefined))}
           >
@@ -425,7 +439,7 @@ export function AgentEditor({
         保存后立即对新会话生效；运行中的会话使用旧定义直到结束。
       </Typography.Text>
       <Form labelPosition="top" className="axc-agents-form">
-        <Tabs activeKey={tab} onChange={setTab} keepDOM>
+        <Tabs activeKey={tab} onChange={setTab} keepDOM tabPaneMotion={false}>
           <TabPane itemKey="basic" tab="基础信息">
             <div className="axc-agents-identity">
               <FieldRow label="头像">
@@ -435,7 +449,11 @@ export function AgentEditor({
                   render={
                     <Dropdown.Menu className="axc-agents-avatars">
                       {AVATARS.map((e) => (
-                        <Dropdown.Item key={e} onClick={() => set('avatar', e)}>
+                        <Dropdown.Item
+                          key={e}
+                          style={{ justifyContent: 'center', fontSize: 18 }}
+                          onClick={() => set('avatar', e)}
+                        >
                           {e}
                         </Dropdown.Item>
                       ))}
@@ -498,11 +516,12 @@ export function AgentEditor({
             <RuntimeFields {...part} />
           </TabPane>
           <TabPane itemKey="plugins" tab="插件">
-            <PluginFields {...part} />
+            <PluginFields {...part} confirm={confirm} setConfirm={setConfirm} />
           </TabPane>
         </Tabs>
       </Form>
       <Dialog
+        closeOnly
         visible={!!validation}
         width="large"
         title={validation?.ok ? '校验通过' : '校验未通过'}
@@ -528,7 +547,7 @@ export function AgentEditor({
           </div>
         )}
       </Dialog>
-    </Drawer>
+    </EditorModal>
   );
 }
 
@@ -668,64 +687,76 @@ function RuntimeFields(part: FormPart) {
     />
   );
   return (
-    <div className="axc-agents-grid">
-      <FieldRow
-        label="最大轮数"
-        htmlFor="r-rounds"
-        hint="单次运行中模型调用的上限，1–100000"
-        error={errors['runtime.maxRounds']}
-      >
-        <Input
-          id="r-rounds"
-          type="number"
-          min={1}
-          max={100000}
-          value={Number.isNaN(rt.maxRounds) ? '' : String(rt.maxRounds)}
-          onChange={(v) => set({ maxRounds: v === '' ? NaN : Number(v) })}
-          validateStatus={errors['runtime.maxRounds'] ? 'error' : 'default'}
-        />
-      </FieldRow>
-      <FieldRow label="思考模式" htmlFor="r-thinking" hint="模型支持时开启推理过程">
-        <Select
-          id="r-thinking"
-          className="axc-agents-fill"
-          value={rt.thinking}
-          onSelect={(v) => set({ thinking: v as Runtime['thinking'] })}
-          optionList={[
-            { value: 'auto', label: '自动' },
-            { value: 'always', label: '始终开启' },
-            { value: 'never', label: '关闭' },
-          ]}
-        />
-      </FieldRow>
-      <FieldRow label="流空闲超时（秒）" htmlFor="r-idle" hint="留空使用引擎默认 60 秒">
-        {timeout('streamIdleTimeout', 'r-idle', '60')}
-      </FieldRow>
-      <FieldRow label="单步超时（秒）" htmlFor="r-step" hint="留空使用引擎默认 300 秒">
-        {timeout('stepTimeout', 'r-step', '300')}
-      </FieldRow>
-      <FieldRow label="总超时（秒）" htmlFor="r-total" hint="留空使用引擎默认 600 秒">
-        {timeout('totalTimeout', 'r-total', '600')}
-      </FieldRow>
-      <div />
-      <SettingRow label="并行工具调用" hint="一次回复里可同时执行多个工具">
-        <Switch
-          aria-label="并行工具调用"
-          checked={rt.parallelToolCalls}
-          onChange={(v) => set({ parallelToolCalls: v })}
-        />
-      </SettingRow>
-      <SettingRow
-        label="允许操作其他会话"
-        hint="Agent 可以读取、发消息、停止或新建其他会话；每个目标第一次访问时会请你授权"
-      >
-        <Switch
-          aria-label="允许操作其他会话"
-          checked={rt.sessionOperations}
-          onChange={(v) => set({ sessionOperations: v })}
-        />
-      </SettingRow>
-      {rt.sessionOperations && <SessionOperationsFields {...part} />}
+    <div className="axc-agents-runtime">
+      <fieldset className="axc-agents-section">
+        <legend>执行方式</legend>
+        <div className="axc-agents-grid">
+          <FieldRow
+            label="最大轮数"
+            htmlFor="r-rounds"
+            hint="单次运行中模型调用的上限，1–100000"
+            error={errors['runtime.maxRounds']}
+          >
+            <Input
+              id="r-rounds"
+              type="number"
+              min={1}
+              max={100000}
+              value={Number.isNaN(rt.maxRounds) ? '' : String(rt.maxRounds)}
+              onChange={(v) => set({ maxRounds: v === '' ? NaN : Number(v) })}
+              validateStatus={errors['runtime.maxRounds'] ? 'error' : 'default'}
+            />
+          </FieldRow>
+          <FieldRow label="思考模式" htmlFor="r-thinking" hint="模型支持时开启推理过程">
+            <Select
+              id="r-thinking"
+              className="axc-agents-fill"
+              value={rt.thinking}
+              onSelect={(v) => set({ thinking: v as Runtime['thinking'] })}
+              optionList={[
+                { value: 'auto', label: '自动' },
+                { value: 'always', label: '始终开启' },
+                { value: 'never', label: '关闭' },
+              ]}
+            />
+          </FieldRow>
+        </div>
+        <SettingRow label="并行工具调用" hint="一次回复里可同时执行多个工具">
+          <Switch
+            aria-label="并行工具调用"
+            checked={rt.parallelToolCalls}
+            onChange={(v) => set({ parallelToolCalls: v })}
+          />
+        </SettingRow>
+      </fieldset>
+      <fieldset className="axc-agents-section">
+        <legend>超时限制</legend>
+        <div className="axc-agents-grid">
+          <FieldRow label="流空闲超时（秒）" htmlFor="r-idle" hint="留空使用引擎默认 60 秒">
+            {timeout('streamIdleTimeout', 'r-idle', '60')}
+          </FieldRow>
+          <FieldRow label="单步超时（秒）" htmlFor="r-step" hint="留空使用引擎默认 300 秒">
+            {timeout('stepTimeout', 'r-step', '300')}
+          </FieldRow>
+          <FieldRow label="总超时（秒）" htmlFor="r-total" hint="留空使用引擎默认 600 秒">
+            {timeout('totalTimeout', 'r-total', '600')}
+          </FieldRow>
+        </div>
+      </fieldset>
+      <fieldset className="axc-agents-section">
+        <legend>会话协作</legend>
+        <SettingRow
+          label="允许操作其他会话"
+          hint="Agent 可以读取、发消息、停止或新建其他会话；每个目标第一次访问时会请你授权"
+        >
+          <Switch
+            aria-label="允许操作其他会话"
+            checked={rt.sessionOperations}
+            onChange={(v) => set({ sessionOperations: v })}
+          />
+        </SettingRow>
+        {rt.sessionOperations && <SessionOperationsFields {...part} />}
+      </fieldset>
     </div>
   );
 }
@@ -739,7 +770,7 @@ function SettingRow({ label, hint, children }: { label: string; hint: string; ch
           {hint}
         </Typography.Text>
       </span>
-      {children}
+      <span className="axc-agents-setting-control">{children}</span>
     </label>
   );
 }
@@ -770,7 +801,7 @@ function SessionOperationsFields({ value: form, setValue }: FormPart) {
       <Input
         type="number"
         aria-label={label}
-        className="axc-agents-number"
+        style={{ width: 96 }}
         min={min}
         max={max}
         value={String(value(key) ?? '')}
@@ -810,7 +841,7 @@ function SessionOperationsFields({ value: form, setValue }: FormPart) {
         <Input
           type="number"
           aria-label="自动唤醒上限"
-          className="axc-agents-number"
+          style={{ width: 96 }}
           min={0}
           max={100000}
           value={String(form.runtime.maxWakeups)}
@@ -954,7 +985,15 @@ function CapabilityChecks({ plugin, value, setValue }: { plugin: PluginInfo } & 
     </ul>
   );
 }
-function PluginFields(part: FormPart) {
+type PluginConfirmation = { text: string; names: string[]; on: boolean };
+function PluginFields({
+  confirm,
+  setConfirm,
+  ...part
+}: FormPart & {
+  confirm: PluginConfirmation | null;
+  setConfirm: (value: PluginConfirmation | null) => void;
+}) {
   const { value, setValue } = part;
   const plugins = usePlugins();
   const catalog = plugins.data ?? [];
@@ -962,7 +1001,7 @@ function PluginFields(part: FormPart) {
   const byName = new Map(catalog.map((p) => [p.name, p]));
   const label = (name: string) => byName.get(name)?.displayName ?? name;
   const list = catalog.filter((p) => p.kind === 'plugin' && !p.managed);
-  const [confirm, setConfirm] = React.useState<{ text: string; names: string[]; on: boolean } | null>(null);
+
   // A plugin turning on pre-checks its moderate capabilities; dangerous ones stay off until the user grants them.
   // 插件开启时预先勾选中风险能力；高风险能力保持关闭，由用户授予。
   const seen = React.useRef<Set<string> | null>(null);
@@ -1019,7 +1058,7 @@ function PluginFields(part: FormPart) {
     <div className="axc-agents-plugins">
       <Typography.Paragraph type="tertiary">
         技能、知识库、图谱、MCP
-        插件由「知识与技能」中的绑定自动启用，人工审批由「运行参数」里的开关控制。其余插件按需开启，未填写的配置使用引擎默认值。低风险能力随插件开启授予，中高风险能力需要在下面打开。
+        插件由「知识与技能」中的绑定自动启用，会话操作由「运行参数」启用。其余插件按需开启，未填写的配置使用引擎默认值。低风险能力随插件开启授予，中高风险能力需要在下面打开。
       </Typography.Paragraph>
       {managedRisky.length > 0 && (
         <section aria-label="托管插件的能力授权" className="axc-agents-box">
@@ -1079,7 +1118,7 @@ function PluginRow({
   const expandable = enabled && fields.length > 0;
   const expanded = open && enabled;
   return (
-    <div className={enabled ? 'axc-agents-plugin is-on' : 'axc-agents-plugin'}>
+    <div className="axc-agents-plugin">
       <div className="axc-agents-plugin-head">
         <button
           type="button"
@@ -1109,13 +1148,13 @@ function PluginRow({
                 </Tag>
               ))}
             </Space>
-            <Typography.Text type="tertiary" size="small" ellipsis>
+            <Typography.Text type="tertiary" size="small">
               {plugin.description}
             </Typography.Text>
           </span>
         </button>
         {expandable && (
-          <Typography.Text type="tertiary" size="small">
+          <Typography.Text type="tertiary" size="small" className="axc-agents-plugin-count">
             {Object.keys(state?.config ?? {}).length} 项已设置
           </Typography.Text>
         )}

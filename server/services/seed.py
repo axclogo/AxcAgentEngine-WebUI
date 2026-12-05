@@ -34,15 +34,15 @@ def _agent(catalog, name, avatar, strategy, description, prompt, bindings):
     })
 
 
-def seed(host) -> None:
+async def seed(host) -> None:
     db = host.db
     if db.get('meta', 'seeded') or host.agents_svc.items.all():
         return
     skill = host.skills.save(SkillInput.model_validate({
         'name': 'concise-answer', 'description': '用简洁的要点回答问题', 'whenToUse': '用户希望快速得到结论时',
         'triggerKeywords': ['简洁', '要点'], 'instructions': '先给出一句话结论，再用不超过三条要点说明理由。'}))
-    kb = host.knowledge.save(KnowledgeInput(name='工作台说明', description='示例知识库'))
-    host.knowledge.add_text(kb['id'], '工作台简介', DEMO_DOC)
+    kb = await host.knowledge.save(KnowledgeInput(name='工作台说明', description='示例知识库'))
+    await host.knowledge.add_text(kb['id'], '工作台简介', DEMO_DOC)
     graph = host.graphs.save(GraphInput(name='示例图谱', description='工作台组成', entity_types=['system', 'feature'],
                                         relation_types=['HAS_FEATURE']))
     for name, kind, text in (('AxcAgentEngine', 'system', 'Agent 执行引擎'), ('工作台', 'system', '示例宿主'),

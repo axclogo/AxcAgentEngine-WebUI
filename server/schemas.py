@@ -146,7 +146,16 @@ class KnowledgeInput(Input):
     name: Name
     description: str = ''
     enabled: bool = True
+    mode: Literal['WenSuo-BGE', 'External-Embedding'] = 'WenSuo-BGE'
     embedding_model: str | None = None
+
+    @model_validator(mode='after')
+    def check_model(self):
+        if self.mode == 'External-Embedding' and not self.embedding_model:
+            raise ValueError('外部向量模式必须选择向量模型')
+        if self.mode == 'WenSuo-BGE' and self.embedding_model is not None:
+            raise ValueError('文索模式使用内置 BGE，不能选择外部向量模型')
+        return self
 
 
 class TextDocumentInput(Input):

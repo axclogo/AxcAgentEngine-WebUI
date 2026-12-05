@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { Input, Spin, Typography } from '@douyinfe/semi-ui';
+import { Button, Input, Spin, Typography } from '@douyinfe/semi-ui';
 import { IconSearch } from '@douyinfe/semi-icons';
 import { notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/feedback/styles.css';
@@ -58,9 +58,11 @@ export function PageHeader({
     <header className="axc-page-header">
       <div className="axc-page-header-main">
         <div className="axc-page-header-title">
-          <Typography.Title heading={5}>{title}</Typography.Title>
+          <Typography.Title heading={4} style={{ margin: 0 }}>
+            {title}
+          </Typography.Title>
           {description && (
-            <Typography.Paragraph type="tertiary" size="small">
+            <Typography.Paragraph type="secondary" style={{ margin: 0, maxWidth: '72ch' }}>
               {description}
             </Typography.Paragraph>
           )}
@@ -91,7 +93,8 @@ export function SearchBox({
       showClear
       value={value}
       onChange={(v) => onChange(v)}
-      className={cx('axc-page-search', className)}
+      className={className}
+      style={{ width: 256, maxWidth: '100%' }}
     />
   );
 }
@@ -101,18 +104,27 @@ export function Page({ children, className }: { children: React.ReactNode; class
 export function PageBody({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cx('axc-page-body', className)}>{children}</div>;
 }
-export function LoadState({ loading, error }: { loading: boolean; error: unknown }) {
+export function LoadState({
+  loading,
+  error,
+  onRetry,
+}: {
+  loading: boolean;
+  error: unknown;
+  onRetry?: () => void;
+}) {
   if (error)
     return (
       <div role="alert" className="axc-page-state">
         <Typography.Text type="danger">{errorText(error)}</Typography.Text>
+        {onRetry && <Button onClick={onRetry}>重试</Button>}
       </div>
     );
   if (loading)
     return (
       // Semi Spin's tip is sized to the spinner and wraps per character, so the text sits beside it.
       // Semi Spin 的 tip 宽度等于图标，会逐字换行，所以文字放在旁边。
-      <div className="axc-page-state">
+      <div className="axc-page-state" role="status" aria-label="正在加载">
         <Spin size="small" />
         <Typography.Text type="tertiary">正在加载…</Typography.Text>
       </div>

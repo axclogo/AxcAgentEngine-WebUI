@@ -430,6 +430,34 @@ async def test_steer_guards(host):
     host.model.release()
 
 
+async def test_queue_edit_is_atomic_and_preserves_identity_and_attachments(host, monkeypatch):
+    conv = new(host, agent(host, 'A'))
+    await running(host, conv, '#hold 跑')
+    att = host.upload('conversation', conv, SCOPE, 'proof.txt', 'text/plain', b'proof')
+    await enqueue(host, conv, '原文', attachments=[att])
+    original, = host.queued(f'conversation:{conv}')
+    edit = dict(type='editQueued', requestId=original['id'], text='修改后')
+    await host.command('conversation', conv, SCOPE, edit)
+    updated, = host.queued(f'conversation:{conv}')
+    assert updated == {**original, 'text': '修改后'}
+    with pytest.raises(ValueError, match='消息不能为空'):
+        await host.command('conversation', conv, SCOPE, {**edit, 'text': ' '})
+    put = host.db.put
+    def fail(bucket, key, value):
+        if bucket == 'resource':
+            raise OSError('队列写入失败')
+        return put(bucket, key, value)
+    with monkeypatch.context() as patch:
+        patch.setattr(host.db, 'put', fail)
+        with pytest.raises(OSError, match='队列写入失败'):
+            await host.command('conversation', conv, SCOPE, {**edit, 'text': '不能保存'})
+    assert host.queued(f'conversation:{conv}') == [updated]
+    await host.command('conversation', conv, SCOPE, dict(type='cancelRequest', requestId=original['id']))
+    with pytest.raises(ValueError, match='动作不可用'):
+        await host.command('conversation', conv, SCOPE, edit)
+    host.model.release()
+
+
 async def test_failed_or_stopped_turn_pauses_the_queue(host):
     conv = new(host, agent(host, 'A'))
     await running(host, conv, '#hold 会被停止')
@@ -595,7 +623,7 @@ async def test_fork_seq_orders_new_messages_after_copied_history(host):
 async def test_command_receipts_only_dedupe_creating_commands(host, monkeypatch):
     conv = new(host, agent(host, '回执验收'))
     calls = []
-    async def execute(key, row, scope, command):
+    async def execute(key, row, command):
         calls.append(command['type'])
         return {'call': len(calls)}
     monkeypatch.setattr(host, 'execute', execute)

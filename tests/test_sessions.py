@@ -704,6 +704,7 @@ async def test_notice_settled_during_shutdown_is_replayed(host, tmp_path):
     caller = await running(host, conv)
     await host.sessions.send(caller, target, '#hold 快完成了', 8)
     run = snap(host, target)['meta']['runId']
+    await until(lambda: host.engine.is_run_active(run))
     host.closing = True  # shutdown begins; the run still completes / 开始关闭，运行仍然完成
     host.model.release()
     await asyncio.wait_for(asyncio.shield(host.tasks[f'conversation:{target}']), 5)

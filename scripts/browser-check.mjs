@@ -2,19 +2,28 @@
 // simulation/interview/report, evaluation, embedded drawer at 390px. Screenshots go to docs/evidence/.
 // 真实引擎（夹具模型）端到端：各分区、附件对话、分支树、推演/采访/报告、评估、390px 抽屉。
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from '@playwright/test';
+import { build, createServer, preview } from 'vite';
+import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 
 const temp = mkdtempSync(join(tmpdir(), 'axc-browser-'));
 const out = process.env.AXC_SHOTS ?? 'docs/evidence';
 mkdirSync(out, { recursive: true });
 const processes = [];
+let closeServer;
+const mode = process.env.AXC_TEST_MODE ?? 'production';
+assert.ok(['production', 'development'].includes(mode), 'AXC_TEST_MODE must be production or development');
+const webPort = Number(process.env.AXC_TEST_WEB_PORT ?? 5173);
+const apiPort = Number(process.env.AXC_TEST_API_PORT ?? 8765);
+const webUrl = `http://127.0.0.1:${webPort}`;
+const apiUrl = `http://127.0.0.1:${apiPort}`;
 let browser;
 let page;
 let logs = '';
+const errors = [];
 function start(cmd, args, env = {}) {
   const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => (logs += d));
@@ -31,7 +40,7 @@ async function ready(url) {
   throw new Error('服务未就绪 ' + url + '\n' + logs);
 }
 try {
-  for (const port of [5173, 8765]) {
+  for (const port of [webPort, apiPort]) {
     const busy = await fetch(`http://127.0.0.1:${port}`).then(
       () => true,
       () => false,
@@ -40,45 +49,115 @@ try {
   }
   start(
     process.env.AXC_PYTHON || 'python3',
-    ['-m', 'uvicorn', 'server.app:app', '--host', '127.0.0.1', '--port', '8765'],
+    ['-m', 'uvicorn', 'server.app:app', '--host', '127.0.0.1', '--port', String(apiPort)],
     {
       AXC_MODEL_MODE: 'fixture',
       AXC_DATA: join(temp, 'data'),
+      AXC_DB: join(temp, 'data', 'workbench.db'),
+      AXC_SEED: '1',
       AXC_SECRET_KEY: '',
     },
   );
-  start(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--strictPort']);
-  await ready('http://127.0.0.1:8765/api/agents');
-  await ready('http://127.0.0.1:5173');
-  browser = await chromium.launch({ headless: true, executablePath: process.env.AXC_BROWSER_PATH });
+  const serverOptions = { host: '127.0.0.1', port: webPort, strictPort: true, proxy: { '/api': apiUrl } };
+  if (mode === 'production') {
+    await build({ logLevel: 'error' });
+    const server = await preview({ preview: serverOptions });
+    closeServer = () =>
+      new Promise((resolve, reject) =>
+        server.httpServer.close((error) => (error ? reject(error) : resolve())),
+      );
+  } else {
+    const server = await createServer({ server: serverOptions });
+    await server.listen();
+    closeServer = () => server.close();
+  }
+  await ready(apiUrl + '/api/agents');
+  await ready(webUrl);
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.AXC_BROWSER_PATH,
+    // Keep native scrollbars visible in visual checks. / 截图验收保留原生滚动条。
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+  });
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.setDefaultTimeout(20000);
-  const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const pending = new Set();
-  page.on('request', (r) => r.url().includes('/api/') && pending.add(r.url()));
-  page.on('requestfinished', (r) => pending.delete(r.url()));
-  page.on('requestfailed', (r) => pending.delete(r.url()));
   const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
   const nav = (label) =>
     page
       .getByRole('navigation', { name: '工坊导航' })
-      .getByRole('button', { name: label, exact: true })
+      .getByRole('menuitem', { name: label, exact: true })
       .click();
-  await page.addInitScript(() => {
-    const ES = window.EventSource;
-    window.__open = new Set();
-    window.EventSource = class extends ES {
-      constructor(...a) {
-        super(...a);
-        window.__open.add(this);
-        const close = this.close.bind(this);
-        this.close = () => (window.__open.delete(this), close());
-      }
-    };
-  });
   const dlg = () => page.getByRole('dialog').last();
-  await page.goto('http://127.0.0.1:5173');
+  const reviewEditor = async (name, maxWidth) => {
+    const initialTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((theme) => document.body.setAttribute('theme-mode', theme), theme);
+      for (const width of [1360, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.mouse.move(1, 1);
+        const modal = page.locator('.semi-modal-content').last();
+        assert.equal(
+          await modal.locator('.semi-modal-body').evaluate((el) => getComputedStyle(el).colorScheme),
+          theme,
+          `${name} 原生滚动条跟随主题`,
+        );
+        const bounds = await modal.boundingBox();
+        assert.ok(
+          bounds.width <= maxWidth && bounds.x >= 15 && bounds.x + bounds.width <= width - 15,
+          `${name} 弹窗有宽度限制与视口留白`,
+        );
+        assert.ok(bounds.y >= 15 && bounds.y + bounds.height <= 885, `${name} 弹窗高度`);
+        assert.equal(
+          await modal.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+          false,
+          `${name} 弹窗不能横向溢出`,
+        );
+        await shot(`editor-${name}-${theme}-${width}`);
+      }
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.evaluate((theme) => {
+      if (theme === null) document.body.removeAttribute('theme-mode');
+      else document.body.setAttribute('theme-mode', theme);
+    }, initialTheme);
+  };
+  await page.goto(webUrl);
+
+  // Production tree shaking must retain root geometry and theme styles. / 生产摇树后仍须保留根布局与主题样式。
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '深色', exact: true }).click();
+    for (const width of [1920, 1360, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.getByRole('button', { name: '开始对话', exact: true }).waitFor();
+      const layout = await page.locator('.axc-root').evaluate((root) => {
+        const style = getComputedStyle(root);
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--semi-color-text-0)';
+        root.append(probe);
+        const textColor = getComputedStyle(probe).color;
+        probe.remove();
+        return {
+          height: root.getBoundingClientRect().height,
+          fontSize: style.fontSize,
+          color: style.color,
+          textColor,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          navWidth: document.querySelector('.axc-shell-nav').getBoundingClientRect().width,
+        };
+      });
+      assert.equal(layout.height, 900);
+      assert.equal(layout.fontSize, '14px');
+      assert.equal(layout.color, layout.textColor);
+      assert.equal(layout.overflow, false);
+      assert.ok(layout.navWidth <= 64);
+      await page.mouse.move(width - 2, 2);
+      await page.waitForTimeout(250);
+      await shot(`home-${theme}-${width}`);
+    }
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.getByRole('button', { name: '浅色', exact: true }).click();
 
   // ---- 模型：添加提供商，密钥只回显掩码 ----
   await nav('模型');
@@ -92,56 +171,164 @@ try {
   await dlg().getByLabel('模型 1 ID').fill('chat-pro');
   await page.getByRole('button', { name: '添加模型' }).click();
   await dlg().getByLabel('模型 2 ID').fill('vision-pro');
-  await dlg().getByLabel('模型 2 支持视觉').click();
+  await dlg().getByLabel('模型 2 支持视觉').press('Space');
   await shot('provider-editor');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await reviewEditor('models', 800);
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
   await page.getByText('sk-••••abcd').waitFor();
   assert.equal(await page.getByText('sk-test-1234567890abcd').count(), 0, '明文密钥不得出现在页面');
   await shot('providers');
+
+  // Create a graph explicitly so binding does not depend on seeded names. / 显式创建图谱，绑定不依赖预置名称。
+  await nav('图谱');
+  await page.getByRole('button', { name: '新建图谱' }).click();
+  await dlg().getByLabel('名称').fill('网关知识图谱');
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
+  await page.getByRole('button', { name: '网关知识图谱 —', exact: true }).waitFor();
 
   // ---- Agent：新建，级联选择模型，绑定资源，开启插件 ----
   await nav('Agent');
   await page.getByRole('button', { name: '新建 Agent' }).click();
   await dlg().getByLabel('名称').fill('情报分析助手');
-  await dlg().getByLabel('描述').fill('基于知识库与图谱回答问题');
+  await dlg()
+    .getByLabel('描述')
+    .fill('基于知识库与关系图谱回答问题，保留引用来源并核对跨会话的上下文与操作权限。');
   await dlg().getByLabel('系统提示词').fill('你是情报分析助手，回答时引用来源。');
   await page.getByRole('tab', { name: '模型' }).click();
   await page.getByRole('combobox', { name: '主模型' }).click();
   await page.getByRole('option', { name: /chat-pro/ }).click();
-  await page.getByRole('combobox', { name: '视觉模型' }).click();
-  assert.equal(await page.getByRole('option', { name: /chat-pro/ }).count(), 0, '视觉槽位只列视觉模型');
-  await page.getByRole('option', { name: /vision-pro/ }).click();
+  const vision = page.getByRole('combobox', { name: '视觉模型' });
+  await vision.click();
+  const visionOptions = page.locator(`[id="${await vision.getAttribute('aria-controls')}"]`);
+  await visionOptions.getByRole('option', { name: /vision-pro/ }).waitFor();
+  assert.equal(
+    await visionOptions.getByRole('option', { name: /chat-pro/ }).count(),
+    0,
+    '视觉槽位只列视觉模型',
+  );
+  await visionOptions.getByRole('option', { name: /vision-pro/ }).click();
   await shot('agent-models');
   await page.getByRole('tab', { name: '知识与技能' }).click();
   await page.getByRole('combobox', { name: '知识库' }).click();
   await page.getByRole('option').first().click();
   await page.keyboard.press('Escape');
   await page.getByRole('combobox', { name: '图谱' }).click();
-  await page.getByRole('option').last().click();
+  await page.getByRole('option', { name: /网关知识图谱/ }).click();
   await page.getByRole('tab', { name: '插件' }).click();
   await page
     .getByRole('switch', { name: /启用插件 .*反思|启用插件 reflexion/ })
     .first()
     .click();
   await shot('agent-plugins');
+  // Check every editor tab, including the long session settings that previously collapsed into columns.
+  // 逐页检查编辑器，覆盖曾被网格挤成竖排的长会话设置。
+  await page.getByRole('tab', { name: '运行参数', exact: true }).click();
+  await page.getByRole('switch', { name: '允许操作其他会话', exact: true }).click();
+  const editorTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((theme) => document.body.setAttribute('theme-mode', theme), theme);
+    for (const width of [1920, 1360, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const tab of ['基础信息', '模型', '知识与技能', '运行参数', '插件']) {
+        await page.getByRole('tab', { name: tab, exact: true }).click();
+        await page.mouse.move(1, 1);
+        const bounds = await page.locator('.semi-modal-content').boundingBox();
+        assert.equal(
+          await page.locator('.semi-modal-body').evaluate((el) => getComputedStyle(el).colorScheme),
+          theme,
+          `Agent ${tab} 原生滚动条跟随主题`,
+        );
+        assert.ok(
+          bounds.width <= 800 && bounds.x >= 15 && bounds.x + bounds.width <= width - 15,
+          `Agent ${tab} 弹窗限制宽度并保留视口边距`,
+        );
+        assert.ok(bounds.y >= 15 && bounds.y + bounds.height <= 885, `Agent ${tab} 弹窗高度`);
+        const panel = page.getByRole('tabpanel', { name: tab, exact: true });
+        assert.equal(
+          await panel.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+          false,
+          `${tab} 内容不能横向溢出`,
+        );
+        if (tab === '运行参数') {
+          const rows = await panel.locator('.axc-agents-setting').evaluateAll((rows) =>
+            rows.map((row) => {
+              const text = row.querySelector('.axc-agents-setting-text').getBoundingClientRect();
+              const control = row.querySelector('.axc-agents-setting-control').getBoundingClientRect();
+              const box = row.getBoundingClientRect();
+              return { textWidth: text.width, height: box.height, fits: control.right <= box.right + 1 };
+            }),
+          );
+          for (const row of rows) {
+            assert.ok(row.textWidth >= (width >= 768 ? 400 : 120), '设置说明有足够的阅读宽度');
+            assert.ok(row.height < 180 && row.fits, '设置行不能被拉成长卡片或控件溢出');
+          }
+          await page.getByRole('spinbutton', { name: '自动唤醒上限', exact: true }).scrollIntoViewIfNeeded();
+          await shot(`agent-runtime-settings-${theme}-${width}`);
+          await panel.getByRole('group', { name: '执行方式' }).scrollIntoViewIfNeeded();
+        }
+        if (tab === '插件') {
+          assert.equal(
+            await panel
+              .locator('.axc-agents-plugin')
+              .evaluateAll((rows) =>
+                rows.some(
+                  (row) =>
+                    getComputedStyle(row).borderTopWidth !== '0px' ||
+                    getComputedStyle(row).borderLeftWidth !== '0px',
+                ),
+              ),
+            false,
+            '插件启用不能给整行加主色边框',
+          );
+        }
+        await shot(`agent-editor-${tab}-${theme}-${width}`);
+        const save = await dlg().getByRole('button', { name: '保存', exact: true }).boundingBox();
+        assert.ok(save.y >= 0 && save.y + save.height < 900, '保存按钮始终可见');
+      }
+    }
+  }
+  await page.evaluate((theme) => {
+    if (theme === null) document.body.removeAttribute('theme-mode');
+    else document.body.setAttribute('theme-mode', theme);
+  }, editorTheme);
+  await page.setViewportSize({ width: 1360, height: 900 });
   await page.getByRole('button', { name: '校验并预览 YAML' }).click();
   await page.getByRole('heading', { name: '校验通过' }).waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
-  await page.getByRole('button', { name: '情报分析助手 操作' }).waitFor();
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
+  await page.getByText('情报分析助手', { exact: true }).waitFor();
   await shot('agents');
 
   // ---- 评估：建任务、加用例、运行 ----
   await nav('评估');
   await page.getByRole('button', { name: '新建评估' }).click();
   await dlg().getByLabel('名称').fill('冒烟评估');
-  await dlg().getByLabel('Agent').selectOption({ label: '🤖 通用助手' });
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await dlg().getByRole('combobox', { name: 'Agent', exact: true }).click();
+  await page.getByRole('option', { name: /通用助手/ }).click();
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^确定$/ })
+    .click();
   await page.getByRole('button', { name: '冒烟评估 —', exact: true }).click();
   await page.getByRole('button', { name: '添加用例' }).click();
   await dlg().getByLabel('输入').fill('你好');
-  await page.getByRole('button', { name: '保存并继续' }).click();
-  await page.getByRole('button', { name: '完成' }).click();
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^保存并继续$/ })
+    .click();
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^完成$/ })
+    .click();
   await page.getByRole('button', { name: '运行评估' }).click();
   await page.getByText(/平均 \d/).waitFor({ timeout: 40000 });
   await shot('evals');
@@ -153,10 +340,34 @@ try {
   await dlg().getByLabel('名称').fill('weekly-report');
   await dlg().getByLabel('描述', { exact: true }).fill('整理周报');
   await dlg().getByLabel('指令').fill('# 周报\n1. 汇总本周进展\n2. 列出风险');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await reviewEditor('skills', 720);
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
   await page.getByText('weekly-report').waitFor();
   await shot('skills');
+  await nav('MCP 服务');
+  await page.getByRole('button', { name: '添加 MCP 服务', exact: true }).click();
+  await reviewEditor('mcp', 640);
+  await dlg().getByRole('button', { name: '取消', exact: true }).click();
   await nav('知识库');
+  await page.getByRole('button', { name: '新建知识库' }).click();
+  const knowledgeDialog = page.getByRole('dialog', { name: '新建知识库', exact: true });
+  await knowledgeDialog.getByRole('textbox').first().fill('双模式验收');
+  assert.equal(await knowledgeDialog.getByRole('combobox', { name: '向量模型' }).count(), 0);
+  await shot('knowledge-bge');
+  await knowledgeDialog.getByRole('combobox', { name: '检索模式' }).click();
+  await page.getByText('External-Embedding', { exact: true }).click();
+  await knowledgeDialog.getByRole('combobox', { name: '向量模型' }).waitFor();
+  await shot('knowledge-external');
+  await knowledgeDialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  assert.equal(await knowledgeDialog.count(), 1, '外部模式不能缺少模型提交');
+  await knowledgeDialog.getByRole('combobox', { name: '检索模式' }).click();
+  await page.getByText('WenSuo-BGE（默认）', { exact: true }).click();
+  await knowledgeDialog.getByRole('combobox', { name: '向量模型' }).waitFor({ state: 'hidden' });
+  await knowledgeDialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  await page.getByRole('button', { name: '双模式验收 —', exact: true }).waitFor();
   await page.getByRole('button', { name: '文档' }).first().click();
   await page.getByLabel('上传文档').setInputFiles({
     name: '说明.md',
@@ -170,7 +381,10 @@ try {
   await page.getByRole('button', { name: '查看' }).first().click();
   await page.getByRole('button', { name: '添加实体' }).click();
   await dlg().getByLabel('名称').fill('网关');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
   await page.getByRole('heading', { name: '网关' }).waitFor();
   await shot('graph');
   await nav('工具目录');
@@ -182,25 +396,81 @@ try {
   await page.getByRole('combobox', { name: 'Agent' }).click();
   await page.getByRole('option', { name: /情报分析助手/ }).click();
   await page.getByRole('button', { name: '新会话' }).click();
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: '添加附件' }).click();
-  await (
-    await chooser
-  ).setFiles({ name: '数据.txt', mimeType: 'text/plain', buffer: Buffer.from('本周流量上升 38%') });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: '添加附件', exact: true }).click(),
+  ]);
+  await chooser.setFiles({
+    name: '数据.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('本周流量上升 38%'),
+  });
   await page.getByText('数据.txt').waitFor();
-  await page.getByLabel('消息').fill('结合附件总结一下');
-  await page.getByRole('button', { name: '发送' }).click();
+  await page.getByRole('textbox', { name: '消息', exact: true }).fill('结合附件总结一下');
+  assert.equal(await page.locator('.axc-wb-compact-only:visible').count(), 0, '桌面不显示窄屏会话开关');
+  const originalTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((theme) => document.body.setAttribute('theme-mode', theme), theme);
+    for (const state of ['hover', 'click', 'tab']) {
+      const input = page.getByLabel('消息', { exact: true });
+      await input.evaluate((element) => element.blur());
+      await input.hover();
+      if (state !== 'hover') await input.click();
+      if (state === 'tab') {
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        assert.equal(await input.evaluate((el) => el === document.activeElement), true, 'Tab 进入消息输入框');
+      }
+      const style = await input.evaluate((element) => {
+        const inner = getComputedStyle(element.parentElement);
+        const outer = getComputedStyle(element.closest('.axc-chat-composer-body'));
+        return {
+          innerBorder: inner.borderTopWidth,
+          innerBackground: inner.backgroundColor,
+          outerBorder: outer.borderTopWidth,
+          textareaOutline: getComputedStyle(element).outlineStyle,
+        };
+      });
+      assert.deepEqual(style, {
+        innerBorder: '0px',
+        innerBackground: 'rgba(0, 0, 0, 0)',
+        outerBorder: '1px',
+        textareaOutline: 'none',
+      });
+      await page
+        .locator('.axc-chat-composer')
+        .screenshot({ path: join(out, `composer-${theme}-${state}.png`), animations: 'disabled' });
+      if (state === 'tab') {
+        await page.keyboard.press('Tab');
+        const toolbarFocus = await page.locator('.axc-chat-composer button:focus-visible').evaluate((el) => ({
+          outline: getComputedStyle(el).outlineWidth,
+          offset: getComputedStyle(el).outlineOffset,
+        }));
+        assert.deepEqual(toolbarFocus, { outline: '2px', offset: '2px' }, '工具栏保留键盘焦点提示');
+        await page.locator('.axc-chat-composer').screenshot({
+          path: join(out, `composer-${theme}-toolbar-tab.png`),
+          animations: 'disabled',
+        });
+      }
+    }
+  }
+  await page.evaluate((theme) => {
+    if (theme === null) document.body.removeAttribute('theme-mode');
+    else document.body.setAttribute('theme-mode', theme);
+  }, originalTheme);
+
+  await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
   await page.locator('[data-message-id] a', { hasText: '数据.txt' }).waitFor();
   assert.equal(await page.getByRole('button', { name: '回到底部' }).count(), 0, '在底部时不显示回到底部');
   await page.locator('[data-message-id]').last().hover();
-  await page.getByRole('button', { name: '从这里开分支' }).last().click();
+  await page.getByRole('button', { name: '创建分支', exact: true }).last().click();
   await page.getByRole('heading', { name: /· 分支$/ }).waitFor();
-  await page.getByLabel('消息').fill('在分支里换个角度');
-  await page.getByRole('button', { name: '发送' }).click();
+  await page.getByRole('textbox', { name: '消息', exact: true }).fill('在分支里换个角度');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
   await page.locator('[data-message-id]').last().hover();
-  await page.getByRole('button', { name: '从这里开分支' }).last().click();
+  await page.getByRole('button', { name: '创建分支', exact: true }).last().click();
   await page.getByRole('heading', { name: /· 分支 · 分支$/ }).waitFor();
   const tree = page.getByRole('tree', { name: '会话' });
   await tree.getByRole('treeitem', { selected: true }).filter({ hasText: '分支 · 分支' }).waitFor();
@@ -217,15 +487,69 @@ try {
 
   // ---- 推演：新建、启动、采访、报告 ----
   await nav('推演');
+  const searchWidth = await page
+    .getByRole('searchbox', { name: '搜索推演' })
+    .evaluate((el) => el.parentElement.getBoundingClientRect().width);
+  assert.equal(searchWidth, 256, '搜索栏按任务需要定宽，不拉伸挤走筛选');
   await page.getByRole('button', { name: '新建推演' }).click();
+  await dlg().getByRole('textbox', { name: '任务名称' }).waitFor();
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      await dlg()
+        .getByRole('button')
+        .filter({ hasText: /^取消$/ })
+        .click();
+      await page.getByRole('button', { name: '深色', exact: true }).click();
+      await page.getByRole('button', { name: '新建推演' }).click();
+    }
+    for (const width of [1360, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(250);
+      const modal = page
+        .locator('.semi-modal-content')
+        .filter({ has: page.getByRole('form', { name: '推演任务表单' }) });
+      const bounds = await modal.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+      assert.ok(Math.abs(bounds.x + bounds.width / 2 - width / 2) < 2);
+      const nameBounds = await dlg().getByRole('textbox', { name: '任务名称' }).boundingBox();
+      const modeBounds = await dlg().getByRole('combobox', { name: '模式', exact: true }).boundingBox();
+      if (width <= 390)
+        assert.ok(modeBounds.y >= nameBounds.y + nameBounds.height, '窄屏表单按阅读顺序改单列');
+      const hint = dlg().getByText('留空时使用目标');
+      assert.notEqual(await hint.evaluate((el) => getComputedStyle(el).color), 'rgb(0, 0, 0)');
+      await dlg()
+        .getByRole('button')
+        .filter({ hasText: /^保存$/ })
+        .scrollIntoViewIfNeeded();
+      const saveBounds = await dlg()
+        .getByRole('button')
+        .filter({ hasText: /^保存$/ })
+        .boundingBox();
+      assert.ok(
+        saveBounds.y >= bounds.y && saveBounds.y + saveBounds.height <= bounds.y + bounds.height - 16,
+      );
+      await shot(`simulation-dialog-${theme}-${width}`);
+    }
+  }
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^取消$/ })
+    .click();
+  await page.getByRole('button', { name: '浅色', exact: true }).click();
+  await page.getByRole('button', { name: '新建推演' }).click();
+  await page.setViewportSize({ width: 1360, height: 900 });
   await page.getByLabel('任务名称').fill('网关可靠性群聊');
-  await page.getByLabel('模式').selectOption('group_chat');
+  await page.getByRole('combobox', { name: '模式', exact: true }).click();
+  await page.getByRole('option', { name: /群聊/ }).click();
   await page.getByLabel('目标').fill('找出优先修复项');
-  await page.getByRole('checkbox', { name: '通用助手' }).click();
-  await page.getByRole('checkbox', { name: '情报分析助手' }).click();
+  await page.getByRole('checkbox', { name: '通用助手' }).press('Space');
+  await page.getByRole('checkbox', { name: '情报分析助手' }).press('Space');
   await page.getByLabel('最大轮次').fill('2');
   await shot('simulation-new');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^保存$/ })
+    .click();
   await page.getByRole('button', { name: '网关可靠性群聊', exact: true }).click();
   await page.getByRole('button', { name: '启动' }).click();
   await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
@@ -237,22 +561,134 @@ try {
   await page.getByRole('heading', { name: '网关可靠性群聊', level: 1 }).waitFor();
   await shot('simulation-report');
 
+  // Review host layouts with the same fixture data in both themes. / 用同一组夹具数据检查宿主布局与亮暗主题。
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '深色', exact: true }).click();
+    for (const section of [
+      'Agent',
+      '模型',
+      'Skills',
+      '知识库',
+      '图谱',
+      'MCP 服务',
+      '记忆',
+      '归档',
+      '评估',
+      '分析',
+      '工具目录',
+      '推演',
+    ]) {
+      await page.setViewportSize({ width: 1360, height: 900 });
+      await nav(section);
+      for (const width of [1360, 768, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.mouse.move(width - 2, 2);
+        await page.waitForTimeout(250);
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+          false,
+          `${section} 页面不能横向溢出`,
+        );
+        const header = await page.locator('.axc-page-header-title').boundingBox();
+        const body = await page
+          .locator('.axc-page-body')
+          .evaluate((el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft));
+        assert.equal(header.x, body, '标题与正文沿同一基线排列');
+        if (width === 320 && section === 'Agent') {
+          const name = page.locator('.axc-agents-name').first();
+          assert.ok((await name.boundingBox()).width >= 180, '窄屏仍有可读的名称列');
+          const title = name.locator('.axc-agents-name-text').first();
+          assert.equal(
+            await title.evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.x + 20, r.y + 8);
+              return el.contains(hit);
+            }),
+            true,
+            '操作列不能遮住名称',
+          );
+          const actions = page.getByRole('button', { name: '更多', exact: true }).first();
+          await actions.scrollIntoViewIfNeeded();
+          await actions.click();
+          await page.getByRole('menuitem', { name: '编辑' }).waitFor();
+          await page.keyboard.press('Escape');
+          await page.locator('.axc-page-body').evaluate((body) => {
+            for (const el of body.querySelectorAll('*')) {
+              if (el.scrollWidth > el.clientWidth) el.scrollLeft = 0;
+            }
+          });
+        }
+        await shot(`layout-${section}-${theme}-${width}`);
+        if (section === '分析') {
+          for (const tab of ['经验蒸馏', '成本', '失败分析']) {
+            await page.getByRole('tab', { name: new RegExp(tab) }).click();
+            await page.waitForTimeout(250);
+            assert.equal(
+              await page.locator('.axc-page-body').evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+              false,
+              `${tab} 分析不能横向溢出`,
+            );
+            if (tab === '成本' && width === 320) {
+              const tables = await page
+                .locator('.axc-analytics-split > *')
+                .evaluateAll((els) =>
+                  els.map((el) => ({ x: el.getBoundingClientRect().x, y: el.getBoundingClientRect().y })),
+                );
+              assert.equal(tables[0].x, tables[1].x, '窄屏成本明细纵向排列');
+              assert.ok(tables[1].y > tables[0].y, '第二份明细位于第一份下方');
+            }
+            await shot(`analytics-${tab}-${theme}-${width}`);
+          }
+        }
+      }
+    }
+  }
+  // A half-sized CSS viewport models the space available at 200% zoom. / 半尺寸 CSS 视口检查 200% 缩放时的等效可用空间。
+  await page.setViewportSize({ width: 680, height: 450 });
+  await page.getByRole('button', { name: '新建推演' }).click();
+  await dlg().getByRole('form').waitFor();
+  await page.waitForTimeout(250);
+  assert.equal(await dlg().evaluate((el) => el.contains(document.activeElement)), true, '焦点进入弹窗');
+  const modalBounds = await page
+    .locator('.semi-modal-content')
+    .filter({ has: page.getByRole('form', { name: '推演任务表单' }) })
+    .boundingBox();
+  assert.ok(modalBounds.y >= 0 && modalBounds.y + modalBounds.height <= 450, '小窗口内保留标题和操作');
+  await dlg().getByRole('textbox', { name: '任务名称' }).fill('跨会话权限与上下文验证 / Agent 回归任务 2026');
+  await page.keyboard.press('Tab');
+  assert.equal(await dlg().evaluate((el) => el.contains(document.activeElement)), true);
+  await shot('simulation-small-window');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Escape');
+  await page.getByRole('form').waitFor({ state: 'hidden' });
+  await expect(page.getByRole('button', { name: '新建推演' })).toBeFocused();
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.getByRole('button', { name: '浅色', exact: true }).click();
+  await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
+  await nav('工具目录');
+  await page.locator('.axc-tools-card').first().focus();
+  await shot('tools-forced-colors');
+  await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' });
+
   // ---- 宿主页面里的窄抽屉 ----
-  await page.goto('http://127.0.0.1:5173/embed.html');
+  await page.goto(webUrl + '/embed.html');
   for (const width of ['720', '390']) {
     await page.getByLabel('抽屉宽度').selectOption(width);
     await page.getByRole('button', { name: 'AI 分析' }).click();
     {
-      await page.getByRole('button', { name: '会话列表', exact: true }).click();
+      await page
+        .getByRole('button')
+        .filter({ hasText: /^会话列表$/ })
+        .click();
       await page.getByRole('navigation', { name: '会话列表' }).waitFor();
     }
     await page.getByRole('button', { name: '新会话' }).click();
-    await page.getByLabel('消息').fill(`专题运行 ${width}`);
-    await page.getByRole('button', { name: '发送' }).click();
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill(`专题运行 ${width}`);
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
     const overflow = await page.evaluate(() => {
       const d = document.querySelector('[role=dialog]').getBoundingClientRect();
-      return [...document.querySelectorAll('[role=dialog] header *, [role=dialog] form button')]
+      return [...document.querySelectorAll('[role=dialog] header *, [role=dialog] .axc-chat-composer button')]
         .map((e) => e.getBoundingClientRect())
         .some((r) => r.width > 0 && (r.right > d.right + 0.5 || r.left < d.left - 0.5));
     });
@@ -261,47 +697,51 @@ try {
     await page.getByRole('button', { name: '关闭抽屉' }).click();
   }
   await page.getByRole('button', { name: 'AI 分析' }).click();
-  await page.getByRole('button', { name: '会话列表', exact: true }).click();
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^会话列表$/ })
+    .click();
   await page.getByRole('tree', { name: '会话' }).getByText('专题运行 720', { exact: true }).click();
   await page.getByRole('heading', { name: /专题运行 720/ }).waitFor();
   await page.getByRole('button', { name: '关闭抽屉' }).click();
 
+  await page.close();
+  page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(webUrl);
+  await page
+    .getByRole('button')
+    .filter({ hasText: /^会话列表$/ })
+    .tap();
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).tap();
+  await page.getByRole('option', { name: /情报分析助手/ }).tap();
+  const touchAction = page.locator('.axc-wb-node-actions').first();
+  await touchAction.waitFor();
+  assert.equal(await touchAction.evaluate((el) => getComputedStyle(el).opacity), '1', '触屏操作不依赖悬停');
+  assert.equal(
+    await touchAction.evaluate((el) => getComputedStyle(el).transitionDuration),
+    '0s',
+    '减少动态效果时不做淡入',
+  );
+  await shot('chat-touch-actions');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    'Browser: providers(masked key)/agents(cascade, plugins, validate)/skills/knowledge upload/graph/tools, chat attachment + nested forks, dark theme, simulation interview/report, eval run, 720/390 drawer passed',
+    'Browser: root layout/theme at 1920/1360/768/390/320, centered simulation dialogs, providers(masked key)/agents(cascade, plugins, validate)/skills/knowledge upload/graph/tools, chat attachment + nested forks, dark theme, simulation interview/report, eval run, 720/390 drawer passed',
   );
 } catch (error) {
   await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
-  console.error(
-    'SIDEBAR',
-    JSON.stringify(
-      await page
-        ?.locator('#axc-conversation-list')
-        .evaluateAll((es) =>
-          es.map((e) => {
-            const c = getComputedStyle(e);
-            return [
-              c.position,
-              c.left,
-              c.translate,
-              c.display,
-              e.getBoundingClientRect().x,
-              e.offsetParent?.className?.slice(0, 80),
-              e.offsetParent?.getBoundingClientRect().x,
-            ];
-          }),
-        )
-        .catch((x) => x.message),
-    ),
-  );
-  writeFileSync(join(temp, 'logs.txt'), logs);
+  if (page) writeFileSync(join(out, 'failure.html'), await page.content());
+  writeFileSync(join(out, 'backend.log'), logs);
+  console.error('Browser errors:', errors);
   console.error(logs.slice(-5000));
   throw error;
 } finally {
   if (browser) await browser.close();
+  await closeServer?.();
   for (const p of processes) p.kill('SIGTERM');
   await Promise.all(
     processes.map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r)))),
   );
-  rmSync(temp, { recursive: true, force: true });
+  writeFileSync(join(out, 'data-directory.txt'), temp + '\n');
 }

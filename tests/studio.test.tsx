@@ -6,6 +6,9 @@ import {
   MemoryManager,
   ProviderManager,
   AgentEditor,
+  AgentStudio,
+  GraphManager,
+  KnowledgeManager,
   Workbench,
   type StudioClient,
   type Provider,
@@ -139,6 +142,31 @@ function client() {
   return c as unknown as StudioClient & { [k: string]: any };
 }
 
+it('studio navigation exposes section names without decorative icon names', () => {
+  render(<AgentStudio client={client()} sections={['chat', 'models']} />);
+  const nav = within(screen.getByRole('navigation', { name: '工坊导航' }));
+  expect(nav.getByRole('menuitem', { name: '模型' })).toBeTruthy();
+  expect(nav.getByRole('menuitem', { name: '对话' })).toBeTruthy();
+});
+
+it('studio defaults to implemented sections and honors explicit navigation order', () => {
+  const { unmount } = render(<AgentStudio client={client()} />);
+  let nav = within(screen.getByRole('navigation', { name: '工坊导航' }));
+  expect(nav.queryByRole('menuitem', { name: '视频' })).toBeNull();
+  expect(nav.queryByRole('menuitem', { name: '代码' })).toBeNull();
+  expect(nav.queryByRole('menuitem', { name: '游戏' })).toBeNull();
+  unmount();
+  render(<AgentStudio client={client()} sections={['models', 'chat']} />);
+  nav = within(screen.getByRole('navigation', { name: '工坊导航' }));
+  expect(nav.getAllByRole('menuitem').map((el) => el.textContent)).toEqual(['模型', '对话']);
+});
+
+it('graph management renders its table actions and opens the create dialog', async () => {
+  render(<GraphManager />, { wrapper: studio(client()) });
+  fireEvent.click(await screen.findByRole('button', { name: /新建图谱/ }));
+  expect(within(screen.getByRole('dialog')).getByLabelText('名称')).toBeTruthy();
+});
+
 it('providers show only masked keys and an empty key on edit keeps the stored one', async () => {
   const c = client();
   render(<ProviderManager />, { wrapper: studio(c) });
@@ -158,7 +186,7 @@ it('providers show only masked keys and an empty key on edit keeps the stored on
 it('agent model slots cascade provider → model and filter by capability', async () => {
   const c = client();
   const done = vi.fn();
-  render(<AgentEditor initial={blankAgent} onDone={done} />, { wrapper: studio(c) });
+  render(<AgentEditor open initial={blankAgent} onDone={done} />, { wrapper: studio(c) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '分析助手' } });
   fireEvent.click(screen.getByRole('tab', { name: '模型' }));
   // Each select owns the listbox named by its aria-controls. / 每个下拉框的列表由 aria-controls 指定。
@@ -171,7 +199,7 @@ it('agent model slots cascade provider → model and filter by capability', asyn
   expect(within(list).getByText('gpt-eye')).toBeTruthy();
   expect(within(list).queryByText('gpt-text')).toBeNull();
   const main = await listOf('主模型');
-  expect(within(main).getByText('OpenAI')).toBeTruthy();
+  expect(within(within(main).getByRole('option', { name: /gpt-text/ })).getByText('OpenAI')).toBeTruthy();
   expect(within(main).getByText('DeepSeek')).toBeTruthy();
   expect(within(main).queryByText('emb-1')).toBeNull();
   fireEvent.click(within(main).getByText('deepseek-chat'));
@@ -185,6 +213,23 @@ it('agent model slots cascade provider → model and filter by capability', asyn
     ),
   );
   await waitFor(() => expect(done).toHaveBeenCalled());
+});
+
+it('closing YAML validation with Escape preserves the Agent draft', async () => {
+  const c = client();
+  const done = vi.fn();
+  c.agents.validate = vi.fn(async () => ({ ok: true, errors: [], yaml: 'name: draft' }));
+  render(<AgentEditor open initial={{ ...blankAgent, name: '未保存的草稿' }} onDone={done} />, {
+    wrapper: studio(c),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /校验并预览 YAML/ }));
+  await screen.findByRole('heading', { name: '校验通过' });
+  fireEvent.keyDown(document, { key: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(screen.queryByRole('heading', { name: '校验通过' })).toBeNull());
+  expect(done).not.toHaveBeenCalled();
+  expect((screen.getByLabelText(/名称/) as HTMLInputElement).value).toBe('未保存的草稿');
+  fireEvent.keyDown(document, { key: 'Escape', keyCode: 27 });
+  expect(done).toHaveBeenCalledOnce();
 });
 
 it('forks nest under their parent at any depth and selecting a deep branch reveals its ancestors', async () => {
@@ -450,7 +495,8 @@ it('MCP secrets are write-only: stored keys come back blank and blank keeps the 
   fireEvent.click(await screen.findByRole('button', { name: '测试' }));
   expect(await screen.findByText('files 连接失败')).toBeTruthy();
   expect(screen.getByText('连接失败：ENOENT')).toBeTruthy();
-  fireEvent.click(screen.getByText('确定'));
+  expect(within(screen.getByRole('dialog')).queryByRole('button', { name: '取消' })).toBeNull();
+  fireEvent.click(screen.getByText('关闭'));
   await waitFor(() => expect(screen.queryByText('files 连接失败')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'files —' }));
   const env = await screen.findByRole('group', { name: '环境变量' });
@@ -497,6 +543,7 @@ async function pluginEditor(enabled = false) {
   c.plugins = vi.fn(async () => pluginCatalog);
   render(
     <AgentEditor
+      open
       initial={{
         ...blankAgent,
         name: '声明验收',
@@ -523,7 +570,8 @@ it('plugin prerequisites show labels and enabling requires confirmation; cancell
   const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
   fireEvent.click(dependent);
   expect(screen.getByText('开启「依赖乙」需要同时开启：前置甲。是否一起打开？')).toBeTruthy();
-  fireEvent.click(within(document.querySelector('.semi-modal') as HTMLElement).getByText('取消'));
+  fireEvent.keyDown(document, { key: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(screen.queryByRole('heading', { name: '需要前置插件' })).toBeNull());
   expect(dependent.getAttribute('aria-checked')).toBe('false');
   expect(prerequisite.getAttribute('aria-checked')).toBe('false');
   fireEvent.click(dependent);
@@ -547,7 +595,10 @@ it('disabling a prerequisite asks to close dependents and cancellation preserves
   const prerequisite = screen.getByRole('switch', { name: '启用插件 前置甲' });
   fireEvent.click(prerequisite);
   expect(screen.getByText('「依赖乙」依赖「前置甲」，是否一起关闭？')).toBeTruthy();
-  fireEvent.click(within(document.querySelector('.semi-modal') as HTMLElement).getByText('取消'));
+  const confirmation = (await screen.findByRole('heading', { name: '有插件依赖它' })).closest(
+    '[role="dialog"]',
+  ) as HTMLElement;
+  fireEvent.click(within(confirmation).getByText('取消'));
   expect(dependent.getAttribute('aria-checked')).toBe('true');
   expect(prerequisite.getAttribute('aria-checked')).toBe('true');
   fireEvent.click(prerequisite);
@@ -607,4 +658,53 @@ it('a plugin without prerequisites toggles directly without a confirmation', asy
       }),
     ),
   );
+});
+
+it('failed provider loading offers retry and restores the list state', async () => {
+  const c = client();
+  c.providers.list = vi.fn(async () => {
+    throw new Error('无法读取模型服务');
+  });
+  render(<ProviderManager />, { wrapper: studio(c) });
+  await screen.findByText('无法读取模型服务', {}, { timeout: 4000 });
+  c.providers.list = vi.fn(async () => []);
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await screen.findByText('还没有模型提供商');
+  expect(screen.queryByText('无法读取模型服务')).toBeNull();
+});
+
+it('knowledge defaults to BGE and only external mode offers a required embedding model', async () => {
+  const c = client();
+  c.knowledge.create = vi.fn(async () => {
+    throw new Error('重建失败');
+  });
+  render(<KnowledgeManager />, { wrapper: studio(c) });
+  fireEvent.click(await screen.findByRole('button', { name: /新建知识库/ }));
+  const dialog = () => within(screen.getByRole('dialog', { name: '新建知识库' }));
+  expect(dialog().queryByLabelText('向量模型')).toBeNull();
+  fireEvent.change(dialog().getByLabelText('名称'), { target: { value: '验收库' } });
+  fireEvent.click(dialog().getByRole('combobox', { name: '检索模式' }));
+  const option = await screen.findByText('External-Embedding', { exact: true });
+  const popup = option.closest('[role=dialog]')!;
+  // Semi commits a controlled selection after its CSS animation; jsdom does not animate.
+  // Semi 在 CSS 关闭动画结束后提交受控选项；jsdom 不执行动画。
+  fireEvent.animationEnd(popup);
+  fireEvent.click(option);
+  fireEvent.animationEnd(popup);
+  expect(await dialog().findByText(/内存参考索引/)).toBeTruthy();
+  fireEvent.click(dialog().getByRole('button', { name: 'confirm' }));
+  await waitFor(() => expect(dialog().getAllByText('请选择向量模型').length).toBeGreaterThan(0));
+  expect(c.knowledge.create).not.toHaveBeenCalled();
+  fireEvent.click(dialog().getByRole('combobox', { name: '向量模型' }));
+  fireEvent.click(await screen.findByText('emb-1', { exact: true }));
+  fireEvent.click(dialog().getByRole('button', { name: 'confirm' }));
+  await waitFor(() =>
+    expect(c.knowledge.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'External-Embedding',
+        embeddingModel: 'p1:emb-1',
+      }),
+    ),
+  );
+  expect(screen.getByRole('dialog', { name: '新建知识库' })).toBeTruthy();
 });

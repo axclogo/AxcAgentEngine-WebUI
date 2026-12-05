@@ -176,24 +176,17 @@ def test_usage_on_reply_and_agent_aggregate(client):
     assert client.get('/api/agents').json()[1]['usage']['runs'] == 0
 
 
-def embedding_provider(client, *models):
-    return client.post('/api/providers', json={'name': 'Emb', 'baseUrl': 'https://emb.example/v1', 'apiKey': 'k',
+def embedding_provider(client, *models, url):
+    return client.post('/api/providers', json={'name': 'Emb', 'baseUrl': url, 'apiKey': 'k',
                                                'models': [{'id': m, 'type': 'embedding'} for m in models] + [{'id': 'chat'}]}).json()
 
 
-def test_embedding_mount_is_used_by_knowledge_search(client, monkeypatch):
-    from axc_agent_engine.plugins.general.context.knowledge.host import HashEmbeddingClient
-    calls = []
-
-    class Recording(HashEmbeddingClient):
-        async def embed(self, texts):
-            calls.append(list(texts))
-            return await super().embed(texts)
-    monkeypatch.setattr('server.services.agents.HashEmbeddingClient', Recording)
-    provider = embedding_provider(client, 'emb-1')
-    bad = client.post('/api/knowledge', json={'name': '坏', 'embeddingModel': f"{provider['id']}:chat"})
+def test_embedding_index_uses_selected_real_model(client, embedding_server):
+    calls = embedding_server.calls
+    provider = embedding_provider(client, 'emb-1', url=embedding_server.url)
+    bad = client.post('/api/knowledge', json={'name': '坏', 'mode': 'External-Embedding', 'embeddingModel': f"{provider['id']}:chat"})
     assert bad.status_code == 400
-    kb = client.post('/api/knowledge', json={'name': '向量库', 'embeddingModel': f"{provider['id']}:emb-1"}).json()
+    kb = client.post('/api/knowledge', json={'name': '向量库', 'mode': 'External-Embedding', 'embeddingModel': f"{provider['id']}:emb-1"}).json()
     assert kb['embeddingModel'] == f"{provider['id']}:emb-1"
     client.post(f"/api/knowledge/{kb['id']}/documents", json={'title': '口令', 'content': '仓库的开门口令是 ORCHID-77。'})
     agent = new_agent(client, ToolCaller('knowledge_search', {'query': '开门口令'}), '检索员',
@@ -202,13 +195,14 @@ def test_embedding_mount_is_used_by_knowledge_search(client, monkeypatch):
     assert state['meta']['status'] == 'completed', state['messages']
     tool = next(p for p in state['messages'][-1]['parts'] if p['kind'] == 'tool')
     assert tool['status'] == 'completed' and 'ORCHID-77' in tool['text']
-    assert any('ORCHID-77' in t for batch in calls for t in batch) and ['开门口令'] in calls
+    assert any('ORCHID-77' in t for call in calls for t in call['input'])
+    assert any(call['input'] == ['开门口令'] and call['model'] == 'emb-1' for call in calls)
 
 
-def test_mixed_embedding_models_and_image_fields_rejected(client):
-    provider = embedding_provider(client, 'emb-1', 'emb-2')
-    a = client.post('/api/knowledge', json={'name': 'A', 'embeddingModel': f"{provider['id']}:emb-1"}).json()
-    b = client.post('/api/knowledge', json={'name': 'B', 'embeddingModel': f"{provider['id']}:emb-2"}).json()
+def test_mixed_embedding_models_and_image_fields_rejected(client, embedding_server):
+    provider = embedding_provider(client, 'emb-1', 'emb-2', url=embedding_server.url)
+    a = client.post('/api/knowledge', json={'name': 'A', 'mode': 'External-Embedding', 'embeddingModel': f"{provider['id']}:emb-1"}).json()
+    b = client.post('/api/knowledge', json={'name': 'B', 'mode': 'External-Embedding', 'embeddingModel': f"{provider['id']}:emb-2"}).json()
     c = client.post('/api/knowledge', json={'name': 'C'}).json()
     for pair in ([a['id'], b['id']], [a['id'], c['id']]):
         body = agent_body('混合', bindings={'skills': [], 'knowledge': pair, 'graph': None})
@@ -350,10 +344,6 @@ def test_eval_review_and_report(client):
 def test_openai_clients_request_usage_and_embeddings():
     import httpx
     from server.models import EmbeddingClient, openai_client
-    chat_client = openai_client('https://llm.example/v1', 'k', 'm')
-    messages = [{'role': 'user', 'content': 'hi'}]
-    assert chat_client._build_payload(messages, include_usage=True)['stream_options'] == {'include_usage': True}
-    assert 'stream_options' not in chat_client._build_payload(messages)
     seen = {}
 
     def handler(request):

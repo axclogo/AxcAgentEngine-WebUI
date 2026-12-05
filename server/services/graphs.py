@@ -38,7 +38,7 @@ class GraphServiceHost:
 
     def public(self, row: dict) -> dict:
         store = self.store(row['id'])
-        return {**row, 'entityCount': len(store.entities), 'relationCount': len(store.relations)}
+        return {**row, 'entityCount': store.entity_count(), 'relationCount': store.relation_count()}
 
     def list(self) -> list[dict]:
         return [self.public(r) for r in self.items.all()]
@@ -56,8 +56,8 @@ class GraphServiceHost:
 
     def data(self, ident: str) -> dict:
         store = self.store(ident)
-        return {'entities': [public_entity(store._entity_dict(i)) for i in store.entities],
-                'relations': [public_relation(store._relation_dict(i)) for i in store.relations]}
+        return {'entities': [public_entity(e) for e in store.list_entities(store.entity_count())],
+                'relations': [public_relation(r) for r in store.list_relations(limit=store.relation_count())]}
 
     def upsert_entity(self, ident: str, body: EntityInput) -> dict:
         store = self.store(ident)

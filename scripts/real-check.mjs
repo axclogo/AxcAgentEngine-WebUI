@@ -19,7 +19,7 @@ const stamp = Date.now().toString(36);
 const nav = (label) =>
   page
     .getByRole('navigation', { name: '工坊导航' })
-    .getByRole('button', { name: label, exact: true })
+    .getByRole('menuitem', { name: label, exact: true })
     .click();
 const dlg = () => page.getByRole('dialog').last();
 const shot = (n) => page.screenshot({ path: join(out, `${n}.png`) });

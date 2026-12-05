@@ -48,6 +48,7 @@ async def test_storage_keeps_scopes_and_runs_independent(tmp_path):
 async def test_immediate_stop_and_restart_preserve_confirmed_status(tmp_path):
     path = str(tmp_path / 'restart.db')
     host = HostService(tmp_path, FixtureModel(), db=path, seed=True)
+    await host.recover()
     sim = host.create('simulation', LOCAL, definition=DEFINITION)
     await host.command('simulation', sim['id'], LOCAL, {'type': 'start'})
     await host.command('simulation', sim['id'], LOCAL, {'type': 'stop'})
@@ -71,6 +72,7 @@ async def test_immediate_stop_and_restart_preserve_confirmed_status(tmp_path):
 @pytest.mark.asyncio
 async def test_rejected_payloads_leave_transcript_unchanged(tmp_path):
     host = HostService(tmp_path, FixtureModel(), db=':memory:', seed=True)
+    await host.recover()
     try:
         chat = host.create('conversation', LOCAL, GENERAL_ID)
         base = dict(type='send', requestId='r', text='文本', attachments=[], mode='send')
@@ -98,6 +100,7 @@ async def test_closing_during_model_call_persists_interruption(tmp_path):
     path = str(tmp_path / 'closing.db')
     model = WaitingModel()
     host = HostService(tmp_path, model, db=path, seed=True)
+    await host.recover()
     chat = host.create('conversation', LOCAL, GENERAL_ID)
     await host.command('conversation', chat['id'], LOCAL, dict(type='send', requestId='r', text='中断', attachments=[], mode='send'))
     await asyncio.wait_for(model.entered.wait(), 5)
@@ -113,6 +116,7 @@ async def test_closing_during_model_call_persists_interruption(tmp_path):
 @pytest.mark.asyncio
 async def test_sse_scopes_capabilities_and_unsubscribes(tmp_path):
     host = HostService(tmp_path, FixtureModel(), db=':memory:', seed=True)
+    await host.recover()
     app = create_app(host)
     app.state.host = host
     topic = {'key': 'topic', 'shortcut': {'shortcut_key': 'example.topic', 'context': {'topic_id': 1}}}
