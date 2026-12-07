@@ -25,7 +25,7 @@ npm run test:package
 | `scripts/knowledge-check.mjs` | 真实 BGE 检索、引用与阅读；真实 HTTP 文档/查询向量；模式与模型切换重建；停服重启及页面模式选择                                    |
 | `scripts/package-check.mjs`   | 打包后干净消费端安装、共享 peer、公开类型、实际浏览器挂载；不安装 React Flow/Dagre 的 RelationGraph + 样式 Vite 7 生产构建        |
 
-安装检查默认使用正式 UIKit 0.9.0；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。这个变量只影响测试消费端，不参与运行时装配。
+安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.9.0）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器。
 
 jsdom 不计算虚拟列表尺寸，`tests/geometry.ts` 只提供宿主测试环境的尺寸桩，卸载后恢复原始 DOM 属性，不进入运行时包。CodeMirror 的 Range 测量桩同样只用于测试；几何布局、颜色和焦点由真实浏览器检查。
 

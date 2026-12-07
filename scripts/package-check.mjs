@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { build, createServer } from 'vite';
 import { chromium } from '@playwright/test';
+import { readDefaultUIKitSpec, readInstalledUIKitVersion } from './package-check-version.mjs';
 const root = process.cwd();
+const defaultUIKitSpec = readDefaultUIKitSpec(root);
 const dir = mkdtempSync(join(tmpdir(), 'axc-pack-'));
 const run = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
 let server;
@@ -26,7 +28,7 @@ try {
       type: 'module',
       dependencies: {
         '@axclogo/agent-workbench': `file:${tar}`,
-        '@axclogo/uikit': process.env.AXC_UIKIT_PACKAGE ?? '0.9.0',
+        '@axclogo/uikit': process.env.AXC_UIKIT_PACKAGE ?? defaultUIKitSpec,
         '@douyinfe/semi-ui': '2.79.0',
         '@douyinfe/semi-icons': '2.79.0',
         '@antv/g6': '5.1.1',
@@ -49,7 +51,8 @@ try {
   }
   for (const unused of ['@xyflow/react', '@dagrejs/dagre']) assert.throws(() => require.resolve(unused));
   const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'), 'utf8'));
-  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, '0.9.0');
+  const uikitVersion = readInstalledUIKitVersion(cwd);
+  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, uikitVersion);
   copyFileSync(resolve('scripts/installed-smoke.mjs'), join(cwd, 'smoke.mjs'));
   writeFileSync(
     join(cwd, 'consumer.tsx'),
@@ -91,7 +94,7 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   const result = await page.evaluate(async () => (await import('/smoke.mjs')).run());
   assert.deepEqual(errors, []);
-  console.log('Installed UIKit 0.9.0 / React 18.3 / Semi 2.79 browser smoke passed:', result);
+  console.log(`Installed UIKit ${uikitVersion} / React 18.3 / Semi 2.79 browser smoke passed:`, result);
   writeFileSync(
     join(cwd, 'relation.mjs'),
     "export { RelationGraph } from '@axclogo/uikit/graph/relation'; import '@axclogo/uikit/graph/styles.css';",
