@@ -4,6 +4,7 @@ import { Workbench } from '../src/workbench';
 import { fixtureHost, snapshot, deferred, message, studio } from './fixtures';
 import { installGeometry, type Geometry } from './geometry';
 import type { Attachment } from '../src/core';
+import { HttpError } from '../src/client';
 let geometry: Geometry;
 beforeEach(() => {
   geometry = installGeometry({ viewport: 600, itemHeight: () => 100 });
@@ -266,7 +267,7 @@ it('failed recall preserves the queue and the existing draft', async () => {
     queue: [{ id: 'q', order: 1, text: '排队草稿', mode: 'queue' as const, status: 'pending' as const }],
   }));
   host.command = vi.fn(async () => {
-    throw new Error('取回被拒绝');
+    throw new HttpError(400, '取回被拒绝');
   });
   await open(host);
   fireEvent.change(input(), { target: { value: '保留现有草稿' } });
@@ -277,6 +278,25 @@ it('failed recall preserves the queue and the existing draft', async () => {
   await screen.findAllByText('取回被拒绝');
   expect(input().value).toBe('保留现有草稿');
   expect(screen.getAllByText('排队草稿').length).toBeGreaterThan(0);
+});
+it('ambiguous recall failure keeps the recalled content instead of losing it', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: { ...snapshot(r.id).meta, capabilities: { ...snapshot().meta.capabilities, cancelRequest: true } },
+    queue: [{ id: 'q', order: 1, text: '排队草稿', mode: 'queue' as const, status: 'pending' as const }],
+  }));
+  host.command = vi.fn(async () => {
+    throw new HttpError(503, '响应丢失');
+  });
+  await open(host);
+  fireEvent.change(input(), { target: { value: '保留现有草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
+  await screen.findAllByText('响应丢失');
+  expect(input().value).toBe('排队草稿');
 });
 it('conversation switches retain separate draft text and local attachments', async () => {
   const { host } = fixtureHost();

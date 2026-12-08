@@ -66,8 +66,10 @@ import {
   type QueueItem,
   type ApprovalMode,
   resourceKey,
+  scopeKey,
 } from './core';
 import { useResource, errorText } from './state';
+import { HttpError } from './client';
 import { attachmentUploader } from './attachments';
 import { statusLabel, partLabel, activityLabel } from './labels';
 import { StructuredResult, parseStructured } from './structured';
@@ -108,7 +110,7 @@ const DOTS = new Set(['running', 'completed', 'failed', 'interrupted', 'cancelle
  * 会话工作台：整页与窄抽屉共用，按组件自身宽度响应。
  */
 export function Workbench(props: WorkbenchProps) {
-  return <WorkbenchScope key={props.scope.key} {...props} />;
+  return <WorkbenchScope key={scopeKey(props.scope)} {...props} />;
 }
 
 type ConversationDraft = {
@@ -134,18 +136,18 @@ function WorkbenchScope({
   const [liveMeta, setLiveMeta] = React.useState<Meta>();
   const drafts = React.useRef(new Map<string, ConversationDraft>());
   const catalog = useQuery({
-    queryKey: keys.catalog(scope.key),
+    queryKey: keys.catalog(scopeKey(scope)),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
   const agent = agentId || catalog.data?.defaultAgentId || '';
-  const listKey = [...keys.conversations(scope.key), 'agent', agent];
+  const listKey = [...keys.conversations(scopeKey(scope)), 'agent', agent];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) =>
       client.list('conversation', scope, { keyword: '', mode: '', status: '', agentId: agent }, signal),
     enabled: !!agent || !!scope.shortcut,
   });
-  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scopeKey(scope)) });
   const rows = React.useMemo(
     () => list.data?.map((m) => (m.id === liveMeta?.id ? liveMeta : m)),
     [list.data, liveMeta],
@@ -855,7 +857,7 @@ function Conversation({
   const recalling = React.useRef(false);
   const { snapshot: s, error, busy, command } = useResource(client, resource);
   const catalog = useQuery({
-    queryKey: keys.catalog(scope.key),
+    queryKey: keys.catalog(scopeKey(scope)),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
   const mounted = React.useRef(true);
@@ -926,23 +928,35 @@ function Conversation({
     const handle = composer.current;
     if (!handle || !recall) return false;
     // Confirmed replacement aborts pending uploads before the queue mutation. / 确认替换后先中止旧上传再修改队列。
+    const previous = handle.getDraft();
     if (!handle.setDraft(recall.draft, recall.draft)) {
       setRecall({ ...recall, draft: handle.getDraft() });
       throw new Error('草稿已变化，请核对后重新确认取回');
     }
     setRecall({ ...recall, draft: handle.getDraft() });
-    recalling.current = true;
-    try {
-      const result = await command({ type: 'cancelRequest', requestId: recall.item.id });
-      const event = result.events?.find((e) => e.kind === 'queue' && e.value.id === recall.item.id);
-      if (!event || event.kind !== 'queue') throw new Error('取回未返回排队消息，请刷新会话核对');
-      const draft = { text: event.value.text, attachments: event.value.attachments ?? [] };
+    const applyDraft = (draft: Pick<ChatComposerDraftSnapshot, 'text' | 'attachments'>) => {
       if (!handle.setDraft(draft))
         drafts.set(threadId, { snapshot: { ...draft, threadId, revision: 0 }, handle: null });
       else handle.focus();
+    };
+    recalling.current = true;
+    let result;
+    try {
+      result = await command({ type: 'cancelRequest', requestId: recall.item.id });
+    } catch (error) {
+      if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
+        handle.setDraft(previous);
+        setRecall({ ...recall, draft: previous });
+      } else {
+        applyDraft({ text: recall.item.text, attachments: recall.item.attachments ?? [] });
+      }
+      throw error;
     } finally {
       recalling.current = false;
     }
+    const event = result.events?.find((e) => e.kind === 'queue' && e.value.id === recall.item.id);
+    if (!event || event.kind !== 'queue') throw new Error('取回未返回排队消息，请刷新会话核对');
+    applyDraft({ text: event.value.text, attachments: event.value.attachments ?? [] });
   };
   // Conversations referenced by session tools or notices, refreshed while any of them is running.
   // 会话工具或通知引用的会话；其中有运行中的会话时定期刷新。
@@ -955,7 +969,7 @@ function Conversation({
     [s?.messages],
   );
   const others = useQuery({
-    queryKey: [...keys.conversations(scope.key), 'all'],
+    queryKey: [...keys.conversations(scopeKey(scope)), 'all'],
     queryFn: ({ signal }) =>
       client.list('conversation', scope, { keyword: '', mode: '', status: '', agentId: '' }, signal),
     enabled: referenced,
@@ -1505,16 +1519,23 @@ function SessionAccessDetail({ prompt: p }: { prompt: Prompt }) {
 /** Session-access grants of this conversation, revocable. / 本会话的会话授权，可撤销。 */
 function GrantList({ command }: { command: (c: Command) => Promise<{ grants?: Grant[] }> }) {
   const [grants, setGrants] = React.useState<Grant[] | null>(null);
+  const [error, setError] = React.useState('');
   const load = React.useCallback(() => {
+    setError('');
     void command({ type: 'listGrants' })
       .then((r) => setGrants(r.grants ?? []))
-      .catch(() => setGrants([]));
+      .catch((cause) => setError(errorText(cause)));
   }, [command]);
   React.useEffect(load, [load]);
   return (
     <section aria-label="会话授权" className="axc-wb-grants">
       <Typography.Title heading={6}>会话授权</Typography.Title>
-      {grants === null ? (
+      {error ? (
+        <Space>
+          <Typography.Text type="danger">授权读取失败：{error}</Typography.Text>
+          <Button size="small" onClick={load}>重试</Button>
+        </Space>
+      ) : grants === null ? (
         <Typography.Text type="tertiary">正在读取…</Typography.Text>
       ) : grants.length === 0 ? (
         <Typography.Text type="tertiary">还没有授权记录。</Typography.Text>
@@ -1539,7 +1560,7 @@ function GrantList({ command }: { command: (c: Command) => Promise<{ grants?: Gr
                 onClick={() =>
                   void command({ type: 'revokeGrant', grantId: g.id })
                     .then(load)
-                    .catch(() => {})
+                    .catch((cause) => setError(errorText(cause)))
                 }
               >
                 撤销

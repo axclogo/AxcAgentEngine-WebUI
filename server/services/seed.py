@@ -35,17 +35,50 @@ def _agent(catalog, name, avatar, strategy, description, prompt, bindings):
     })
 
 
+def _named(rows, name):
+    return next((row for row in rows if row['name'] == name and row.get('enabled', True)), None)
+
+
+def _seed_name(rows, base):
+    """Reuse an enabled demo resource, otherwise choose a free demo name. 复用已启用的演示资源，否则选择空闲演示名称。"""
+    enabled = {row['name'] for row in rows if row.get('enabled', True)}
+    if base in enabled:
+        return base
+    used = {row['name'] for row in rows}
+    candidate, index = base, 0
+    while candidate in used:
+        index += 1
+        candidate = f'{base}-demo{index}'
+    return candidate
+
+
 async def seed(host) -> None:
     db = host.db
-    if db.get('meta', 'seeded') or host.agents_svc.items.all():
+    if db.get('meta', 'seeded'):
         return
-    skill = host.skills.save(SkillInput.model_validate({
-        'name': 'concise-answer', 'description': '用简洁的要点回答问题', 'whenToUse': '用户希望快速得到结论时',
-        'triggerKeywords': ['简洁', '要点'], 'instructions': '先给出一句话结论，再用不超过三条要点说明理由。'}))
-    kb = await host.knowledge.save(KnowledgeInput(name='工作台说明', description='示例知识库'))
-    await host.knowledge.add_text(kb['id'], '工作台简介', DEMO_DOC)
-    graph = host.graphs.save(GraphInput(name='示例图谱', description='工作台组成', entity_types=['system', 'feature'],
-                                        relation_types=['HAS_FEATURE']))
+    existing_agents = host.agents_svc.items.all()
+    if existing_agents and not any(row['id'] in (GENERAL_ID, PLANNER_ID) for row in existing_agents):
+        return
+    skills = host.skills.items.all()
+    skill_name = _seed_name(skills, 'concise-answer')
+    skill = _named(skills, skill_name)
+    if skill is None:
+        skill = host.skills.save(SkillInput.model_validate({
+            'name': skill_name, 'description': '用简洁的要点回答问题', 'whenToUse': '用户希望快速得到结论时',
+            'triggerKeywords': ['简洁', '要点'], 'instructions': '先给出一句话结论，再用不超过三条要点说明理由。'}))
+    knowledge = host.knowledge.items.all()
+    kb_name = _seed_name(knowledge, '工作台说明')
+    kb = _named(knowledge, kb_name)
+    if kb is None:
+        kb = await host.knowledge.save(KnowledgeInput(name=kb_name, description='示例知识库'))
+    if not any(doc['title'] == '工作台简介' for doc in host.knowledge.documents(kb['id'])):
+        await host.knowledge.add_text(kb['id'], '工作台简介', DEMO_DOC)
+    graphs = host.graphs.items.all()
+    graph_name = _seed_name(graphs, '示例图谱')
+    graph = _named(graphs, graph_name)
+    if graph is None:
+        graph = host.graphs.save(GraphInput(name=graph_name, description='工作台组成', entity_types=['system', 'feature'],
+                                            relation_types=['HAS_FEATURE']))
     for name, kind, text in (('AxcAgentEngine', 'system', 'Agent 执行引擎'), ('工作台', 'system', '示例宿主'),
                              ('知识库', 'feature', '文档检索'), ('知识图谱', 'feature', '实体与关系')):
         host.graphs.upsert_entity(graph['id'], EntityInput(name=name, type=kind, description=text))
@@ -54,8 +87,10 @@ async def seed(host) -> None:
         host.graphs.upsert_relation(graph['id'], RelationInput(source=source, target=target, relation_type=rel))
     catalog = plugin_catalog(host.registry, {})
     bindings = {'skills': [skill['id']], 'knowledge': [kb['id']], 'graph': graph['id']}
-    host.agents_svc.save(_agent(catalog, '通用助手', '🤖', 'react', '可直接对话的通用 Agent', '你是一个乐于助人的中文助手。',
-                                bindings), fixed_id=GENERAL_ID)
-    host.agents_svc.save(_agent(catalog, '规划助手', '🧭', 'por', '先规划再执行的 Agent', '你擅长拆解任务并按步骤执行。',
-                                bindings), fixed_id=PLANNER_ID)
+    if host.agents_svc.items.find(GENERAL_ID) is None:
+        host.agents_svc.save(_agent(catalog, '通用助手', '🤖', 'react', '可直接对话的通用 Agent', '你是一个乐于助人的中文助手。',
+                                    bindings), fixed_id=GENERAL_ID)
+    if host.agents_svc.items.find(PLANNER_ID) is None:
+        host.agents_svc.save(_agent(catalog, '规划助手', '🧭', 'por', '先规划再执行的 Agent', '你擅长拆解任务并按步骤执行。',
+                                    bindings), fixed_id=PLANNER_ID)
     db.put('meta', 'seeded', True)

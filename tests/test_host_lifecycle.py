@@ -135,7 +135,7 @@ async def test_sse_scopes_capabilities_and_unsubscribes(tmp_path):
         assert json.loads((await anext(stream))[6:])['value']['text'] == '中文事件'
     finally:
         await stream.aclose()
-        assert not host.listeners[key]
+        assert key not in host.listeners
         await host.close()
 
 def test_http_unknown_input_is_rejected_before_mutation(tmp_path):

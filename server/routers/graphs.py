@@ -24,12 +24,16 @@ async def get_graph(request: Request, ident: str):
 
 @router.put('/{ident}')
 async def update_graph(request: Request, ident: str, body: GraphInput):
-    return host_of(request).graphs.save(body, ident)
+    host = host_of(request)
+    host.ensure_resource_not_disabled('graph', ident, body.enabled)
+    return host.graphs.save(body, ident)
 
 
 @router.delete('/{ident}', status_code=204)
 async def delete_graph(request: Request, ident: str):
-    host_of(request).graphs.delete(ident)
+    host = host_of(request)
+    host.ensure_resource_unbound('graph', ident)
+    host.graphs.delete(ident)
     return Response(status_code=204)
 
 

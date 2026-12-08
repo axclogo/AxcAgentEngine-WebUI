@@ -24,12 +24,14 @@ import {
   IconPlayCircle,
   IconVideo,
 } from '@douyinfe/semi-icons';
+import { notify } from '@axclogo/uikit/feedback';
 import { StudioProvider, useStudio, type StudioProviderProps, type Theme } from './provider';
 import { NavContext, type NavTarget, type SectionId } from './studio/nav';
 import { Workbench, type WorkbenchAgentActions, type WorkbenchProps } from './workbench';
 import { AgentEditor, AgentManager, agentToInput, blankAgent } from './studio/agents';
 import type { Agent, AgentInput } from './studio/schema';
 import { keys } from './query-keys';
+import { errorText } from './state';
 import { ProviderManager } from './studio/providers';
 import { SkillManager } from './studio/skills';
 import { KnowledgeManager } from './studio/knowledge';
@@ -214,9 +216,13 @@ function StudioWorkbench({
   const qc = useQueryClient();
   const [editing, setEditing] = React.useState<{ agent?: Agent; initial: AgentInput }>();
   const edit = async (agentId: string) => {
-    const agents = await qc.fetchQuery({ queryKey: keys.agents, queryFn: () => client.agents.list() });
-    const agent = agents.find((item) => item.id === agentId);
-    setEditing({ agent, initial: agent ? agentToInput(agent) : blankAgent });
+    try {
+      const agents = await qc.fetchQuery({ queryKey: keys.agents, queryFn: () => client.agents.list() });
+      const agent = agents.find((item) => item.id === agentId);
+      setEditing({ agent, initial: agent ? agentToInput(agent) : blankAgent });
+    } catch (error) {
+      notify.error(errorText(error));
+    }
   };
   const renderAgentActions = manageAgents
     ? ({ agentId, onSaved }: WorkbenchAgentActions) => (

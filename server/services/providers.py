@@ -53,7 +53,14 @@ class ProviderService:
         return provider, entry, self.secrets.decrypt(provider['apiKeyEncrypted'])
 
     async def test(self, body: ProviderTestInput) -> dict:
-        key = body.api_key or (self.api_key(body.id) if body.id else '')
+        key = body.api_key
+        if not key and body.id:
+            saved = self.items.get(body.id)
+            if saved is None:
+                raise ValueError('提供商不存在')
+            if saved['baseUrl'].strip().rstrip('/') != body.base_url.strip().rstrip('/'):
+                raise ValueError('复用已保存密钥时，API 地址必须与提供商配置完全一致')
+            key = self.api_key(body.id)
         url = body.base_url.strip().rstrip('/') + '/models'
         headers = {'Authorization': f'Bearer {key}'} if key else {}
         try:

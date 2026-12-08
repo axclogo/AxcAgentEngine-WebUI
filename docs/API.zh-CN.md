@@ -114,6 +114,8 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 
 存储与 Agent 共用：Agent 运行中通过图谱工具写入的实体也会出现在管理页。
 
+skill、knowledge、graph 与 MCP 资源仍被任意 Agent 绑定时，更新为 `enabled=false` 或删除均返回 400；需先解除所有绑定。Provider 不属于这一门禁，删除后 Agent 的 `modelStatus` 变为 `missing`。
+
 ## 评估 `/api/evals`
 
 | 方法           | 路径                             | 说明                                            |
@@ -156,7 +158,7 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 
 | 方法 | 路径                                       | 说明                                                                                      |
 | ---- | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| POST | `/api/plugins/tool-calls`                  | body `{plugin, tool, arguments, agentId?, config?}`，立即返回 `status=running` 的调用记录 |
+| POST | `/api/plugins/tool-calls`                  | body `{id?, plugin, tool, arguments, agentId?, config?}`，立即返回 `status=running` 的调用记录；`id` 仅接受路由安全字符 `[A-Za-z0-9._-]`，同一 ID 的相同请求幂等返回 |
 | GET  | `/api/plugins/tool-calls/{id}`             | 读取一条调用记录，包括待回复审批和最终结果                                                |
 | GET  | `/api/plugins/{plugin}/tools/{tool}/calls` | 该工具最近 20 条记录，新的在前                                                            |
 | POST | `/api/plugins/tool-calls/{id}/reply`       | body `{approved}` 或 `{answer}`，回复当前审批或提问                                       |
@@ -164,9 +166,9 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 
 指定 `agentId` 时使用该 Agent 的正式实例和 `agent.call_tool`，不能同时传 `config`。不指定 Agent 时只允许 `invocation=standalone`，使用 `host.call_tool`，文件与命令在 `{AXC_DATA}/workspaces/_tools` 执行。所有调用都标记 `initiator=human`，经过与模型调用相同的参数校验、授权、审批、钩子、超时、回执和审计管线，不调用模型。
 
-调用记录保存在独立的 `tool_call` 存储桶，不写入对话 `run` 记录，因此不计入 token 用量、失败分析或蒸馏。记录字段包括 `id/plugin/tool/agentId/arguments/config/workspace/initiator/status/approval/result/createdAt/startedAt/completedAt/durationMs`；`status` 为 `running/succeeded/failed/cancelled/interrupted`，`result` 为 `{runId, toolCallId, toolName, arguments, success, content, error:{code,reason}|null, durationMs, artifacts}`。待回复审批保存在 `approval`，人回复后记录 `decidedBy=human`。宿主重启时将残留运行中记录置为 `interrupted`，并把未回答审批置为 `expired`。
+调用记录保存在独立的 `tool_call` 存储桶，不写入对话 `run` 记录，因此不计入 token 用量、失败分析或蒸馏。记录字段包括 `id/runId/plugin/tool/agentId/arguments/config/workspace/initiator/status/approval/result/createdAt/startedAt/completedAt/durationMs`；`id` 是宿主幂等键，`runId` 是内部生成的 Engine 运行 ID，二者隔离，避免客户端 ID 命中其他运行。`status` 为 `running/succeeded/failed/cancelled/interrupted`，`result` 为 `{runId, toolCallId, toolName, arguments, success, content, error:{code,reason}|null, durationMs, artifacts}`。待回复审批保存在 `approval`，人回复后记录 `decidedBy=human`。宿主重启时将残留运行中记录置为 `interrupted`，并把未回答审批置为 `expired`。历史裁剪只删除已结束记录，运行中调用始终可读取、回复和停止。
 
-工具目录抽屉在策略类和无工具插件之外显示调试区：选择已启用且可用的 Agent（存在 standalone 工具时可选“不指定 Agent”）、功能并填写 JSON/参数表单；运行中可停止，待审批时显示参数、文件改动和核对说明。结果展示状态、耗时、内容、错误与产物；每个工具保留最近 20 条记录并支持回填参数。MCP 动态工具在首次调用发现后可继续选择，也支持在发现前输入远端工具名。
+工具目录抽屉在策略类和无工具插件之外显示调试区：选择已启用且可用的 Agent（存在 standalone 工具时可选“不指定 Agent”）、功能并填写 JSON/参数表单；运行中可停止，待审批时显示参数、文件改动和核对说明。结果展示状态、耗时、内容、错误与产物；每个工具保留最近 20 条已结束记录并支持回填参数，运行中记录不裁剪。MCP 动态工具在首次调用发现后可继续选择，也支持在发现前输入远端工具名。
 
 完整 Engine 接口假设见 [工具手动调用与引擎接口约定](TOOL_CALLS.zh-CN.md)。
 

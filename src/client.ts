@@ -192,7 +192,7 @@ async function consumeSse(
     while (!signal.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
       let boundary = buffer.indexOf('\n\n');
       while (boundary >= 0) {
         const block = buffer.slice(0, boundary);
@@ -207,12 +207,17 @@ async function consumeSse(
       }
     }
   } finally {
-    reader.releaseLock();
+    try {
+      await reader.cancel();
+    } finally {
+      reader.releaseLock();
+    }
   }
 }
 
 function retryDelay(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
     const finish = () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', finish);
@@ -314,7 +319,15 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     });
     if (!response.ok) throw new HttpError(response.status, await errorOf(response));
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) onText(chunk.value);
+    try {
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) onText(chunk.value);
+    } finally {
+      try {
+        await reader.cancel();
+      } finally {
+        reader.releaseLock();
+      }
+    }
   }
   return {
     summarize,

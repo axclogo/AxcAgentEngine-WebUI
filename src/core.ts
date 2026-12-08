@@ -254,7 +254,12 @@ export const eventSchema = z.discriminatedUnion('kind', [
 export type ResourceEvent = z.infer<typeof eventSchema>;
 export type Scope = { key: string; shortcut?: { shortcut_key: string; context: Record<string, unknown> } };
 export type Resource = { kind: 'conversation' | 'simulation'; scope: Scope; id: string };
-export const resourceKey = (r: Resource) => JSON.stringify([r.kind, r.scope.key, r.id]);
+export const scopeKey = (scope: Scope) => JSON.stringify(
+  scope.shortcut
+    ? ['shortcut', scope.shortcut.shortcut_key, scope.shortcut.context.topic_id ?? null]
+    : ['scope', scope.key],
+);
+export const resourceKey = (r: Resource) => JSON.stringify([r.kind, scopeKey(r.scope), r.id]);
 export type Command =
   | {
       type: 'send';

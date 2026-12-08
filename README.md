@@ -49,7 +49,7 @@ docs/       协议与架构说明
 
 ## 启动
 
-需要 Node 22.18+ 和 Python 3.11+。引擎固定为 `AxcAgentEngine` 的 `codex/plugin-contract-unification` 功能分支，按 requirements 从 Git 安装，不依赖相邻源码仓库，也不把未发布的 PyPI 4.0.0 当成本次契约。本地验收使用 Python 3.13。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
+需要 Node 22.18+ 和 Python 3.11+。引擎固定为 `AxcAgentEngine` 的 `codex/plugin-contract-unification` 分支 commit `abf432d3f207a9a02faf5c87560307d14cd392c6`，按 requirements 从 Git 安装，不依赖相邻源码仓库，也不把未发布的 PyPI 4.0.0 当成本次契约。本地验收使用 Python 3.13。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```sh
 npm ci
@@ -116,6 +116,7 @@ import { SimulationDetail } from '@axclogo/agent-workbench/simulation';
 - 关系图从 `@axclogo/uikit/graph/relation` 导入，本项目不使用 GraphWorkbench，无需安装 React Flow 或 Dagre。
 - 界面基于 Semi UI 2.79 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`。主题由宿主控制：宿主负责设置或移除 `body[theme-mode="dark"]`，Provider 只设置自身 `data-theme`，绝不修改 `document.body`；`locale` 属性可注入 Semi Locale，默认中文，同样不安装全局语言。
 - React Query 缓存统一位于 `axc-studio` 命名空间；宿主复用 QueryClient 时不会与业务键或旧版 SDK 键互相失效。
+- `exportUrl`、`documentUrl`、`reportUrl` 返回普通 URL，不携带 `HttpClientOptions.headers`；仅使用 Cookie 鉴权的宿主可直接打开，Bearer 鉴权宿主应通过自己的受控下载入口转发。
 - SDK tarball 只包含 `dist`、文档与嵌入示例，不包含 `server/` Python 宿主、依赖清单或环境配置。
 - 组件按自身容器宽度响应，窄抽屉里会把会话列表收成可打开的面板。
 

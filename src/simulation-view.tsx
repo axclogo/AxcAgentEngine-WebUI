@@ -38,6 +38,7 @@ import {
   definitionSchema,
   modes,
   resourceKey,
+  scopeKey,
   type Scope,
   type SimulationClient,
   type SimulationDefinition,
@@ -111,7 +112,7 @@ export function SimulationDetail(props: SimulationDetailProps) {
 function useAgentNames(scope: Scope) {
   const { client } = useStudio<SimulationClient>();
   const catalog = useQuery({
-    queryKey: keys.catalog(scope.key),
+    queryKey: keys.catalog(scopeKey(scope)),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
   return (id: string) => catalog.data?.agents.find((a) => a.id === id)?.name ?? id;
@@ -656,15 +657,15 @@ function Manager({ scope }: SimulationManagerProps) {
   const [editing, setEditing] = React.useState<Meta | null | undefined>();
   const [deleting, setDeleting] = React.useState<Meta>();
   const catalog = useQuery({
-    queryKey: keys.catalog(scope.key),
+    queryKey: keys.catalog(scopeKey(scope)),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
-  const listKey = [...keys.simulations(scope.key), filter];
+  const listKey = [...keys.simulations(scopeKey(scope)), filter];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) => client.list('simulation', scope, filter, signal),
   });
-  const reload = () => void qc.invalidateQueries({ queryKey: keys.simulations(scope.key) });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.simulations(scopeKey(scope)) });
   const name = (id: string) => catalog.data?.agents.find((a) => a.id === id)?.name ?? id;
   if (selected)
     return (

@@ -36,6 +36,7 @@ def test_http_command_validation_scope_and_persistence(tmp_path):
         assert client.post(path,params={'scope':SCOPE},json={'type':'archive'}).status_code==200
         assert client.post(path,params={'scope':SCOPE},json={'type':'delete'}).status_code==200
         assert client.get(path,params={'scope':SCOPE}).status_code==400
+        assert not list(host.db.items('history'))
 
 def test_simulation_form_http_parity(tmp_path):
     host=HostService(tmp_path,FixtureModel(),seed=True)

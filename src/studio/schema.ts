@@ -32,7 +32,10 @@ export const providerSchema = z.object({
 export type Provider = z.infer<typeof providerSchema>;
 export const providerInputSchema = z.object({
   name: z.string().trim().min(1, '名称不能为空'),
-  baseUrl: z.string().trim().url('请输入完整 URL，例如 https://api.openai.com/v1'),
+  baseUrl: z.string().trim().url('请输入完整 URL，例如 https://api.openai.com/v1').refine(
+    (value) => /^https?:\/\//i.test(value),
+    '请输入 HTTP(S) URL',
+  ),
   /** Empty string keeps the stored key on update. / 编辑时留空表示保留原密钥。 */
   apiKey: z.string(),
   enabled: z.boolean(),
@@ -151,7 +154,7 @@ export const agentInputSchema = z.object({
     main: z.string().nullable(),
     utility: z.string().nullable(),
     vision: z.string().nullable(),
-  }),
+  }).strict(),
   /** plugin name -> config. Only enabled plugins are written to agent.yaml. */
   plugins: z.record(
     z.string(),
@@ -182,12 +185,14 @@ export const agentSchema = agentInputSchema.extend({
 export type Agent = z.infer<typeof agentSchema>;
 export const toolCallInputSchema = z
   .object({
+    id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).optional(),
     plugin: z.string().min(1),
     tool: z.string().min(1),
     agentId: z.string().min(1).nullable().optional(),
     arguments: z.record(z.string(), z.unknown()).optional(),
     config: z.record(z.string(), z.unknown()).optional(),
   })
+  .strict()
   .refine((value) => value.agentId == null || !value.config || Object.keys(value.config).length === 0, {
     message: '指定 Agent 时不能同时提供插件 config',
     path: ['config'],

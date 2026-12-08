@@ -183,9 +183,16 @@ class ProviderClient:
             yield chunk
 
     async def close(self):
+        errors = []
         for key, client in list(self.clients.items()):
-            await client.close()
-            del self.clients[key]
+            try:
+                await client.close()
+            except BaseException as exc:
+                errors.append(exc)
+            else:
+                del self.clients[key]
+        if errors:
+            raise BaseExceptionGroup('提供商客户端关闭失败', errors)
 
 
 def openai_client(base_url, api_key, model, thinking='auto'):

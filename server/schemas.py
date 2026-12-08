@@ -20,6 +20,20 @@ def _non_empty(message):
 
 
 Name = Annotated[str, _non_empty('名称不能为空')]
+RouteIdentifier = Annotated[str, _non_empty('ID 不能为空'), Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')]
+
+
+def _http_url(value: str, message: str) -> str:
+    value = value.strip()
+    try:
+        parsed = urlparse(value)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.query or parsed.fragment):
+        raise ValueError(message)
+    return value.rstrip('/')
 
 
 class Input(BaseModel):
@@ -50,11 +64,7 @@ class ProviderInput(Input):
     @field_validator('base_url')
     @classmethod
     def url(cls, value: str) -> str:
-        value = value.strip()
-        parsed = urlparse(value)
-        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
-            raise ValueError('请输入完整 URL，例如 https://api.openai.com/v1')
-        return value.rstrip('/')
+        return _http_url(value, '请输入完整 URL，例如 https://api.openai.com/v1')
 
     @field_validator('models')
     @classmethod
@@ -69,6 +79,11 @@ class ProviderTestInput(Input):
     id: str | None = None
     base_url: str
     api_key: str = ''
+
+    @field_validator('base_url')
+    @classmethod
+    def url(cls, value: str) -> str:
+        return _http_url(value, '请输入完整 HTTP(S) URL，例如 https://api.openai.com/v1')
 
 
 # ---------- Agents ----------
@@ -134,6 +149,7 @@ class AgentInput(Input):
 # ---------- Manual tool calls ----------
 class ToolCallInput(Input):
     model_config = ConfigDict(extra='forbid')
+    id: RouteIdentifier | None = None
     plugin: Name
     tool: Name
     agent_id: Name | None = None

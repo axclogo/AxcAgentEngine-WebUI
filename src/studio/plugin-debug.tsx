@@ -83,6 +83,7 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
   const [argumentError, setArgumentError] = React.useState('');
   const [answer, setAnswer] = React.useState('');
   const [activeId, setActiveId] = React.useState('');
+  const request = React.useRef<{ key: string; id: string } | null>(null);
   const resetArguments = React.useCallback(() => {
     setContent({ kind: 'value', value: {} });
     setArgumentError('');
@@ -168,7 +169,11 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
         throw error;
       }
       setArgumentError('');
+      const key = JSON.stringify({ plugin: plugin.name, tool: toolName, agentId: agentId || null, value, config });
+      const id = request.current?.key === key ? request.current.id : crypto.randomUUID();
+      request.current = { key, id };
       return client.toolCalls.start({
+        id,
         plugin: plugin.name,
         tool: toolName,
         agentId: agentId || null,
@@ -176,7 +181,10 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
         config: agentId ? {} : config,
       });
     },
-    onSuccess: (call) => setActiveId(call.id),
+    onSuccess: (call) => {
+      request.current = null;
+      setActiveId(call.id);
+    },
     onError: (error) => notify.error(errorText(error)),
   });
   const reply = useMutation({
@@ -444,6 +452,7 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
                 <Button
                   size="small"
                   theme="borderless"
+                  disabled={running}
                   onClick={(event) => {
                     event.preventDefault();
                     if (call.agentId && !eligibleAgents.some((agent) => agent.id === call.agentId)) {

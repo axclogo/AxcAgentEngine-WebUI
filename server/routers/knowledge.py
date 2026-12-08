@@ -28,12 +28,16 @@ async def get_knowledge(request: Request, ident: str):
 
 @router.put('/{ident}')
 async def update_knowledge(request: Request, ident: str, body: KnowledgeInput):
-    return await host_of(request).knowledge.save(body, ident)
+    host = host_of(request)
+    host.ensure_resource_not_disabled('knowledge', ident, body.enabled)
+    return await host.knowledge.save(body, ident)
 
 
 @router.delete('/{ident}', status_code=204)
 async def delete_knowledge(request: Request, ident: str):
-    await host_of(request).knowledge.delete(ident)
+    host = host_of(request)
+    host.ensure_resource_unbound('knowledge', ident)
+    await host.knowledge.delete(ident)
     return Response(status_code=204)
 
 

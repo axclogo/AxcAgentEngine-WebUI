@@ -16,7 +16,7 @@ import { CopyButton, Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
-import type { ConversationClient, Meta, Scope, Snapshot } from '../core';
+import { scopeKey, type ConversationClient, type Meta, type Scope, type Snapshot } from '../core';
 import { Combobox } from '../select';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, formatTime, matches } from './page';
 import { keys } from '../query-keys';
@@ -43,10 +43,10 @@ export function ArchiveManager({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const catalog = useQuery({
-    queryKey: keys.catalog(scope.key),
+    queryKey: keys.catalog(scopeKey(scope)),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
-  const listKey = [...keys.conversations(scope.key), 'archive'];
+  const listKey = [...keys.conversations(scopeKey(scope)), 'archive'];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) =>
@@ -58,7 +58,7 @@ export function ArchiveManager({
   const [extracting, setExtracting] = React.useState<Meta>();
   const [reading, setReading] = React.useState<Meta>();
   const [closed, setClosed] = React.useState<string[]>([]);
-  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scopeKey(scope)) });
   const all = list.data ?? [];
   const archived = all.filter((m) => m.archived);
   const byId = new Map(all.map((m) => [m.id, m]));
@@ -149,7 +149,7 @@ export function ArchiveManager({
         scope={scope}
         meta={extracting}
         onClose={() => setExtracting(undefined)}
-        onStored={() => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) })}
+        onStored={() => void qc.invalidateQueries({ queryKey: keys.conversations(scopeKey(scope)) })}
       />
       <SummaryView meta={reading} onClose={() => setReading(undefined)} />
       {preview && (
@@ -319,7 +319,7 @@ function ArchivePreview({
 }) {
   const { client, Link } = useStudio<ConversationClient>();
   const snap = useQuery<Snapshot>({
-    queryKey: keys.archivePreview(scope.key, meta.id),
+    queryKey: keys.archivePreview(scopeKey(scope), meta.id),
     queryFn: ({ signal }) => client.snapshot({ kind: 'conversation', scope, id: meta.id }, signal),
   });
   return (

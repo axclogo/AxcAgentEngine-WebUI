@@ -345,6 +345,12 @@ def test_mcp_crud_masking_test_and_agent_binding(client):
     assert 's3cret' not in (client.host.agents_svc.runtime_dir / 'agents' / f"{agent['id']}.yaml").read_text()
     unknown = client.post('/api/agents/validate', json={**body, 'bindings': {**body['bindings'], 'mcp': ['nope']}}).json()
     assert not unknown['ok'] and unknown['errors'][0]['path'] == 'bindings.mcp'
+    blocked_disable = client.put(f"/api/mcp/{local['id']}", json={**MCP_STDIO, 'enabled': False})
+    assert blocked_disable.status_code == 400 and '仍被 Agent 绑定' in blocked_disable.json()['error']
+    blocked = client.delete(f"/api/mcp/{local['id']}")
+    assert blocked.status_code == 400 and '仍被 Agent 绑定' in blocked.json()['error']
+    rebound = {**body, 'bindings': {**body['bindings'], 'mcp': [remote['id']]}}
+    assert client.put(f"/api/agents/{agent['id']}", json=rebound).status_code == 200
     assert client.delete(f"/api/mcp/{local['id']}").status_code == 204
     assert client.get(f"/api/mcp/{local['id']}").status_code == 404
 

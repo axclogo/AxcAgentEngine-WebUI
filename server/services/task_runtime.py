@@ -105,14 +105,19 @@ class HostTasks:
                 await self.runtime.cancel_task(ident, expected_version=None, reason='simulation_stopped')
         for ident in task_ids:
             await cancel(ident)
-        # Read descendants after root cancellation commits, including concurrent submissions.
-        # 根任务取消提交后再读取后代，包含取消前并发提交的任务。
-        records = await self.records()
+        # Re-read after root cancellation until no new descendants appear. / 根任务取消后反复读取，直到没有新后代。
         owned = set(task_ids)
-        while children := {r.contract.task_id for r in records if r.contract.parent_task_id in owned} - owned:
+        while True:
+            records = await self.records()
+            children = {r.contract.task_id for r in records if r.contract.parent_task_id in owned} - owned
+            if not children:
+                break
             owned.update(children)
+            for ident in sorted(children):
+                await cancel(ident)
         for ident in sorted(owned - set(task_ids)):
             await cancel(ident)
+        records = await self.records()
         outcomes = await asyncio.gather(*(self.runtime.execute_task(r.contract.task_id)
                                           for r in records if r.contract.task_id in owned), return_exceptions=True)
         errors = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]

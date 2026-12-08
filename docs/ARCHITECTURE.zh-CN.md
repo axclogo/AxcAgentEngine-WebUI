@@ -32,7 +32,7 @@
 
 ## 示例宿主（server/）
 
-- `routers/` 只做 HTTP 解析与校验，`services/` 承担业务；`resources.py` 是会话与推演，其余各管一个分区。
+- `routers/` 只做 HTTP 解析与校验，`services/` 承担业务；`resources.py` 管理会话、推演与手动工具调用，其余各管一个分区。
 - SQLite 是权威状态；引擎的会话消息与检查点也存在同一数据库。
 - Agent 定义渲染成 agent.yaml 交给 `Engine.load_agent_template`；定义或其绑定资源变化后，下次使用时重建实例。
 - 技能按 Agent 软链到专属目录作为 skill 插件的 `paths`；知识库由宿主构建 WenSuo-BGE 或 External-Embedding 索引，通过 `knowledge.index` 挂载；图谱用持久化的 `GraphStore` 挂载为 `graph.store`，管理页与 Agent 共用同一份数据。

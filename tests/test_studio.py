@@ -101,6 +101,12 @@ def test_provider_keys_are_encrypted_masked_and_kept(client, monkeypatch):
     updated = client.put(f"/api/providers/{created['id']}", json={**body, 'name': '改名', 'apiKey': ''}).json()
     assert updated['name'] == '改名' and updated['hasKey'] and updated['apiKeyMasked'] == 'sk-••••abcd'
     assert client.host.providers.api_key(created['id']) == 'sk-secret-abcd'
+    mismatch = client.post('/api/providers/test', json={'id': created['id'],
+        'baseUrl': 'https://attacker.example/v1', 'apiKey': ''})
+    assert mismatch.status_code == 400 and '完全一致' in mismatch.json()['error']
+    assert client.post('/api/providers/test', json={'baseUrl': 'ftp://example.com/v1'}).status_code == 422
+    assert client.post('/api/providers/test', json={'baseUrl': 'http://example.com:bad/v1'}).status_code == 422
+    assert client.post('/api/providers/test', json={'baseUrl': 'https://example.com/v1?token=x'}).status_code == 422
     for invalid in ({**body, 'baseUrl': 'not a url'}, {**body, 'name': ' '}, {**body, 'models': [{'id': 'a'}, {'id': 'a'}]},
                     {**body, 'models': [{'id': 'a', 'type': 'video'}]}, {**body, 'models': [{'id': 'a', 'type': 'image'}]},
                     {**body, 'models': [{'id': 'a', 'inputPricePer1k': -1}]}):

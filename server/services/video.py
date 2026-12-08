@@ -123,7 +123,10 @@ class VideoProjects:
         return queue
 
     def unsubscribe(self, ident: str, queue: asyncio.Queue) -> None:
-        self.listeners.get(ident, set()).discard(queue)
+        listeners = self.listeners.get(ident)
+        listeners.discard(queue)
+        if not listeners:
+            self.listeners.pop(ident, None)
 
     def close(self) -> None:
         """Call after the engine host is closed; Agents borrow the store. / 引擎关闭后再关闭，Agent 借用该存储。"""

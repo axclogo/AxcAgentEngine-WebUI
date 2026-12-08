@@ -5,10 +5,25 @@ import {
   definitionSchema,
   modes,
   resourceKey,
+  scopeKey,
   eventSchema,
   snapshotSchema,
 } from '../src/core';
 import { snapshot, message, definition } from './fixtures';
+it('uses shortcut topic identity for resource and cache keys', () => {
+  const first = { key: 'shared', shortcut: { shortcut_key: 'example.topic' as const, context: { topic_id: 1 } } };
+  const second = { key: 'shared', shortcut: { shortcut_key: 'example.topic' as const, context: { topic_id: 2 } } };
+  expect(scopeKey(first)).toBe(JSON.stringify(['shortcut', 'example.topic', 1]));
+  expect(scopeKey(second)).toBe(JSON.stringify(['shortcut', 'example.topic', 2]));
+  expect(resourceKey({ kind: 'conversation', scope: first, id: 'c' })).not.toBe(
+    resourceKey({ kind: 'conversation', scope: second, id: 'c' }),
+  );
+  expect(scopeKey({ key: 'topic:1' })).not.toBe(scopeKey(first));
+  expect(scopeKey({ key: 'shared', shortcut: { shortcut_key: 'other.topic', context: { topic_id: 1 } } })).not.toBe(
+    scopeKey(first),
+  );
+});
+
 describe('authoritative merge', () => {
   it('replays live events over a late snapshot, dedupes HTTP/WS and orders roles', () => {
     const store = new ResourceStore();
@@ -96,9 +111,12 @@ it('the HTTP client sends host headers on SSE and stops the fetch stream', async
     fetch: async (url, init) => {
       calls.push([String(url), init!]);
       const event = { seq: 1, kind: 'report', value: null };
+      const payload = `data: ${JSON.stringify(event)}\r\n\r\n`;
+      const split = payload.indexOf('\r\n\r\n') + 1;
       const body = new ReadableStream({
         start(controller) {
-          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          controller.enqueue(new TextEncoder().encode(payload.slice(0, split)));
+          controller.enqueue(new TextEncoder().encode(payload.slice(split)));
         },
       });
       return new Response(body, { status: 200 });

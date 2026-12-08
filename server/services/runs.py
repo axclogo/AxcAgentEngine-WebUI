@@ -39,6 +39,13 @@ class ToolCallLog:
         rows = [row for row in self.items.all() if row['plugin'] == plugin and row['tool'] == tool]
         return sorted(rows, key=lambda row: (row['createdAt'], row['id']), reverse=True)[:limit]
 
+    def prune(self, plugin: str, tool: str, limit: int = 20) -> None:
+        rows = sorted((row for row in self.items.all()
+                       if row['plugin'] == plugin and row['tool'] == tool and row['status'] != 'running'),
+                      key=lambda row: (row['createdAt'], row['id']), reverse=True)
+        for row in rows[limit:]:
+            self.items.remove(row['id'])
+
 
 class ToolFailures:
     """Engine ``AuditSink`` collecting failed and rejected tool calls by (session id, tool call id).

@@ -157,15 +157,16 @@ async def test_wake_limit_validation():
                                    'runtime': {'maxRounds': 100001}})
 
 
-async def test_engine_denies_session_operate_without_the_grant(host):
-    a, b = agent(host, 'A', capabilities={}), agent(host, 'B')
+async def test_session_operations_switch_grants_operate(host):
+    a, b = agent(host, 'A', capabilities={}, grants=[{'target': '*', 'level': 'operate'}]), agent(host, 'B')
     conv, target = new(host, a), new(host, b)
     config = host.agents_svc.render(host.agents_svc.items.get(a), a, host.test_path)
-    assert config['runtime']['allowed_capabilities'] == ['human_approval', 'session_read']  # safe only / 只有低风险能力
+    assert config['runtime']['allowed_capabilities'] == ['human_approval', 'session_read', 'session_operate']
     await say(host, conv, f'#call session_send {{"session_id": "{target}", "text": "x"}}')
     await settle(host, conv)
-    text = tool_text(host, conv)
-    assert 'session_operate' in text and '已接收' not in text, text
+    assert snap(host, conv)['meta']['status'] == 'completed'
+    assert any(message['role'] == 'user' and message['text'].endswith('\nx')
+               and message.get('originSessionId') == conv for message in snap(host, target)['messages'])
 
 
 # ---------- list / read ----------

@@ -288,8 +288,13 @@ class SessionsService:
             actor = f"会话「{caller_row['snapshot']['meta']['title']}」"
             turn = Turn(provenance=provenance, keep_title=True,
                         message=dict(actor=actor, originSessionId=caller['session_id']))
-            async with self.host.locks.setdefault(key, asyncio.Lock()):
-                run = (await self.host.start_turn(key, text, turn))['run']
+            try:
+                async with self.host.locks.setdefault(key, asyncio.Lock()):
+                    run = (await self.host.start_turn(key, text, turn))['run']
+            except BaseException:
+                self.db.remove('resource', key)
+                self.db.remove('session_grant', json.dumps([caller['session_id'], 'session', meta['id'], 'operate']))
+                raise
             self._dispatch(caller, meta['id'], run, 'create')
         return {'accepted': True, 'session_id': meta['id'], 'reason': ''}
 

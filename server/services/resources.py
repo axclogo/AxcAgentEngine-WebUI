@@ -63,7 +63,8 @@ LOCAL_IDENTITY = {'tenant_id': 'local', 'user_id': 'local'}
 
 
 class StandalonePolicy:
-    """Authorize local human standalone calls only for capabilities declared by the registry."""
+    """Authorize local human standalone calls only for declared capabilities.
+    仅允许本地人工 standalone 调用使用注册表已声明的能力。"""
 
     def __init__(self, capabilities):
         self.capabilities = frozenset(capabilities)
@@ -89,6 +90,7 @@ class HostService:
         self.artifacts = PersistentArtifactStore(self.db)
         self.host_tasks = HostTasks(self.data)
         self.host_tasks.host = self
+        self.video = None
         self.tool_engine = None
         self.engine = self.create_engine()
         # Shared model override (tests / fixture mode); None resolves each agent's providers.
@@ -107,6 +109,8 @@ class HostService:
                                        self.knowledge, self.graphs, self.mcp, self.runs)
         self.agents_svc.sessions = self.sessions
         self.agents_svc.task_resources = self.host_tasks.resources
+        self.agents_svc.runtime_plugins = lambda: (task_runtime_plugin(self.host_tasks.resources),
+                                                   *self.video.runtime_plugins())
         self.evals = EvalService(self.db, self.agents_svc)
         self.analytics = AnalyticsService(self.runs, self.providers)
         self.memories = MemoryService(self.kv)
@@ -130,13 +134,15 @@ class HostService:
     def create_engine(self, policy_evaluator=None):
         workspaces = self.data / 'workspaces'
         workspaces.mkdir(parents=True, exist_ok=True)
-        if not hasattr(self, 'video'):
+        if self.video is None:
             self.video = VideoProjects(self.db, self.data)
         return create_host(
             plugin_registry=self.registry,
             runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
             # Each agent runs commands in its workspace folder; this is not an OS sandbox.
-            # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
+            # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录。
+            # Commands stay under {data}/workspaces; each Agent uses its own subdirectory.
+            # 这不是系统级沙箱。 / This is not an OS sandbox.
             services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
                                   audit_sink=self.tool_failures, artifact_store=self.artifacts,
                                   policy_evaluator=policy_evaluator,
@@ -152,6 +158,26 @@ class HostService:
         return self.tool_engine
 
     # ---------- agents ----------
+    def ensure_resource_unbound(self, kind, ident):
+        """Reject resource deletion while any Agent still binds it. 资源仍被 Agent 绑定时拒绝删除。"""
+        field = {'skill': 'skills', 'knowledge': 'knowledge', 'graph': 'graph', 'mcp': 'mcp'}[kind]
+        for row in self.agents_svc.items.all():
+            bound = row['bindings'][field]
+            matches = ident in bound if isinstance(bound, list) else ident == bound
+            if matches:
+                raise ValueError(f'资源仍被 Agent 绑定：{self.display(row["id"])}，请先解绑')
+
+    def ensure_resource_not_disabled(self, kind, ident, enabled):
+        """Reject disabling a resource while any Agent still binds it. 资源仍被 Agent 绑定时拒绝停用。"""
+        if enabled:
+            return
+        field = {'skill': 'skills', 'knowledge': 'knowledge', 'graph': 'graph', 'mcp': 'mcp'}[kind]
+        for row in self.agents_svc.items.all():
+            bound = row['bindings'][field]
+            matches = ident in bound if isinstance(bound, list) else ident == bound
+            if matches:
+                raise ValueError(f'资源仍被 Agent 绑定：{self.display(row["id"])}，请先解绑')
+
     def agent_row(self, agent_id):
         row = self.agents_svc.items.find(agent_id)
         if row is None:
@@ -162,7 +188,7 @@ class HostService:
         row = self.agents_svc.items.find(agent_id)
         return row['name'] if row else agent_id
 
-    def busy(self, agent_id):
+    def busy(self, agent_id, exclude_tool_call=None):
         for key, task in self.tasks.items():
             if task.done():
                 continue
@@ -171,19 +197,25 @@ class HostService:
             if m.get('agentId') == agent_id or agent_id in (m.get('definition') or {}).get('agents', []):
                 return True
         for ident, task in self.tool_tasks.items():
+            if ident == exclude_tool_call:
+                continue
             row = self.tool_calls.items.find(ident) if not task.done() else None
             if row and row['agentId'] == agent_id:
                 return True
-        return any(not t.done() for t in self.evals.tasks.values())
+        for ident, task in self.evals.tasks.items():
+            row = self.evals.items.find(ident) if not task.done() else None
+            if row and row['agentId'] == agent_id:
+                return True
+        return False
 
-    async def agent(self, agent_id, manual=False):
+    async def agent(self, agent_id, manual=False, exclude_tool_call=None):
         """Engine agent for an agent id, rebuilt when its definition changed. / 获取（必要时重建）引擎 Agent。"""
         self.agent_row(agent_id)
         await self.host_tasks.initialize()
         async with self.agent_lock:
             if self.closing:
                 raise RuntimeError('宿主正在关闭')
-            busy = self.busy(agent_id) or await self.host_tasks.agent_busy(agent_id)
+            busy = self.busy(agent_id, exclude_tool_call) or await self.host_tasks.agent_busy(agent_id)
             return await self.agents_svc.instance(self.engine, agent_id, self.model, busy, manual=manual)
 
     async def unload_agent(self, agent_id):
@@ -205,7 +237,10 @@ class HostService:
         """Complete declarations for the tools actually available on one Agent instance."""
         if not self.agent_row(agent_id)['enabled']:
             raise ValueError(f'Agent 已停用：{self.display(agent_id)}')
-        agent = await self.agent(agent_id, manual=True)
+        row = self.agent_row(agent_id)
+        cached = self.agents_svc.cache.get(agent_id)
+        agent = (cached[1] if cached and cached[0] == self.agents_svc.fingerprint(row)
+                 else await self.agent(agent_id, manual=True))
         return [agent_tool_declaration(tool) for tool in agent.tools.list_tools()]
 
     # ---------- manual tool calls ----------
@@ -220,7 +255,8 @@ class HostService:
             row = self.agent_row(agent_id)
             if not row['enabled']:
                 raise ValueError(f'Agent 已停用：{self.display(agent_id)}')
-            enabled = self.agents_svc.render(row, row['id'], self.agents_svc.runtime_dir / 'skills' / row['id'])['plugins']
+            path = self.agents_svc.runtime_dir / 'skills' / row['id']
+            enabled = self.agents_svc.render(row, row['id'], path)['plugins']
             if plugin not in enabled:
                 raise ValueError(f'Agent 未启用插件：{plugin}')
             declared = self.registry.get_plugin_declaration(plugin, config={})
@@ -235,67 +271,89 @@ class HostService:
                 raise ValueError(f'工具 {tool} 必须指定 Agent')
             workspace = self.data / 'workspaces' / '_tools'
             workspace.mkdir(parents=True, exist_ok=True)
-        ident = uid()
+        ident = body.get('id') or uid()
+        existing = self.tool_calls.items.find(ident)
+        if existing is not None:
+            expected = dict(plugin=plugin, tool=tool, agentId=agent_id,
+                            arguments=deepcopy(body.get('arguments', {})), config=config)
+            if any(existing[key] != value for key, value in expected.items()):
+                raise ValueError('工具调用 ID 已用于不同请求')
+            return existing
         stamp = now()
-        record = dict(id=ident, plugin=plugin, tool=tool, agentId=agent_id,
+        run_id = uid()
+        record = dict(id=ident, runId=run_id, plugin=plugin, tool=tool, agentId=agent_id,
                       arguments=deepcopy(body.get('arguments', {})), config=config,
                       workspace=str(workspace) if workspace else None, initiator='human', status='running',
                       approval=None, result=None, createdAt=stamp, startedAt=stamp, completedAt=None, durationMs=0)
         self.tool_calls.items.put(record)
+        self.tool_calls.prune(plugin, tool)
         task = asyncio.create_task(self._run_tool_call(record))
         self.tool_tasks[ident] = task
         self.running.add(task)
         task.add_done_callback(self._tool_finished)
         return self.tool_calls.items.get(ident)
 
+    @staticmethod
+    def _manual_options(run_id, tool, channel):
+        return ToolCallOptions(
+            run_id=run_id, initiator='human', interaction_channel=channel.engine,
+            metadata={**LOCAL_IDENTITY, 'session_id': run_id, 'session_title': f'工具调用 {tool}',
+                      'turn_origin': 'manual_tool_call', 'session_provenance': {'depth': 0, 'chain': []}})
+
+    @staticmethod
+    def _manual_outcome(outcome):
+        raw = outcome.to_dict()
+        return {'runId': raw['run_id'], 'toolCallId': raw['tool_call_id'], 'toolName': raw['tool_name'],
+                'arguments': raw['arguments'], 'success': raw['success'], 'content': raw['content'],
+                'error': raw['error'], 'durationMs': raw['duration_ms'], 'artifacts': raw['artifacts']}
+
+    @staticmethod
+    def _manual_failure(record, started, exc):
+        code = getattr(exc, 'code', None)
+        return {'runId': record['runId'], 'toolCallId': '', 'toolName': record['tool'],
+                'arguments': deepcopy(record['arguments']), 'success': False, 'content': None,
+                'error': {'code': code if isinstance(code, str) and code else 'tool.call_failed',
+                          'reason': str(exc)},
+                'durationMs': int((time.monotonic() - started) * 1000), 'artifacts': []}
+
     async def _run_tool_call(self, record: dict) -> None:
         ident = record['id']
         started = time.monotonic()
-        channel = PromptChannel(self, None, ident, prompts=ToolCallPromptStore(self, ident))
+        channel = PromptChannel(self, None, record['runId'], prompts=ToolCallPromptStore(self, ident, record['runId']))
         self.tool_channels[ident] = channel
         status = 'failed'
         result = None
         try:
-            options = ToolCallOptions(
-                run_id=ident, initiator='human', interaction_channel=channel.engine,
-                metadata={**LOCAL_IDENTITY, 'session_id': ident, 'session_title': f'工具调用 {record["tool"]}',
-                          'turn_origin': 'manual_tool_call', 'session_provenance': {'depth': 0, 'chain': []}})
+            options = self._manual_options(record['runId'], record['tool'], channel)
             if record['agentId'] is not None:
-                agent = await self.agent(record['agentId'], manual=True)
+                agent = await self.agent(record['agentId'], manual=True, exclude_tool_call=ident)
                 outcome = await agent.call_tool(record['tool'], deepcopy(record['arguments']), options=options)
             else:
                 outcome = await self._tool_host().call_tool(
                     record['plugin'], record['tool'], deepcopy(record['arguments']), config=deepcopy(record['config']),
                     workspace=record['workspace'], options=options)
-            raw = outcome.to_dict()
-            result = {'runId': raw['run_id'], 'toolCallId': raw['tool_call_id'], 'toolName': raw['tool_name'],
-                      'arguments': raw['arguments'], 'success': raw['success'], 'content': raw['content'],
-                      'error': raw['error'], 'durationMs': raw['duration_ms'], 'artifacts': raw['artifacts']}
+            result = self._manual_outcome(outcome)
             if outcome.success:
                 status = 'succeeded'
             elif self.closing:
                 status = 'interrupted'
             elif ident in self.stopping_tool_calls:
                 status = 'cancelled'
-            elif raw['error'] is not None and raw['error']['code'] == 'tool.call_cancelled':
+            elif result['error'] is not None and result['error']['code'] == 'tool.call_cancelled':
                 status = 'cancelled'
             else:
                 status = 'failed'
         except asyncio.CancelledError:
             status = 'interrupted' if self.closing else 'cancelled'
-            result = {'runId': ident, 'toolCallId': '', 'toolName': record['tool'],
+            result = {'runId': record['runId'], 'toolCallId': '', 'toolName': record['tool'],
                       'arguments': deepcopy(record['arguments']), 'success': False, 'content': None,
                       'error': {'code': 'tool.interrupted' if self.closing else 'tool.cancelled',
-                                'reason': '宿主关闭，工具调用已中断' if self.closing else '工具调用已停止'},
+                                'reason': ('宿主关闭，工具调用已中断' if self.closing
+                                           else '工具调用已停止')},
                       'durationMs': int((time.monotonic() - started) * 1000), 'artifacts': []}
             raise
         except Exception as exc:
-            code = getattr(exc, 'code', None)
-            result = {'runId': ident, 'toolCallId': '', 'toolName': record['tool'],
-                      'arguments': deepcopy(record['arguments']), 'success': False, 'content': None,
-                      'error': {'code': code if isinstance(code, str) and code else 'tool.call_failed',
-                                'reason': str(exc)},
-                      'durationMs': int((time.monotonic() - started) * 1000), 'artifacts': []}
+            result = self._manual_failure(record, started, exc)
             status = ('cancelled' if ident in self.stopping_tool_calls else
                       'interrupted' if self.closing else 'failed')
         finally:
@@ -320,16 +378,19 @@ class HostService:
             if row and row['status'] == 'running':
                 self.tool_calls.items.put({**row, 'status': 'cancelled' if was_stopping else 'interrupted',
                                      'completedAt': now(), 'result': {
-                                         'runId': ident, 'toolCallId': '', 'toolName': row['tool'],
+                                         'runId': row['runId'], 'toolCallId': '', 'toolName': row['tool'],
                                          'arguments': deepcopy(row['arguments']), 'success': False, 'content': None,
                                          'error': {'code': 'tool.cancelled' if was_stopping else 'tool.interrupted',
-                                                   'reason': '工具调用已停止' if was_stopping else '工具调用已中断'},
+                                                   'reason': ('工具调用已停止' if was_stopping else '工具调用已中断')},
                                          'durationMs': 0, 'artifacts': []}})
         if not task.cancelled() and task.exception() is not None:
             logger.error('manual tool call task failed', exc_info=task.exception())
 
     def get_tool_call(self, ident: str) -> dict:
-        return self.tool_calls.items.get(ident)
+        row = self.tool_calls.items.get(ident)
+        if row is None:
+            raise NotFound('工具调用不存在')
+        return row
 
     def list_tool_calls(self, plugin: str, tool: str) -> list[dict]:
         return self.tool_calls.list(plugin, tool)
@@ -358,7 +419,7 @@ class HostService:
         try:
             try:
                 engine = self.engine if row['agentId'] is not None else self._tool_host()
-                engine.cancel_run(ident, reason='user_stop')
+                engine.cancel_run(row['runId'], reason='user_stop')
             except NotFoundError:
                 task.cancel()
 
@@ -394,6 +455,32 @@ class HostService:
             raise ValueError('范围不匹配')
         return row
 
+    async def delete_conversation_data(self, row):
+        """Remove persisted conversation state, runs and session grants. 删除会话状态、运行记录与会话授权。"""
+        meta = row['snapshot']['meta']
+        session_id = meta['id']
+        await self.engine.delete_session(meta['agentId'], session_id)
+        run_ids = {run_id for run_id, value in self.db.items('run_provenance')
+                   if value.get('sessionId') == session_id}
+        run_ids.update(value['runId'] for value in row['snapshot']['messages'] if value.get('runId'))
+        checkpoint_ids = {key for key, value in self.db.items('checkpoint') if value['run_id'] in run_ids}
+        for bucket in ('checkpoint', 'cut', 'run', 'run_provenance'):
+            for key, value in self.db.items(bucket):
+                if (bucket in ('checkpoint', 'cut') and key in checkpoint_ids) or key in run_ids:
+                    self.db.remove(bucket, key)
+        for key, value in self.db.items('session_dispatch'):
+            target_run, caller = json.loads(key)
+            if caller == session_id or target_run in run_ids:
+                self.db.remove('session_dispatch', key)
+        for key, _ in self.db.items('session_watch'):
+            watcher, target = json.loads(key)
+            if watcher == session_id or target == session_id:
+                self.db.remove('session_watch', key)
+        for key, _ in self.db.items('session_grant'):
+            caller, target_type, target_id, _ = json.loads(key)
+            if caller == session_id or (target_type == 'session' and target_id == session_id):
+                self.db.remove('session_grant', key)
+
     def capabilities(self, row, scope):
         m = row['snapshot']['meta']
         status = m['status']
@@ -402,30 +489,33 @@ class HostService:
         source_block = chat and row['scope'] != scoped(scope)
         resumable = bool(m['runId']) and self.resumable(m['runId'])
         queued = [q for q in row['snapshot']['queue'] if q.get('mode') == 'queue' and q['status'] == 'pending']
-        values = dict(send=chat and not running and not source_block, insert=chat and running and not source_block,
+        active_chat = chat and not m.get('archived')
+        values = dict(send=active_chat and not running and not source_block,
+                      insert=active_chat and running and not source_block,
                       # Queue for the next turn (pending turn while running); priority = queue at the front.
                       # 排队到下一轮（运行中可用）；优先发送 = 排到队首。
-                      enqueue=chat and running and not source_block, priority=chat and running and not source_block,
+                      enqueue=active_chat and running and not source_block,
+                      priority=active_chat and running and not source_block,
                       cancelRequest=chat and bool(queued),
                       sendQueued=chat and not running and not source_block and bool(queued),
                       approvalMode=chat and not source_block,
                       summarize=chat and bool(m.get('archived')),
                       stop=status in ('running', 'paused'),
-                      resume=(chat and resumable and not source_block and
+                      resume=(active_chat and resumable and not source_block and
                               status in ('cancelled', 'interrupted')) or status == 'paused',
                       # Conversations are archived first and only archived ones can be deleted. / 会话须先归档才能删除。
                       delete=status not in ('running', 'paused') and (not chat or bool(m.get('archived'))),
                       # Archiving is list management, allowed for any visible conversation that is not running.
                       # 归档属于列表管理，任何可见且未运行的会话都可以归档。
                       archive=chat and status not in ('running', 'paused'),
-                      fork=chat and not source_block and bool(m['checkpoints']),
-                      upload=chat and not source_block,
+                      fork=active_chat and not source_block and bool(m['checkpoints']),
+                      upload=active_chat and not source_block,
                       start=not chat and status == 'idle', pause=not chat and running,
                       interview=not chat, report=not chat, edit=not chat and status == 'idle',
                       respond=any(p['status'] == 'pending' for p in row['snapshot']['prompts']),
                       editMessage=chat and not source_block and not m.get('archived') and
                                   status not in ('running', 'paused'),
-                      wake=chat and not source_block and not running and
+                      wake=active_chat and not source_block and not running and
                            any(x.get('held') for x in row['snapshot']['messages']),
                       grants=chat)
         return {k: values.get(k, False) for k in CAPS}
@@ -721,6 +811,8 @@ class HostService:
                     self.meta(child_key, archived=flag, archivedAt=now() if flag else None)
             return {'events': [own]}
         if action == 'delete':
+            if row['kind'] == 'conversation':
+                await self.delete_conversation_data(row)
             self.db.remove('resource', key)
             for att_key, att in self.db.items('attachment'):
                 if att['owner'] == key:
@@ -957,9 +1049,9 @@ class HostService:
         """Start the next turn with the first queued message; the caller holds the conversation lock.
         用队首消息开启下一轮；调用方持有会话锁。"""
         item = self.queued(key)[0]
-        self.emit(key, 'queue', {**item, 'status': 'done'})
         turn = Turn(personal=True, attachments=tuple(item.get('attachments') or ()), message=dict(ident=item['id']))
         await self.start_turn(key, item['text'], turn)
+        self.emit(key, 'queue', {**item, 'status': 'done'})
 
     def summary_messages(self, ident, scope, model_ref, prompt):
         """Validate a summary request of an archived conversation; return the model input.
@@ -1132,12 +1224,14 @@ class HostService:
     async def close_run(self, channel, reply, record):
         """Release what a run held; a newer run may own the conversation by now.
         释放运行占用的通道与回复；此时新一轮可能已占用该会话。"""
-        await channel.close()
-        if self.channels.get(reply.key) is channel:
-            self.channels.pop(reply.key)
-        if self.replies.get(reply.key) is reply:
-            self.replies.pop(reply.key)
-        self.runs.record(record)
+        try:
+            await channel.close()
+        finally:
+            if self.channels.get(reply.key) is channel:
+                self.channels.pop(reply.key)
+            if self.replies.get(reply.key) is reply:
+                self.replies.pop(reply.key)
+            self.runs.record(record)
 
     async def drain(self, key):
         """After a completed turn, the next queued message starts the following turn; a failed or stopped
@@ -1336,7 +1430,7 @@ class HostService:
                 if approval and approval['status'] == 'pending':
                     row = {**row, 'approval': {**approval, 'status': 'expired'}}
                 self.tool_calls.items.put({**row, 'status': 'interrupted', 'completedAt': now(), 'result': {
-                    'runId': row['id'], 'toolCallId': '', 'toolName': row['tool'],
+                    'runId': row['runId'], 'toolCallId': '', 'toolName': row['tool'],
                     'arguments': deepcopy(row['arguments']), 'success': False, 'content': None,
                     'error': {'code': 'tool.interrupted', 'reason': '宿主重启，工具调用已中断'},
                     'durationMs': 0, 'artifacts': []}})

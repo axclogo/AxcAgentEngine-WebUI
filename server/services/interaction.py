@@ -15,6 +15,10 @@ APPROVAL_MODES = ('ask', 'auto', 'full')
 
 def needs_user(mode: str, risk: str) -> bool:
     """ask = always, auto = only dangerous or worse, full = never."""
+    if mode not in APPROVAL_MODES:
+        raise ValueError(f'未知审批模式：{mode}')
+    if risk not in ('safe', 'moderate', 'dangerous', 'blocked'):
+        raise ValueError(f'未知风险等级：{risk}')
     return mode == 'ask' or (mode == 'auto' and risk in ('dangerous', 'blocked'))
 
 
@@ -61,8 +65,8 @@ class ResourcePromptStore:
 class ToolCallPromptStore:
     """Manual-call prompts backed by the persisted call record; the initiator is always human."""
 
-    def __init__(self, host, call_id: str):
-        self.host, self.call_id = host, call_id
+    def __init__(self, host, call_id: str, run_id: str):
+        self.host, self.call_id, self.run_id = host, call_id, run_id
 
     def approval_mode(self) -> str:
         return 'ask'
@@ -74,7 +78,7 @@ class ToolCallPromptStore:
         row = self.host.tool_calls.items.get(self.call_id)
         if row['status'] != 'running':
             raise ValueError('工具调用已结束，不能创建审批提示')
-        value = {**prompt, 'runId': self.call_id}
+        value = {**prompt, 'runId': self.run_id}
         self.host.tool_calls.items.put({**row, 'approval': value})
         return value
 
@@ -120,11 +124,10 @@ class PromptChannel:
             if kind == 'approval_request':
                 risk = str(item['risk_level'])
                 if not needs_user(self.prompts.approval_mode(), risk):
-                    self.engine.reply_to_request(item['request_id'], reply={
-                        'approved': True, 'decision_source': 'strategy'})
+                    self._strategy_reply(item['request_id'], {'approved': True, 'decision_source': 'strategy'})
                     continue
                 if self.prompts.self_check_enabled() and not item['self_checked']:
-                    self.engine.reply_to_request(item['request_id'], reply={
+                    self._strategy_reply(item['request_id'], {
                         'approved': False, 'decision_source': 'strategy', 'self_check_required': True})
                     continue
                 prompt = dict(id=item['request_id'], kind='approval', toolName=item['tool_name'],
@@ -142,6 +145,12 @@ class PromptChannel:
                                 options=list(item.get('options', []))))
             elif kind == 'request_closed':
                 self.expire(item['request_id'])
+
+    def _strategy_reply(self, request_id, payload):
+        try:
+            self.engine.reply_to_request(request_id, reply=payload)
+        except InteractionRequestClosedError:
+            pass
 
     def _emit(self, prompt: dict) -> dict:
         return self.prompts.emit({**prompt, 'status': 'pending', 'createdAt': now()})

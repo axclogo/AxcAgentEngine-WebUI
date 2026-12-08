@@ -144,7 +144,10 @@ async def detail(request: Request, kind: Kind, ident: str, scope: str, events: b
                 except asyncio.TimeoutError:
                     yield ': heartbeat\n\n'
         finally:
-            host.listeners[key].discard(queue)
+            listeners = host.listeners.get(key)
+            listeners.discard(queue)
+            if not listeners:
+                host.listeners.pop(key, None)
     return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache',
                                                                                 'X-Accel-Buffering': 'no'})
 

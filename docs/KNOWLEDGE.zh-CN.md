@@ -13,7 +13,7 @@
 
 ## 准备与启动
 
-从仓库根目录安装 `server/requirements.txt`，其中锁定引擎 `codex/plugin-contract-unification` 功能分支，并启用 `knowledge` extra；不需要 editable 源码安装：
+从仓库根目录安装 `server/requirements.txt`，其中锁定引擎 `codex/plugin-contract-unification` 分支 commit `abf432d3f207a9a02faf5c87560307d14cd392c6`，并启用 `knowledge` extra；不需要 editable 源码安装：
 
 ```sh
 uv pip install --python .venv/bin/python -r server/requirements.txt

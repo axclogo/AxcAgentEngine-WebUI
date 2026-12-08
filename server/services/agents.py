@@ -109,6 +109,7 @@ class AgentService:
         self.providers, self.skills, self.knowledge, self.graphs = providers, skills, knowledge, graphs
         self.mcp, self.runs = mcp, runs
         self.task_resources = None
+        self.runtime_plugins = None
         self.program_executor = LocalPythonProgramExecutor()
         self.sessions = None  # Set by the host; mounted as sessions.service. / 由宿主设置，挂载为 sessions.service。
         self.cache: dict[str, tuple[str, Any, list, bool]] = {}
@@ -149,7 +150,7 @@ class AgentService:
 
     def delete(self, ident: str) -> None:
         self.items.remove(ident)
-        shutil.rmtree(self.data / 'agent-skills' / ident, ignore_errors=True)
+        shutil.rmtree(self.runtime_dir / 'skills' / ident, ignore_errors=True)
         workspace = self.data / 'workspaces' / ident
         if workspace.exists():
             shutil.rmtree(workspace)
@@ -175,8 +176,19 @@ class AgentService:
                 elif enabled and not guideline.strip():
                     errors.append({'path': 'plugins.human_in_the_loop.config.self_check.guideline',
                                    'message': '开启人工交互自检时，询问准则不能为空'})
-        errors += [{'path': 'bindings.mcp', 'message': f'MCP 服务不存在：{i}'} for i in row['bindings']['mcp']
-                   if self.mcp.items.find(i) is None]
+        for path, identifiers, items in (
+                ('bindings.skills', row['bindings']['skills'], self.skills.items),
+                ('bindings.knowledge', row['bindings']['knowledge'], self.knowledge.items),
+                ('bindings.graph', [row['bindings']['graph']] if row['bindings']['graph'] else [], self.graphs.items),
+                ('bindings.mcp', row['bindings']['mcp'], self.mcp.items)):
+            if len(identifiers) != len(set(identifiers)):
+                errors.append({'path': path, 'message': '绑定 ID 不得重复'})
+            for ident in identifiers:
+                resource = items.find(ident)
+                if resource is None:
+                    errors.append({'path': path, 'message': f'绑定资源不存在：{ident}'})
+                elif not resource['enabled']:
+                    errors.append({'path': path, 'message': f'绑定资源已停用：{ident}'})
         if 'knowledge' in row['plugins']:
             errors.append({'path': 'plugins.knowledge', 'message': '知识库模式与后端只通过知识库绑定配置'})
         try:
@@ -239,6 +251,8 @@ class AgentService:
         if servers:
             plugins['mcp'] = {'enabled': True, 'servers': servers}
         capabilities = self.granted_capabilities(row, plugins)
+        if rt['sessionOperations'] and 'session_operate' not in capabilities:
+            capabilities.append('session_operate')
         if capabilities:
             runtime['allowed_capabilities'] = capabilities
         config = {'name': name, 'description': row['description'], 'runtime': runtime, 'plugins': plugins}
@@ -259,14 +273,31 @@ class AgentService:
         return out
 
     def _bound_skills(self, row: dict) -> list[dict]:
-        return [s for i in row['bindings']['skills'] if (s := self.skills.items.find(i)) and s['enabled']]
+        rows = []
+        for ident in row['bindings']['skills']:
+            skill = self.skills.items.find(ident)
+            if skill is None or not skill['enabled']:
+                raise ValueError(f'技能绑定不可用：{ident}')
+            rows.append(skill)
+        return rows
 
     def _mcp_servers(self, row: dict, secrets: bool) -> list[dict]:
-        rows = [m for i in row['bindings']['mcp'] if (m := self.mcp.items.find(i)) and m['enabled']]
-        return [self.mcp.engine_config(m, secrets) for m in rows]
+        rows = []
+        for ident in row['bindings']['mcp']:
+            server = self.mcp.items.find(ident)
+            if server is None or not server['enabled']:
+                raise ValueError(f'MCP 绑定不可用：{ident}')
+            rows.append(server)
+        return [self.mcp.engine_config(server, secrets) for server in rows]
+
     def _bound_graph(self, row: dict) -> str | None:
-        graph = self.graphs.items.find(row['bindings']['graph']) if row['bindings']['graph'] else None
-        return graph['id'] if graph and graph['enabled'] else None
+        ident = row['bindings']['graph']
+        if not ident:
+            return None
+        graph = self.graphs.items.find(ident)
+        if graph is None or not graph['enabled']:
+            raise ValueError(f'图谱绑定不可用：{ident}')
+        return graph['id']
 
     def link_skills(self, row: dict, folder: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
@@ -297,13 +328,14 @@ class AgentService:
             config = self.render(row, row['name'], skill_dir)
             text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
             enabled_plugins = sorted(config['plugins'])
-            engine = create_host(plugin_registry=self.registry,
-                                 runtime_plugins=(task_runtime_plugin(self.task_resources),))
+            engine_config = self.render(row, row['name'], skill_dir, secrets=True)
+            runtime_plugins = self.runtime_plugins() if self.runtime_plugins else ()
+            engine = create_host(plugin_registry=self.registry, runtime_plugins=runtime_plugins)
             self.validation_hosts.append(engine)
             resource = None
             try:
                 errors = [{'path': '.'.join(map(str, issue.path)), 'message': issue.message}
-                          for issue in engine.validate_agent_config(config)]
+                          for issue in engine.validate_agent_config(engine_config)]
                 if errors:
                     return {'ok': False, 'errors': errors, 'yaml': text, 'enabledPlugins': enabled_plugins}
                 path = Path(tmp) / 'agent.yaml'
@@ -352,7 +384,6 @@ class AgentService:
             provider, entry, key = resolved
             value = openai_client(provider['baseUrl'], key, entry['id'], row['runtime']['thinking'])
             clients.append(value)
-            self.owned_clients.append(value)
             return value
         default = client(main)
         vision = self.providers.resolve(row['models']['vision'])
@@ -392,6 +423,7 @@ class AgentService:
         try:
             models, model_clients = self._models(row, ManualCallModel() if manual else override)
             clients.extend(model_clients)
+            self.owned_clients.extend(model_clients)
             path, mounts, overrides = self._assembly(row, resource)
             if cached:
                 await self.unload(engine, ident)
