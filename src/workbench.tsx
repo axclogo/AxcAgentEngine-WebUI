@@ -1309,12 +1309,19 @@ function Conversation({
             c?.respond
               ? (promptId, answer) => {
                   const source = s.prompts.find((p) => p.id === promptId)!;
-                  if (source.kind === 'session_access' && 'approved' in answer) {
-                    const choice = answer.approved
-                      ? accessOptions.find((option) => option.id === answer.option)!.id
-                      : 'deny';
-                    return command({ type: 'respond', promptId, choice });
+                  if (source.kind === 'session_access') {
+                    let choice: string;
+                    if ('choice' in answer) choice = answer.choice;
+                    else if ('approved' in answer) {
+                      choice = answer.approved
+                        ? accessOptions.find((option) => option.id === answer.option)!.id
+                        : 'deny';
+                    } else throw new Error('会话授权回复无效');
+                    const allowed = accessOptions.find((option) => option.id === choice);
+                    if (!allowed && choice !== 'deny') throw new Error('会话授权回复无效');
+                    return command({ type: 'respond', promptId, choice: allowed?.id ?? 'deny' });
                   }
+                  if ('choice' in answer) throw new Error('当前提示不支持 choice 回复');
                   return command({
                     type: 'respond',
                     promptId,
