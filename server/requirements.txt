@@ -1,4 +1,4 @@
-axc-agent-engine[api,mcp,video-editing,knowledge]==4.0.0
+axc-agent-engine[api,mcp,video-editing,knowledge] @ git+https://github.com/axclogo/AxcAgentEngine.git@codex/plugin-contract-unification
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 pydantic>=2.7,<3

@@ -1,5 +1,5 @@
-// StudioClient: the single seam between the SDK and a host. Implement it directly, or use createHttpClient.
-// StudioClient：SDK 与宿主之间唯一的接口。可直接实现，也可使用 createHttpClient。
+// Focused host contracts compose StudioClient; implement only the surface a page needs, or use createHttpClient.
+// 聚焦的宿主接口组合为 StudioClient；页面只需实现对应契约，也可直接使用 createHttpClient。
 import { z } from 'zod';
 import {
   snapshotSchema,
@@ -7,7 +7,8 @@ import {
   metaSchema,
   attachmentSchema,
   grantSchema,
-  type Host,
+  type ConversationClient,
+  type SimulationClient,
   type Resource,
   type Scope,
 } from './core';
@@ -20,23 +21,53 @@ export interface Crud<T, I> {
   update(id: string, input: I): Promise<T>;
   remove(id: string): Promise<void>;
 }
-export interface StudioClient extends Host {
-  /** Stream a summary of an archived conversation; resolves when it is stored. / 流式提取归档会话摘要。 */
-  summarize(
-    r: Resource,
-    body: { model: string; prompt: string },
-    onText: (delta: string) => void,
-    signal?: AbortSignal,
-  ): Promise<void>;
+export interface ProviderListClient {
+  providers: Pick<Crud<s.Provider, s.ProviderInput>, 'list'>;
+}
+export interface ProviderClient extends ProviderListClient {
   providers: Crud<s.Provider, s.ProviderInput> & {
     test(input: { id?: string; baseUrl: string; apiKey?: string }): Promise<s.ProviderTest>;
   };
+}
+export interface PluginClient {
   plugins(signal?: AbortSignal): Promise<s.PluginInfo[]>;
+}
+export interface AgentToolsClient {
   agents: Crud<s.Agent, s.AgentInput> & {
     validate(input: s.AgentInput): Promise<s.Validation>;
+    tools(id: string, signal?: AbortSignal): Promise<s.ToolDeclaration[]>;
     exportUrl(id: string): string;
   };
+}
+export interface AgentListClient {
+  agents: Pick<AgentToolsClient['agents'], 'list'>;
+}
+export interface AgentManagerClient extends AgentToolsClient, ProviderListClient, PluginClient {
+  skills: Pick<Crud<s.Skill, s.SkillInput>, 'list'>;
+  knowledge: Pick<Crud<s.KnowledgeBase, s.KnowledgeInput>, 'list'>;
+  graphs: Pick<Crud<s.Graph, s.GraphInput>, 'list'>;
+  mcp: Pick<Crud<s.McpServer, s.McpInput>, 'list'>;
+}
+export interface ToolCallClient {
+  toolCalls: {
+    start(input: s.ToolCallInput): Promise<s.ToolCall>;
+    get(id: string, signal?: AbortSignal): Promise<s.ToolCall>;
+    list(plugin: string, tool: string, signal?: AbortSignal): Promise<s.ToolCall[]>;
+    reply(
+      id: string,
+      body: { approved: boolean; answer?: never } | { answer: string; approved?: never },
+    ): Promise<s.ToolCall>;
+    stop(id: string): Promise<s.ToolCall>;
+  };
+}
+export interface PluginDebugClient extends AgentListClient, ToolCallClient {
+  agents: AgentListClient['agents'] & Pick<AgentToolsClient['agents'], 'tools'>;
+}
+export interface ToolCatalogClient extends PluginClient, PluginDebugClient {}
+export interface SkillClient {
   skills: Crud<s.Skill, s.SkillInput> & { import(file: File): Promise<s.Skill> };
+}
+export interface KnowledgeClient {
   knowledge: Crud<s.KnowledgeBase, s.KnowledgeInput> & {
     documents(id: string, signal?: AbortSignal): Promise<s.KnowledgeDocument[]>;
     upload(id: string, file: File): Promise<s.KnowledgeDocument>;
@@ -44,6 +75,9 @@ export interface StudioClient extends Host {
     removeDocument(id: string, docId: string): Promise<void>;
     documentUrl(id: string, docId: string): string;
   };
+}
+export interface KnowledgeManagerClient extends KnowledgeClient, ProviderListClient {}
+export interface GraphClient {
   graphs: Crud<s.Graph, s.GraphInput> & {
     data(id: string, signal?: AbortSignal): Promise<s.GraphData>;
     upsertEntity(id: string, input: s.EntityInput): Promise<s.GraphEntity>;
@@ -52,6 +86,8 @@ export interface StudioClient extends Host {
     removeRelation(id: string, relationId: string): Promise<void>;
     import(id: string, file: File): Promise<s.GraphData>;
   };
+}
+export interface EvalClient {
   evals: Crud<s.EvalTask, s.EvalInput> & {
     cases(id: string, signal?: AbortSignal): Promise<s.EvalCase[]>;
     addCase(id: string, input: s.EvalCaseInput): Promise<s.EvalCase>;
@@ -61,17 +97,63 @@ export interface StudioClient extends Host {
     review(id: string, caseId: string, review: s.EvalReview): Promise<s.EvalResult>;
     reportUrl(id: string): string;
   };
+}
+export interface EvalManagerClient extends EvalClient, AgentListClient {}
+export interface McpClient {
   mcp: Crud<s.McpServer, s.McpInput> & { test(id: string): Promise<s.McpTest> };
+}
+export interface MemoryClient {
   memories: {
     list(agentId?: string, signal?: AbortSignal): Promise<s.Memory[]>;
     remove(id: string): Promise<void>;
   };
+}
+export interface MemoryManagerClient extends MemoryClient, AgentListClient {}
+export interface AnalyticsClient {
   analytics: {
     failures(query: AnalyticsQuery, signal?: AbortSignal): Promise<s.FailureReport>;
     distill(query: AnalyticsQuery, signal?: AbortSignal): Promise<s.DistillReport>;
     cost(query: AnalyticsQuery, signal?: AbortSignal): Promise<s.CostReport>;
   };
 }
+export interface AnalyticsManagerClient extends AnalyticsClient, AgentListClient {}
+export interface ManagementClient
+  extends AgentToolsClient,
+    ProviderClient,
+    PluginClient,
+    ToolCallClient,
+    SkillClient,
+    KnowledgeClient,
+    GraphClient,
+    EvalClient,
+    McpClient,
+    MemoryClient,
+    AnalyticsClient {}
+export type ManagementSurfaceClient =
+  | AgentListClient
+  | AgentManagerClient
+  | AnalyticsClient
+  | AnalyticsManagerClient
+  | EvalClient
+  | EvalManagerClient
+  | GraphClient
+  | KnowledgeClient
+  | KnowledgeManagerClient
+  | ManagementClient
+  | McpClient
+  | MemoryClient
+  | MemoryManagerClient
+  | PluginClient
+  | PluginDebugClient
+  | ProviderClient
+  | ProviderListClient
+  | SkillClient
+  | ToolCallClient
+  | ToolCatalogClient;
+
+/** Public full-studio contract, composed from the three focused host surfaces. / 完整工坊契约由三个分区组合。 */
+export interface StudioClient extends ConversationClient, SimulationClient, ManagementClient {}
+
 export interface AnalyticsQuery {
   agentId?: string;
   days: number;
@@ -96,6 +178,49 @@ async function errorOf(response: Response) {
     /* not JSON */
   }
   return text || response.statusText;
+}
+
+async function consumeSse(
+  body: ReadableStream<Uint8Array>,
+  onData: (data: string) => void,
+  signal: AbortSignal,
+) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = block
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+          .join('\n');
+        if (data) onData(data);
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function retryDelay(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    signal.addEventListener('abort', finish, { once: true });
+  });
 }
 
 export interface HttpClientOptions {
@@ -206,20 +331,37 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
       ),
     snapshot: (r, signal) => call('GET', resourcePath(r), snapshotSchema, undefined, signal),
     subscribe: (r, receive, reconnect, error) => {
-      const source = new EventSource(base + resourcePath(r) + '&events=1', {
-        withCredentials: (options.credentials ?? 'same-origin') !== 'omit',
-      });
-      source.onopen = reconnect;
-      source.onmessage = (e) => {
-        try {
-          receive(eventSchema.parse(JSON.parse(e.data)));
-        } catch (err) {
-          error(err instanceof Error ? err : new Error(String(err)));
-          source.close();
+      const controller = new AbortController();
+      let stopped = false;
+      const connect = async () => {
+        while (!stopped) {
+          try {
+            const response = await doFetch(base + resourcePath(r) + '&events=1', {
+              headers: options.headers?.(),
+              signal: controller.signal,
+              credentials: options.credentials ?? 'same-origin',
+            });
+            if (!response.ok) throw new HttpError(response.status, await errorOf(response));
+            if (!response.body) throw new Error('事件流响应没有 body');
+            reconnect();
+            await consumeSse(
+              response.body,
+              (data) => receive(eventSchema.parse(JSON.parse(data))),
+              controller.signal,
+            );
+            if (!stopped) throw new Error('连接已结束');
+          } catch (err) {
+            if (stopped || controller.signal.aborted) return;
+            error(err instanceof Error ? err : new Error(String(err)));
+            await retryDelay(1000, controller.signal);
+          }
         }
       };
-      source.onerror = () => error(new Error('连接中断，正在重新读取…'));
-      return () => source.close();
+      void connect();
+      return () => {
+        stopped = true;
+        controller.abort();
+      };
     },
     command: (r, command) => call('POST', resourcePath(r), resultSchema, command),
     create: (scope, agentId) => call('POST', '/conversation', metaSchema, { scope, agentId }),
@@ -242,7 +384,23 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     agents: {
       ...crud('/agents', s.agentSchema),
       validate: (input) => call('POST', '/agents/validate', s.validationSchema, input),
+      tools: (id, signal) =>
+        call('GET', `/agents/${enc(id)}/tools`, z.array(s.toolDeclarationSchema), undefined, signal),
       exportUrl: (id) => `${base}/agents/${enc(id)}/export`,
+    },
+    toolCalls: {
+      start: (input) => call('POST', '/plugins/tool-calls', s.toolCallSchema, input),
+      get: (id, signal) => call('GET', `/plugins/tool-calls/${enc(id)}`, s.toolCallSchema, undefined, signal),
+      list: (plugin, tool, signal) =>
+        call(
+          'GET',
+          `/plugins/${enc(plugin)}/tools/${enc(tool)}/calls`,
+          z.array(s.toolCallSchema),
+          undefined,
+          signal,
+        ),
+      reply: (id, body) => call('POST', `/plugins/tool-calls/${enc(id)}/reply`, s.toolCallSchema, body),
+      stop: (id) => call('POST', `/plugins/tool-calls/${enc(id)}/stop`, s.toolCallSchema, {}),
     },
     skills: {
       ...crud('/skills', s.skillSchema),

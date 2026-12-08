@@ -1,8 +1,11 @@
 # 宿主 HTTP 协议（0.2）
 
-SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自定义宿主可以实现同名的 `StudioClient` 接口，不必走 HTTP。
+SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自定义宿主不必走 HTTP。完整工坊实现 `StudioClient`，它由 `ConversationClient`、`SimulationClient`、`ManagementClient` 组合而成；独立页面只需实现对应接口。
 
-- 类型的权威定义：会话/推演在 `src/core.ts`，管理端在 `src/studio/schema.ts`（zod）。JSON 字段全部 camelCase。
+- 类型的权威定义：会话/推演在 `src/core.ts`，管理端在 `src/studio/schema.ts`（zod）。业务字段使用 camelCase；`Scope.shortcut.shortcut_key` 保留引擎协议的 snake_case。
+- `ConversationClient`：目录、会话列表、快照/事件、命令、新建会话、附件与归档摘要；归档摘要的模型目录通过可选的 `StudioProvider.modelCatalog` 注入，不要求实现管理 API。
+- `SimulationClient`：目录、推演列表、快照/事件、命令与保存推演。
+- 管理页分别依赖 `ProviderClient`、`PluginClient` / `ToolCatalogClient`、`AgentManagerClient`、`SkillClient`、`KnowledgeManagerClient`、`GraphClient`、`EvalManagerClient`、`McpClient`、`MemoryManagerClient`、`AnalyticsManagerClient`；`ManagementClient` 只作为完整组合，不再要求单页宿主实现全部管理 API。
 - 错误：非 2xx，body 为 `{"error": "中文说明"}`（422 校验错误可为 FastAPI 默认格式，SDK 会尽量提取 `detail[].msg`）。
 - 时间：ISO 8601 UTC 字符串。
 - ID：服务端生成的不透明字符串。
@@ -19,23 +22,26 @@ SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自�
 
 密钥：服务端用 `AXC_SECRET_KEY`（Fernet）加密落库；任何响应只给 `apiKeyMasked`（如 `sk-••••abcd`）与 `hasKey`。
 
-`ModelRef = "{providerId}:{modelId}"`。Agent 的 `models.main/utility/vision/image` 存 ModelRef。前端按提供商 → 模型级联选择：main/utility 选 `type=llm`，vision 选 `type=llm && vision`，image 选 `type=image`。
+`ModelRef = "{providerId}:{modelId}"`。Agent 的 `models.main/utility/vision` 存 ModelRef。前端按提供商 → 模型级联选择：main/utility 选 `type=llm`，vision 选 `type=llm && vision`。
 
 ## 插件目录 `/api/plugins`
 
-GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry` 与各插件 `config_schema`。`managed=true` 的插件（skill、knowledge、graph）由资源绑定自动启用和配置，Agent 表单不直接编辑它们的路径类字段。`kind=strategy` 为 react/por。
+GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry`、manifest 与各插件 `config_schema`。宿主不维护插件分组、工具名、能力或风险清单。
 
-引擎 4.0.0 声明接入新增以下字段，内容直接取自引擎，WebUI 不维护工具名或能力清单：
+| 字段                                                           | 含义                                                                                                                                            |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `category`                                                     | 引擎类别：`strategy`（执行循环）、`resource`（由宿主为 Agent 绑定资源）、`capability`（其余插件）                                               |
+| `requiredServices` / `requiredResources` / `optionalResources` | 引擎声明的完整服务与资源要求；前端不维护第二份名单                                                                                              |
+| `displayName` / `displayNameEn`                                | manifest 中的中英文插件名                                                                                                                       |
+| `description` / `descriptionEn`                                | manifest 中的中英文用途说明；不再使用配置说明代替                                                                                               |
+| `tools[]`                                                      | 完整工具声明：`name/displayName/displayNameEn/description/capability/riskLevel/producesFileChanges/parameters/invocation/availability/loadable` |
+| `capabilities[]`                                               | `{name, riskLevel}`；风险为 `safe / moderate / dangerous`                                                                                       |
+| `dependsOn: string[]`                                          | 引擎计算的完整前置插件闭包，已去重并排序                                                                                                        |
+| `dynamicTools: boolean`                                        | 工具是否动态发现；MCP 为 true，静态空清单不表示无权限要求                                                                                       |
 
-| 字段                    | 含义                                                                     |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `displayName`           | 引擎声明的插件显示名                                                     |
-| `tools[]`               | `{name, displayName, capability, riskLevel}`；工具卡片使用 `displayName` |
-| `capabilities[]`        | `{name, riskLevel}`；风险为 `safe / moderate / dangerous`                |
-| `dependsOn: string[]`   | 引擎计算的完整前置插件闭包，已去重并排序                                 |
-| `dynamicTools: boolean` | 工具是否动态发现；MCP 为 true，静态空清单不表示无权限要求                |
+`invocation=agent` 必须指定 Agent，`invocation=standalone` 可不指定 Agent。`availability` 是引擎生成的结构化条件或 `null`，`parameters` 是完整参数 JSON Schema；目录使用默认配置，Agent 工具接口使用该 Agent 的实际配置。工具风险与能力风险分别来自引擎声明，不能互相替代。目录不返回 `kind` 或 `managed`。
 
-工具风险与能力风险分别来自引擎的两类声明，不能互相替代。MCP 由绑定启用，人工审批与会话操作由运行开关启用，它们也标记为 `managed=true`。
+审批、会话操作和资源绑定仍在后端渲染 `agent.yaml` 时接线：审批始终开启，会话操作取运行开关，skill/knowledge/graph/mcp 取实际绑定。Agent 响应新增 `enabledPlugins: string[]`，由后端按最终渲染结果计算，前端不重复插件与绑定的对应关系。
 
 开启缺少前置插件的插件时，界面显示“开启「X」需要同时开启：A、B。是否一起打开？”，确认“一起打开”后一起启用；关闭被依赖插件时显示“「Y」依赖「X」，是否一起关闭？”，确认后同时关闭依赖方。取消不改变开关或授权。插件行显示“前置：A”。内置插件目前没有前置依赖，交互用声明夹具验收。
 
@@ -46,15 +52,17 @@ GET 返回 `PluginInfo[]`，来自引擎 `PluginRegistry` 与各插件 `config_s
 | GET            | `/api/agents`             | `Agent[]`                                                                          |
 | POST           | `/api/agents`             | body `AgentInput` → `Agent`                                                        |
 | GET/PUT/DELETE | `/api/agents/{id}`        | 详情 / 更新 / 删除（204）                                                          |
+| GET            | `/api/agents/{id}/tools`  | 该 Agent 实例实际可用工具的完整声明，含 `capabilityAllowed/deferred/pluginName`    |
 | POST           | `/api/agents/validate`    | body `AgentInput` → `Validation`：渲染 agent.yaml 并用引擎加载校验，返回 YAML 预览 |
 | GET            | `/api/agents/{id}/export` | `text/yaml` 附件                                                                   |
 
 Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后卸载旧实例。运行时：
 
-- `models.main` → `AgentModels.default`，`models.utility` → `AgentModels.utility`；vision 在消息含图片时替代 main；image 暂仅保存。
+- `models.main` → `AgentModels.default`，`models.utility` → `AgentModels.utility`；vision 在消息含图片时替代 main。
 - `bindings.skills` → 启用 skill 插件，`paths` 指向该 Agent 专属目录（软链接所选技能）。
 - `bindings.knowledge` → 启用 knowledge 插件，声明与宿主索引一致的 `mode`，只挂载 `knowledge.index`。
 - `bindings.graph` → 启用 graph 插件并挂载该图谱的持久化存储。
+- `human_in_the_loop` 始终以 `enabled=true`、`ask_human=true`、`risk_threshold=moderate`、`auto_approve=[]` 启用；`plugins.human_in_the_loop.config.self_check` 原样保留。开启自检但 `guideline` 为空白时保存和校验失败。
 - `AXC_MODEL_MODE=fixture` 时全部使用确定性夹具模型，忽略模型配置（用于测试与演示）。
 
 `AgentInput.capabilityGrants: Record<string, string[]>`（默认 `{}`）按插件名保存用户选择的能力，例如 `{"builtin_tools":["shell"]}`。保存和更新都会校验引擎声明；未声明能力或未知插件下的能力返回 HTTP 400，形如 `{"error":"插件 collaboration 没有声明能力：shell"}`、`{"error":"插件 nope 没有声明能力：x"}`；校验接口在 `errors[].path=capabilityGrants` 返回同样的原因。
@@ -144,14 +152,33 @@ Agent 名称唯一。宿主以 Agent ID 作为引擎内名称，定义变更后�
 - `fork` 命令：`checkpointId` 必须来自该会话的 `meta.checkpoints`；可以是任意一次运行的切点。引擎（3.3.0）把切点的完整历史（含工具调用与结果）写入分支会话；分支 meta 记录 `forkCheckpointId`，并继承父会话的 `provenance`。
 - `Message.parts`：宿主把 `thinking_*`、`tool_call/tool_result`、`sub_agent_*` 事件归并到助手消息的分段中（kind=thinking/tool/agent），工具结果为 JSON 时原样放在 text。
 
+## 工具手动调用 `/api/plugins`
+
+| 方法 | 路径                                       | 说明                                                                                      |
+| ---- | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| POST | `/api/plugins/tool-calls`                  | body `{plugin, tool, arguments, agentId?, config?}`，立即返回 `status=running` 的调用记录 |
+| GET  | `/api/plugins/tool-calls/{id}`             | 读取一条调用记录，包括待回复审批和最终结果                                                |
+| GET  | `/api/plugins/{plugin}/tools/{tool}/calls` | 该工具最近 20 条记录，新的在前                                                            |
+| POST | `/api/plugins/tool-calls/{id}/reply`       | body `{approved}` 或 `{answer}`，回复当前审批或提问                                       |
+| POST | `/api/plugins/tool-calls/{id}/stop`        | 通过引擎停止并等待调用结束，返回最终记录                                                  |
+
+指定 `agentId` 时使用该 Agent 的正式实例和 `agent.call_tool`，不能同时传 `config`。不指定 Agent 时只允许 `invocation=standalone`，使用 `host.call_tool`，文件与命令在 `{AXC_DATA}/workspaces/_tools` 执行。所有调用都标记 `initiator=human`，经过与模型调用相同的参数校验、授权、审批、钩子、超时、回执和审计管线，不调用模型。
+
+调用记录保存在独立的 `tool_call` 存储桶，不写入对话 `run` 记录，因此不计入 token 用量、失败分析或蒸馏。记录字段包括 `id/plugin/tool/agentId/arguments/config/workspace/initiator/status/approval/result/createdAt/startedAt/completedAt/durationMs`；`status` 为 `running/succeeded/failed/cancelled/interrupted`，`result` 为 `{runId, toolCallId, toolName, arguments, success, content, error:{code,reason}|null, durationMs, artifacts}`。待回复审批保存在 `approval`，人回复后记录 `decidedBy=human`。宿主重启时将残留运行中记录置为 `interrupted`，并把未回答审批置为 `expired`。
+
+工具目录抽屉在策略类和无工具插件之外显示调试区：选择已启用且可用的 Agent（存在 standalone 工具时可选“不指定 Agent”）、功能并填写 JSON/参数表单；运行中可停止，待审批时显示参数、文件改动和核对说明。结果展示状态、耗时、内容、错误与产物；每个工具保留最近 20 条记录并支持回填参数。MCP 动态工具在首次调用发现后可继续选择，也支持在发现前输入远端工具名。
+
+完整 Engine 接口假设见 [工具手动调用与引擎接口约定](TOOL_CALLS.zh-CN.md)。
+
 ## 人工交互（审批与提问）
 
-Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用引擎 `human_in_the_loop` 插件（含 `ask_human` 工具），并在每次运行时提供审批通道（`run_options.approval_queue/response_queue`）。该插件由此开关托管，不出现在插件列表。
+宿主始终为 Agent 启用引擎 `human_in_the_loop`（含 `ask_human`），并在每次运行时提供 `InteractionChannel`。审批是否交给人由会话审批模式决定；插件不再由前端开关托管。
 
-- 快照新增 `prompts: Prompt[]`，事件新增 `kind: 'prompt'`（同 id upsert）。
-  - `approval`：工具风险达到阈值时触发，带 `toolName/arguments/riskLevel`。
+- 快照包含 `prompts: Prompt[]`，事件包含 `kind: 'prompt'`（同 id upsert）。
+  - `approval`：带 `toolName/arguments/riskLevel/selfChecked`；已自检时还带 `explanation`，文件改动与核对信息分别保留为 `fileChanges/reconciliation`。
   - `question`：模型调用 `ask_human`，带 `question/options`。
 - 命令 `{type:'respond', promptId, approved?, answer?}`：approval 用 `approved`，question 用 `answer`。只能回答 `pending` 的提示，回答后 `status='answered'`、`answer` 为回答值。能力位 `capabilities.respond` 在存在待处理提示时为 true。
+- 自动放行不触发自检，回复引擎时注明 `decision_source=strategy`。需要人决定的未自检审批不会被展示，宿主回复 `self_check_required=true`，由引擎把本 Agent 的准则作为可纠正工具结果返回；已自检审批连同说明展示。人回复注明 `decision_source=human`，是否接受未自检请求由引擎校验。
 - 运行结束（完成 / 停止 / 失败）或宿主重启时，未回答的提示变为 `expired`。
 
 ## 运行中发送：排队与插话
@@ -164,8 +191,8 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 ## 审批模式
 
 - `Meta.approvalMode`：`ask`（需要审批：中等及以上风险的工具调用都问你）、`auto`（自动审批，默认：只问危险及以上的调用）、`full`（完全访问：工具调用全部放行，会话授权不再弹窗；你对某个会话的明确拒绝仍然生效）。
-- 命令 `{type:'setApprovalMode', approvalMode}`，从下一次审批起生效。能力位 `capabilities.approvalMode` 在 Agent 打开人工审批或会话操作时为真。
-- 开启人工审批的 Agent 以 `risk_threshold: moderate` 启用引擎插件，由宿主按审批模式决定哪些审批交给用户。
+- 命令 `{type:'setApprovalMode', approvalMode}`，从下一次审批起生效。能力位 `capabilities.approvalMode` 在可见会话中为真。
+- 宿主始终以 `risk_threshold: moderate` 启用引擎审批插件，由会话审批模式决定哪些审批交给用户；自动放行绕过人工交互自检。
 
 ## 归档会话摘要
 
@@ -187,7 +214,7 @@ Agent 运行参数 `runtime.humanInTheLoop=true` 时，宿主为该 Agent 启用
 
 ## 会话操作（sessions 插件）
 
-Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `sessions` 插件（`max_wakeups` 取 `runtime.maxWakeups`；`max_active`、`max_depth`、`allow_create`、`allow_operate`、`cross_agent` 取 Agent 的 `plugins.sessions.config`，未设置时用引擎默认值；Agent 编辑页「运行参数」在打开开关后可设置），授予 `session_read`、`session_operate` 能力，并把 `SessionsService`（`server/services/sessions.py`）挂载为 `sessions.service`。该插件由此开关托管，不出现在插件列表。
+Agent 运行参数 `runtime.sessionOperations=true` 时，宿主在渲染 `agent.yaml` 时启用引擎 `sessions` 插件（`max_wakeups` 取 `runtime.maxWakeups`；`max_active`、`max_depth`、`allow_create`、`allow_operate`、`cross_agent` 取 Agent 的 `plugins.sessions.config`，未设置时用引擎默认值；Agent 编辑页「运行参数」在打开开关后可设置），授予 `session_read`、`session_operate` 能力，并把 `SessionsService`（`server/services/sessions.py`）挂载为 `sessions.service`。目录仍按引擎 `category` 展示该插件。
 
 - `runtime.maxWakeups`：0–100000，默认 100，0 为不限制。通知新开一轮（start）或送入当前这一轮（inject）都计一次；到达上限后，运行中和空闲时都只写入积压通知（hold）。
 - `runtime.maxRounds`：1–100000，默认 500（与引擎 3.3.1 一致）。
@@ -220,7 +247,7 @@ Agent 运行参数 `runtime.sessionOperations=true` 时，宿主启用引擎 `se
 | GET/PUT/DELETE | `/api/mcp/{id}`      | 更新时 `env`、`headers` 中值为空字符串的键保留原值；不在 body 中的键删除 |
 | POST           | `/api/mcp/{id}/test` | 连接并列出工具 → `McpTest`                                               |
 
-`env`、`headers` 的值加密保存，响应只返回键名。Agent `bindings.mcp` 绑定 MCP 服务后，宿主启用引擎 `mcp` 插件并写入这些服务；`mcp` 插件由绑定托管，不出现在插件列表。
+`env`、`headers` 的值加密保存，响应只返回键名。Agent `bindings.mcp` 绑定 MCP 服务后，宿主在渲染 `agent.yaml` 时启用引擎 `mcp` 插件并写入这些服务；目录仍按引擎 `category` 展示该插件。
 
 ## 记忆 `/api/memories`
 

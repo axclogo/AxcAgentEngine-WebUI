@@ -1,14 +1,11 @@
 // A business host page embedding SDK surfaces: a topic drawer (Workbench) and a standalone simulation panel.
 // 宿主业务页嵌入示例：专题抽屉（Workbench）与独立推演详情。
 import { useState } from 'react';
-import {
-  StudioProvider,
-  Workbench,
-  SimulationDetail,
-  SafeLink,
-  type StudioClient,
-  type LinkProps,
-} from '../src/index';
+import { StudioProvider } from '../src/provider';
+import { Workbench } from '../src/workbench';
+import { SimulationDetail } from '../src/simulation-view';
+import { SafeLink, type LinkProps } from '../src/markdown';
+import type { ConversationClient, SimulationClient } from '../src/core';
 
 // The host owns entity links, permissions and in-app drawers. / 实体链接、权限与站内抽屉由宿主负责。
 function BusinessLink({ href, children }: LinkProps) {
@@ -52,7 +49,7 @@ const s = {
   },
 };
 
-export function EmbedExamples({ client }: { client: StudioClient }) {
+export function EmbedExamples({ client }: { client: ConversationClient & SimulationClient }) {
   const [topic, setTopic] = useState(1);
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(720);

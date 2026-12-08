@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Empty, Tag, Typography } from '@douyinfe/semi-ui';
+import { Empty, Space, Tag, Typography } from '@douyinfe/semi-ui';
 import { IconPuzzle } from '@douyinfe/semi-icons';
 import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
 import { Drawer } from '@axclogo/uikit/drawer';
@@ -9,7 +9,8 @@ import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import type { PluginField, PluginInfo } from './schema';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, matches } from './page';
-import { usePlugins } from './agents';
+import { usePlugins } from './queries';
+import { PluginDebug } from './plugin-debug';
 import './tools.css';
 
 const typeLabel: Record<string, string> = {
@@ -27,9 +28,9 @@ export function ToolCatalog() {
   const [open, setOpen] = React.useState<PluginInfo>();
   const rows = (q.data ?? []).filter((p) => matches(keyword, p.name, p.displayName, p.description));
   const groups: [string, PluginInfo[]][] = [
-    ['推理策略', rows.filter((p) => p.kind === 'strategy')],
-    ['由资源绑定启用', rows.filter((p) => p.kind === 'plugin' && p.managed)],
-    ['能力插件', rows.filter((p) => p.kind === 'plugin' && !p.managed)],
+    ['推理策略', rows.filter((p) => p.category === 'strategy')],
+    ['资源插件', rows.filter((p) => p.category === 'resource')],
+    ['能力插件', rows.filter((p) => p.category === 'capability')],
   ];
   const total = q.data?.length ?? 0;
   const fields = q.data?.reduce((n, p) => n + p.fields.length, 0) ?? 0;
@@ -92,10 +93,19 @@ export function ToolCatalog() {
             <Typography.Paragraph>
               在 agent.yaml 中通过 <Typography.Text code>plugins.{open.name}</Typography.Text> 启用与配置。
             </Typography.Paragraph>
+            <Space wrap>
+              {open.dependsOn.map((name) => <Tag key={name} type="ghost">前置：{name}</Tag>)}
+              {open.requiredServices.map((name) => <Tag key={`service-${name}`} type="ghost">服务：{name}</Tag>)}
+              {open.requiredResources.map((name) => <Tag key={`required-${name}`} color="orange">必需资源：{name}</Tag>)}
+              {open.optionalResources.map((name) => <Tag key={`optional-${name}`} type="ghost">可选资源：{name}</Tag>)}
+            </Space>
             {open.fields.length ? (
               <FieldTable fields={open.fields} />
             ) : (
               <Typography.Text type="tertiary">无配置项。</Typography.Text>
+            )}
+            {open.category !== 'strategy' && (open.tools.length > 0 || open.dynamicTools) && (
+              <PluginDebug key={open.name} plugin={open} />
             )}
           </div>
         )}

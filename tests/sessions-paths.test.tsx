@@ -1,7 +1,9 @@
 import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
-import { AgentEditor, ArchiveManager, Workbench, type Prompt } from '../src/index';
-import type { MessagePart } from '../src/core';
+import { AgentEditor } from '../src/studio/agents';
+import { ArchiveManager } from '../src/studio/archive';
+import { Workbench } from '../src/workbench';
+import type { MessagePart, Prompt } from '../src/core';
 import { NavContext } from '../src/studio/nav';
 import { blankAgent } from '../src/studio/agents';
 import { fixtureHost, snapshot, message, studio } from './fixtures';

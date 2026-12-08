@@ -51,6 +51,18 @@ class Definition(BaseModel):
             raise ValueError('红蓝目标不能为空')
         return self
 
+class ManualCallModel:
+    """Model binding that makes accidental model use a hard failure. / 误用模型时立即失败的绑定。"""
+    model = 'manual-tool-call-forbidden'
+    tool_name_mapping = None
+
+    async def chat(self, messages, tools=None, *, context=None, **options):
+        raise RuntimeError('手动工具调用不得调用模型')
+
+    async def stream(self, messages, tools=None, *, context=None, **options):
+        raise RuntimeError('手动工具调用不得调用模型')
+        yield  # pragma: no cover
+
 class FixtureModel:
     model = 'deterministic-fixture'
     tool_name_mapping = None

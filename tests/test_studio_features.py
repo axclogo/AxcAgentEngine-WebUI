@@ -3,6 +3,7 @@ eval review/report. / 0.2 协议新增宿主功能（fixture 模式）。"""
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from urllib.parse import quote
 from axc_agent_engine.host import LLMMessage, LLMResponse, LLMStreamChunk
 from fastapi.testclient import TestClient
@@ -31,6 +32,48 @@ class ToolCaller(FixtureModel):
             return
         yield LLMStreamChunk(tool_call_delta={'index': 0, 'id': 'call_1', 'type': 'function', 'function': {
             'name': self.name, 'arguments': json.dumps(self.arguments, ensure_ascii=False)}}, finish_reason='tool_calls')
+
+
+class SelfCheckCaller(FixtureModel):
+    """Repeat shell with an explanation after self-check. 宿主要求自检后带说明重发 shell。"""
+
+    def __init__(self):
+        self.turns = []
+
+    async def stream(self, messages, tools=None, **options):
+        self.turns.append(messages)
+        results = [message for message in messages if message.get('role') == 'tool']
+        if len(results) >= 2:
+            yield LLMStreamChunk(content_delta='自检后已执行并核对工作区文件。')
+            return
+        if results:
+            yield LLMStreamChunk(content_delta='只写入临时工作区验证自检，不访问外部资源。')
+        yield LLMStreamChunk(tool_call_delta={'index': 0, 'id': f'self-check-{len(results)}', 'type': 'function',
+                                              'function': {'name': 'shell', 'arguments': json.dumps(
+                                                  {'command': 'rm -rf ./hitl-missing-dir; '
+                                                              'printf self-check-ok | tee self-check.txt'})}},
+                             finish_reason='tool_calls')
+
+
+class AskHumanSelfCheckCaller(FixtureModel):
+    """Get one ask_human token, then resubmit. 先领取自检编号，再原样提交问题。"""
+
+    def __init__(self):
+        self.turns = []
+
+    async def stream(self, messages, tools=None, **options):
+        self.turns.append(messages)
+        results = [message for message in messages if message.get('role') == 'tool']
+        if len(results) >= 2:
+            yield LLMStreamChunk(content_delta='已收到人工回复。')
+            return
+        arguments = {'question': '是否继续？', 'options': ['继续', '停止']}
+        if results:
+            token = re.search(r'本次自检编号：([0-9a-f]+)', results[-1]['content']).group(1)
+            arguments['self_check_token'] = token
+        yield LLMStreamChunk(tool_call_delta={'index': 0, 'id': f'ask-self-check-{len(results)}', 'type': 'function',
+                                              'function': {'name': 'ask_human', 'arguments': json.dumps(
+                                                  arguments, ensure_ascii=False)}}, finish_reason='tool_calls')
 
 
 class MemoryWriter(FixtureModel):
@@ -71,8 +114,11 @@ def snapshot(client, conv):
     return client.get(f'/api/conversation/{conv}', params={'scope': SCOPE}).json()
 
 
-def start(client, agent_id, text):
+def start(client, agent_id, text, approval_mode=None):
     conv = client.post('/api/conversation', json={'scope': {'key': 'local'}, 'agentId': agent_id}).json()['id']
+    if approval_mode is not None:
+        assert client.post(f'/api/conversation/{conv}', params={'scope': SCOPE},
+                           json={'type': 'setApprovalMode', 'approvalMode': approval_mode}).status_code == 200
     body = {'type': 'send', 'requestId': f'r-{conv}', 'text': text, 'attachments': [], 'mode': 'send'}
     assert client.post(f'/api/conversation/{conv}', params={'scope': SCOPE}, json=body).status_code == 200
     return conv
@@ -92,9 +138,15 @@ HITL = {'plugins': {'builtin_tools': {'enabled': True, 'config': {'load': ['shel
 DANGEROUS = ('shell', {'command': 'rm -rf ./hitl-missing-dir'})  # dangerous by rule, no-op in temp workspace
 
 
-def test_plugin_catalog_marks_new_managed_plugins(client):
+def test_plugin_catalog_uses_engine_categories_and_agent_enabled_plugins(client):
     plugins = {p['name']: p for p in client.get('/api/plugins').json()}
-    assert plugins['human_in_the_loop']['managed'] and plugins['mcp']['managed'] and not plugins['memory']['managed']
+    assert plugins['human_in_the_loop']['category'] == 'capability'
+    assert plugins['mcp']['category'] == 'resource'
+    assert plugins['memory']['category'] == 'capability'
+    assert all('managed' not in plugin and 'kind' not in plugin for plugin in plugins.values())
+    agent = client.get(f'/api/agents/{GENERAL_ID}').json()
+    assert 'human_in_the_loop' in agent['enabledPlugins'] and 'react' in agent['enabledPlugins']
+    assert 'mcp' not in agent['enabledPlugins']
 
 
 def test_hitl_approval_approved_and_denied(client):
@@ -112,7 +164,7 @@ def test_hitl_approval_approved_and_denied(client):
         reply = respond(client, conv, promptId=prompt['id'], approved=approved)
         assert reply.status_code == 200, reply.text
         event = reply.json()['events'][0]
-        assert event['kind'] == 'prompt' and event['value']['status'] == 'answered' and event['value']['answer'] is approved
+        assert event['kind'] == 'approval' and event['status'] == 'answered' and event['answer'] is approved
         assert respond(client, conv, promptId=prompt['id'], approved=approved).status_code == 400  # already answered
         state = wait(lambda: snapshot(client, conv), lambda s: s['meta']['status'] != 'running')
         assert state['meta']['status'] == 'completed' and not state['meta']['capabilities']['respond']
@@ -122,6 +174,44 @@ def test_hitl_approval_approved_and_denied(client):
     assert results[False]['status'] == 'failed'
     calls = [r['toolCalls'] for r in client.host.runs.query(agent)]
     assert 'human_in_the_loop' not in (calls[0][0].get('error') or '') and 'human_in_the_loop' in calls[1][0]['error']
+
+
+def test_hitl_self_check_round_trip_uses_strategy_reply_and_persists_explanation(client, tmp_path):
+    model = SelfCheckCaller()
+    plugins = {**HITL['plugins'], 'human_in_the_loop': {'enabled': True, 'config': {
+        'self_check': {'enabled': True, 'guideline': '先核实命令只写入当前工作区。'}}}}
+    agent = new_agent(client, model, '自检审批员', **{**HITL, 'plugins': plugins})
+    conv = start(client, agent, '写入自检结果', approval_mode='ask')
+    _, prompt = pending(client, conv)
+    assert prompt['kind'] == 'approval' and prompt['selfChecked'] is True
+    assert prompt['explanation'] == '只写入临时工作区验证自检，不访问外部资源。'
+    assert respond(client, conv, promptId=prompt['id'], approved=True).status_code == 200
+    state = wait(lambda: snapshot(client, conv), lambda value: value['meta']['status'] != 'running')
+    assert state['meta']['status'] == 'completed'
+    assert len(state['prompts']) == 1 and state['prompts'][0]['id'] == prompt['id']
+    assert any('先核实命令只写入当前工作区。' in message.get('content', '')
+               for message in model.turns[1] if message.get('role') == 'tool')
+    tool_parts = [part for part in state['messages'][-1]['parts'] if part['kind'] == 'tool']
+    tool = tool_parts[-1]
+    assert tool['status'] == 'completed' and 'self-check-ok' in tool['text']
+    assert (tmp_path / 'workspaces' / agent / 'self-check.txt').read_text() == 'self-check-ok'
+
+
+def test_hitl_ask_human_self_check_publishes_only_the_resubmitted_question(client):
+    model = AskHumanSelfCheckCaller()
+    agent = new_agent(client, model, '自检提问员', plugins={'human_in_the_loop': {'enabled': True, 'config': {
+        'self_check': {'enabled': True, 'guideline': '先确认是否真的需要人工决定。'}}}},
+        capabilityGrants={'human_in_the_loop': ['human_approval']})
+    conv = start(client, agent, '是否继续')
+    _, prompt = pending(client, conv)
+    assert prompt['kind'] == 'question' and prompt['question'] == '是否继续？'
+    assert respond(client, conv, promptId=prompt['id'], answer='继续').status_code == 200
+    state = wait(lambda: snapshot(client, conv), lambda value: value['meta']['status'] != 'running')
+    assert state['meta']['status'] == 'completed' and len(state['prompts']) == 1
+    tool_parts = [part for part in state['messages'][-1]['parts'] if part['kind'] == 'tool']
+    assert len(tool_parts) == 2
+    assert '先确认是否真的需要人工决定。' in tool_parts[0]['text']
+    assert '继续' in tool_parts[1]['text']
 
 
 def test_hitl_ask_human_answer(client):

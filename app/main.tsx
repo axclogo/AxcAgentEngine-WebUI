@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { AgentStudio, createHttpClient, type Theme } from '../src/index';
+import { AgentStudio, type Theme } from '../src/index';
+import { createHttpClient } from '../src/client';
 import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import './shell.css';
 
@@ -11,6 +12,10 @@ function App() {
   const [theme, setTheme] = React.useState<Theme>(stored);
   const resolved =
     theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
+  React.useEffect(() => {
+    if (resolved === 'dark') document.body.setAttribute('theme-mode', 'dark');
+    else document.body.removeAttribute('theme-mode');
+  }, [resolved]);
   return (
     <AgentStudio
       client={client}

@@ -1,37 +1,115 @@
-"""Human-in-the-loop channel for one conversation run. / 单次对话运行的人工交互通道。
+"""Human-in-the-loop channels for conversation runs and manual tool calls.
 
-Engine prompts. The run gets an engine ``InteractionChannel`` (run option ``interaction_channel``). Its outbound
-stream carries ``approval_request`` / ``question`` (each with a request_id), ``request_closed`` (timeout, run
-cancelled or finished) and finally ``run_closed``. Requests become prompts whose id is the request_id;
-``request_closed`` expires the prompt; answers go back through ``channel.reply``.
-引擎提示：运行获得引擎 InteractionChannel，出站流依次给出带 request_id 的审批或提问、request_closed 与 run_closed；
-请求转为提示（id 即 request_id），request_closed 使提示过期，应答经 channel.reply 送回。
-
-Host prompts. ``session_access`` is raised by the host itself (``SessionService.authorize``), never through the
-engine channel: the host holds a future, the prompt shares the snapshot, ``respond`` and expiry paths.
-宿主提示（session_access）由宿主自己持有 future，不经过引擎通道，复用提示快照、respond 与过期处理。
+Engine prompts share one consumer and reply implementation. Conversation prompts live in the resource snapshot;
+manual-call prompts live on their persisted tool-call record. Both use the engine ``InteractionChannel`` and the
+same approval policy, while only conversation runs can require an Agent self-check.
 """
 from __future__ import annotations
 import asyncio
-import logging
 from axc_agent_engine.host import InteractionChannel, InteractionRequestClosedError
 from .common import now, uid
-
-logger = logging.getLogger(__name__)
 
 ACCESS_CHOICES = ('session', 'agent', 'deny')
 APPROVAL_MODES = ('ask', 'auto', 'full')
 
 
 def needs_user(mode: str, risk: str) -> bool:
-    """Whether a tool approval reaches the user: ask = always, auto = only dangerous or worse, full = never.
-    审批是否交给用户：需要审批 = 总是，自动审批 = 仅危险及以上，完全访问 = 从不。"""
+    """ask = always, auto = only dangerous or worse, full = never."""
     return mode == 'ask' or (mode == 'auto' and risk in ('dangerous', 'blocked'))
 
 
-class PromptChannel:
+class ResourcePromptStore:
+    """Conversation prompts backed by one resource snapshot."""
+
     def __init__(self, host, key: str, run_id: str):
         self.host, self.key, self.run_id = host, key, run_id
+        row = self.host.db.get('resource', self.key)
+        agent_id = row['snapshot']['meta']['agentId']
+        agent = self.host.agents_svc.items.find(agent_id)
+        config = agent.get('plugins', {}).get('human_in_the_loop', {}).get('config', {}) if agent else {}
+        self_check = config.get('self_check') if isinstance(config, dict) else None
+        self._self_check_enabled = isinstance(self_check, dict) and self_check.get('enabled') is True
+
+    def approval_mode(self) -> str:
+        return self.host.db.get('resource', self.key)['snapshot']['meta']['approvalMode']
+
+    def self_check_enabled(self) -> bool:
+        return self._self_check_enabled
+
+    def emit(self, prompt: dict) -> dict:
+        seq = self.host.db.get('resource', self.key)['snapshot']['seq']
+        value = {**prompt, 'order': seq + 1, 'runId': self.run_id}
+        self.host.emit(self.key, 'prompt', value)
+        return value
+
+    def get(self, prompt_id: str) -> dict | None:
+        row = self.host.db.get('resource', self.key)
+        return next((p for p in row['snapshot']['prompts'] if p['id'] == prompt_id), None) if row else None
+
+    def expire(self, prompt_id: str) -> None:
+        prompt = self.get(prompt_id)
+        if prompt and prompt['status'] == 'pending':
+            self.host.emit(self.key, 'prompt', {**prompt, 'status': 'expired'})
+
+    def answer(self, prompt: dict, value) -> dict:
+        return self.host.emit(self.key, 'prompt', {**prompt, 'status': 'answered', 'answer': value})['value']
+
+    def close(self) -> None:
+        expire_pending(self.host, self.key, self.run_id)
+
+
+class ToolCallPromptStore:
+    """Manual-call prompts backed by the persisted call record; the initiator is always human."""
+
+    def __init__(self, host, call_id: str):
+        self.host, self.call_id = host, call_id
+
+    def approval_mode(self) -> str:
+        return 'ask'
+
+    def self_check_enabled(self) -> bool:
+        return False
+
+    def emit(self, prompt: dict) -> dict:
+        row = self.host.tool_calls.items.get(self.call_id)
+        if row['status'] != 'running':
+            raise ValueError('工具调用已结束，不能创建审批提示')
+        value = {**prompt, 'runId': self.call_id}
+        self.host.tool_calls.items.put({**row, 'approval': value})
+        return value
+
+    def get(self, prompt_id: str) -> dict | None:
+        prompt = self.host.tool_calls.items.get(self.call_id).get('approval')
+        return prompt if prompt and prompt['id'] == prompt_id else None
+
+    def expire(self, prompt_id: str) -> None:
+        row = self.host.tool_calls.items.get(self.call_id)
+        prompt = row.get('approval')
+        if prompt and prompt['id'] == prompt_id and prompt['status'] == 'pending':
+            self.host.tool_calls.items.put({**row, 'approval': {**prompt, 'status': 'expired'}})
+
+    def answer(self, prompt: dict, value) -> dict:
+        row = self.host.tool_calls.items.get(self.call_id)
+        current = row.get('approval')
+        if not current or current['id'] != prompt['id'] or current['status'] != 'pending':
+            raise ValueError('该提示不存在或已处理')
+        answered = {**current, 'status': 'answered', 'answer': value}
+        if current['kind'] == 'approval':
+            answered['decidedBy'] = 'human'
+        self.host.tool_calls.items.put({**row, 'approval': answered})
+        return answered
+
+    def close(self) -> None:
+        row = self.host.tool_calls.items.get(self.call_id)
+        prompt = row.get('approval') if row else None
+        if prompt and prompt['status'] == 'pending':
+            self.expire(prompt['id'])
+
+
+class PromptChannel:
+    def __init__(self, host, key: str | None, run_id: str, *, prompts=None):
+        self.host, self.key, self.run_id = host, key, run_id
+        self.prompts = prompts if prompts is not None else ResourcePromptStore(host, key, run_id)
         self.engine = InteractionChannel()
         self.waiting: dict[str, asyncio.Future] = {}
         self.task = asyncio.create_task(self._consume())
@@ -41,12 +119,24 @@ class PromptChannel:
             kind = item['type']
             if kind == 'approval_request':
                 risk = str(item['risk_level'])
-                mode = self.host.db.get('resource', self.key)['snapshot']['meta']['approvalMode']
-                if needs_user(mode, risk):
-                    self._emit(dict(id=item['request_id'], kind='approval', toolName=item['tool_name'],
-                                    arguments=dict(item.get('arguments', {})), riskLevel=risk))
-                else:
-                    self.engine.reply_to_request(item['request_id'], reply={'approved': True})
+                if not needs_user(self.prompts.approval_mode(), risk):
+                    self.engine.reply_to_request(item['request_id'], reply={
+                        'approved': True, 'decision_source': 'strategy'})
+                    continue
+                if self.prompts.self_check_enabled() and not item['self_checked']:
+                    self.engine.reply_to_request(item['request_id'], reply={
+                        'approved': False, 'decision_source': 'strategy', 'self_check_required': True})
+                    continue
+                prompt = dict(id=item['request_id'], kind='approval', toolName=item['tool_name'],
+                              arguments=dict(item.get('arguments', {})), riskLevel=risk,
+                              selfChecked=item['self_checked'])
+                if item['self_checked']:
+                    prompt['explanation'] = item['explanation']
+                if 'file_changes' in item:
+                    prompt['fileChanges'] = item['file_changes']
+                if 'reconciliation' in item:
+                    prompt['reconciliation'] = item['reconciliation']
+                self._emit(prompt)
             elif kind == 'question':
                 self._emit(dict(id=item['request_id'], kind='question', question=item['question'],
                                 options=list(item.get('options', []))))
@@ -54,27 +144,21 @@ class PromptChannel:
                 self.expire(item['request_id'])
 
     def _emit(self, prompt: dict) -> dict:
-        seq = self.host.db.get('resource', self.key)['snapshot']['seq']
-        value = {**prompt, 'order': seq + 1, 'status': 'pending', 'createdAt': now(), 'runId': self.run_id}
-        self.host.emit(self.key, 'prompt', value)
-        return value
+        return self.prompts.emit({**prompt, 'status': 'pending', 'createdAt': now()})
 
     def ask(self, prompt: dict) -> tuple[dict, asyncio.Future]:
-        """Raise a host prompt; the future resolves to a choice or ``unavailable``. / 发出宿主提示。"""
+        """Raise a host prompt; the future resolves to a choice or ``unavailable``."""
         value = self._emit({**prompt, 'id': uid()})
         future = asyncio.get_running_loop().create_future()
         self.waiting[value['id']] = future
         return value, future
 
     def expire(self, prompt_id: str) -> None:
-        """Expire one prompt: a host prompt that timed out or an engine request that closed. / 将提示置为过期。"""
         self.waiting.pop(prompt_id, None)
-        row = self.host.db.get('resource', self.key)
-        prompt = next((p for p in row['snapshot']['prompts'] if p['id'] == prompt_id), None) if row else None
-        if prompt and prompt['status'] == 'pending':
-            self.host.emit(self.key, 'prompt', {**prompt, 'status': 'expired'})
+        self.prompts.expire(prompt_id)
 
-    async def respond(self, prompt: dict, approved: bool | None, answer: str | None, choice: str | None = None) -> dict:
+    async def respond(self, prompt: dict, approved: bool | None, answer: str | None,
+                      choice: str | None = None) -> dict:
         if prompt['kind'] == 'session_access':
             if choice not in ACCESS_CHOICES:
                 raise ValueError('会话授权需要 choice：session、agent 或 deny')
@@ -86,14 +170,14 @@ class PromptChannel:
         elif prompt['kind'] == 'approval':
             if approved is None:
                 raise ValueError('审批需要 approved')
-            self._reply(prompt['id'], {'approved': approved})
+            self._reply(prompt['id'], {'approved': approved, 'decision_source': 'human'})
             value = approved
         else:
             if answer is None or not answer.strip():
                 raise ValueError('回答不能为空')
             self._reply(prompt['id'], {'answer': answer})
             value = answer
-        return self.host.emit(self.key, 'prompt', {**prompt, 'status': 'answered', 'answer': value})
+        return self.prompts.answer(prompt, value)
 
     def _reply(self, request_id: str, payload: dict) -> None:
         try:
@@ -104,15 +188,14 @@ class PromptChannel:
     async def close(self) -> None:
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
-        for future in self.waiting.values():  # Answered prompts already left. / 已回答的提示已移除。
+        for future in self.waiting.values():
             future.set_result('unavailable')
         self.waiting.clear()
-        expire_pending(self.host, self.key, self.run_id)
+        self.prompts.close()
 
 
 def expire_pending(host, key: str, run_id: str | None = None) -> None:
-    """Mark unanswered prompts expired; ``run_id`` narrows it to one run.
-    未回答的提示置为过期；给了 run_id 时只处理该次运行的提示。"""
+    """Mark unanswered conversation prompts expired, optionally for only one run."""
     row = host.db.get('resource', key)
     for prompt in row['snapshot']['prompts'] if row else []:
         if prompt['status'] == 'pending' and (run_id is None or prompt.get('runId') == run_id):

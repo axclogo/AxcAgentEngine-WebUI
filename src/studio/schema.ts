@@ -52,6 +52,7 @@ export type ModelRef = string;
 export interface PluginField {
   key: string;
   label: string;
+  labelEn: string;
   type: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array';
   description: string;
   default: unknown;
@@ -65,6 +66,7 @@ export const pluginFieldSchema: z.ZodType<PluginField> = z.lazy(() =>
   z.object({
     key: z.string(),
     label: z.string(),
+    labelEn: z.string(),
     type: z.enum(['string', 'integer', 'number', 'boolean', 'object', 'array']),
     description: z.string(),
     default: z.unknown(),
@@ -75,23 +77,47 @@ export const pluginFieldSchema: z.ZodType<PluginField> = z.lazy(() =>
     advanced: z.boolean(),
   }),
 );
+export const toolAvailabilitySchema = z.union([
+  z.object({
+    key: z.string(),
+    value: z.unknown().optional(),
+    operator: z.enum(['eq', 'ne', 'non_empty', 'empty']),
+  }),
+  z.object({ resource: z.string(), attribute: z.string() }),
+]);
+export type ToolAvailability = z.infer<typeof toolAvailabilitySchema>;
+export const toolDeclarationSchema = z.object({
+  name: z.string(),
+  displayName: z.string(),
+  displayNameEn: z.string(),
+  description: z.string(),
+  capability: z.string(),
+  riskLevel: z.enum(['safe', 'moderate', 'dangerous']),
+  producesFileChanges: z.boolean(),
+  parameters: z.record(z.string(), z.unknown()),
+  invocation: z.enum(['agent', 'standalone']),
+  availability: toolAvailabilitySchema.nullable(),
+  loadable: z.boolean(),
+  capabilityAllowed: z.boolean().nullable().optional(),
+  deferred: z.boolean().optional(),
+  pluginName: z.string().optional(),
+});
+export type ToolDeclaration = z.infer<typeof toolDeclarationSchema>;
 export const pluginInfoSchema = z.object({
   name: z.string(),
   displayName: z.string(),
+  displayNameEn: z.string(),
   description: z.string(),
+  descriptionEn: z.string(),
   version: z.string(),
-  /** strategy = react/por; plugin = everything else. */
-  kind: z.enum(['strategy', 'plugin']),
-  /** Plugins the host manages through bindings (skill/knowledge/graph). / 由资源绑定托管的插件。 */
-  managed: z.boolean(),
+  category: z.enum(['strategy', 'resource', 'capability']),
+  requiredServices: z.array(z.string()),
+  requiredResources: z.array(z.string()),
+  optionalResources: z.array(z.string()),
   fields: z.array(pluginFieldSchema),
-  /** Engine declarations: tools with Chinese names, capabilities, full prerequisite list. / 引擎声明。 */
-  tools: z.array(
-    z.object({ name: z.string(), displayName: z.string(), capability: z.string(), riskLevel: z.string() }),
-  ),
+  tools: z.array(toolDeclarationSchema),
   capabilities: z.array(z.object({ name: z.string(), riskLevel: z.enum(['safe', 'moderate', 'dangerous']) })),
   dependsOn: z.array(z.string()),
-  /** MCP: tools are discovered at run time. / MCP 等运行时才发现工具。 */
   dynamicTools: z.boolean(),
 });
 export type PluginInfo = z.infer<typeof pluginInfoSchema>;
@@ -145,6 +171,8 @@ export const agentInputSchema = z.object({
 export type AgentInput = z.infer<typeof agentInputSchema>;
 export const agentSchema = agentInputSchema.extend({
   id,
+  /** Plugins enabled by the host-rendered agent.yaml, including host-owned wiring. / 宿主渲染后的实际启用插件。 */
+  enabledPlugins: z.array(z.string()),
   /** ok: main model resolvable; unset: no main model; missing: provider/model removed or disabled. */
   modelStatus: z.enum(['ok', 'unset', 'missing']),
   /** Cumulative token usage over all conversation runs. / 全部对话运行的累计 token。 */
@@ -152,10 +180,72 @@ export const agentSchema = agentInputSchema.extend({
   ...timestamps,
 });
 export type Agent = z.infer<typeof agentSchema>;
+export const toolCallInputSchema = z
+  .object({
+    plugin: z.string().min(1),
+    tool: z.string().min(1),
+    agentId: z.string().min(1).nullable().optional(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
+    config: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine((value) => value.agentId == null || !value.config || Object.keys(value.config).length === 0, {
+    message: '指定 Agent 时不能同时提供插件 config',
+    path: ['config'],
+  });
+export type ToolCallInput = z.infer<typeof toolCallInputSchema>;
+export const toolCallResultSchema = z.object({
+  runId: z.string(),
+  toolCallId: z.string(),
+  toolName: z.string(),
+  arguments: z.record(z.string(), z.unknown()),
+  success: z.boolean(),
+  content: z.unknown().nullable(),
+  error: z.object({ code: z.string(), reason: z.string() }).nullable(),
+  durationMs: z.number().int().nonnegative(),
+  artifacts: z.array(z.record(z.string(), z.unknown())),
+});
+export type ToolCallResult = z.infer<typeof toolCallResultSchema>;
+export const toolCallPromptSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['approval', 'question']),
+  status: z.enum(['pending', 'answered', 'expired']),
+  toolName: z.string().optional(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  riskLevel: z.string().optional(),
+  selfChecked: z.boolean().optional(),
+  explanation: z.string().optional(),
+  fileChanges: z.array(z.record(z.string(), z.unknown())).optional(),
+  reconciliation: z.record(z.string(), z.unknown()).optional(),
+  question: z.string().optional(),
+  options: z.array(z.string()).optional(),
+  answer: z.unknown().optional(),
+  decidedBy: z.literal('human').optional(),
+  createdAt: z.string().optional(),
+});
+export type ToolCallPrompt = z.infer<typeof toolCallPromptSchema>;
+export const toolCallSchema = z.object({
+  id: z.string(),
+  plugin: z.string(),
+  tool: z.string(),
+  agentId: z.string().nullable(),
+  arguments: z.record(z.string(), z.unknown()),
+  config: z.record(z.string(), z.unknown()),
+  workspace: z.string().nullable(),
+  initiator: z.literal('human'),
+  status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted']),
+  approval: toolCallPromptSchema.nullable(),
+  result: toolCallResultSchema.nullable(),
+  createdAt: z.string(),
+  startedAt: z.string(),
+  completedAt: z.string().nullable(),
+  durationMs: z.number().int().nonnegative(),
+});
+export type ToolCall = z.infer<typeof toolCallSchema>;
 export const validationSchema = z.object({
   ok: z.boolean(),
   errors: z.array(z.object({ path: z.string(), message: z.string() })),
   yaml: z.string(),
+  enabledPlugins: z.array(z.string()),
 });
 export type Validation = z.infer<typeof validationSchema>;
 

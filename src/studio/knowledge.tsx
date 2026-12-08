@@ -21,21 +21,14 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
+import type { KnowledgeManagerClient } from '../client';
 import { knowledgeInputSchema, type KnowledgeBase, type KnowledgeInput } from './schema';
 import { Combobox } from '../select';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  formatBytes,
-  matches,
-} from './page';
+import { Page, PageBody, PageHeader, LoadState, useAction, formatTime, formatBytes, matches } from './page';
+import { keys } from '../query-keys';
 import { errorText } from '../state';
-import { modelGroups, modelLabel, useProviders } from './nav';
+import { modelGroups, modelLabel } from './nav';
+import { useProviders } from './queries';
 import './knowledge.css';
 
 const toInput = (k: KnowledgeBase): KnowledgeInput => ({
@@ -85,7 +78,7 @@ const nameError = (v: unknown) => {
 };
 
 export function KnowledgeManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<KnowledgeManagerClient>();
   const providers = useProviders();
   const q = useQuery({ queryKey: keys.knowledge, queryFn: ({ signal }) => client.knowledge.list(signal) });
   const [keyword, setKeyword] = React.useState('');
@@ -226,7 +219,7 @@ function KnowledgeEditor({
   base: KnowledgeBase | null;
   onDone: () => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<KnowledgeManagerClient>();
   const providers = useProviders();
   const [mode, setMode] = React.useState<KnowledgeInput['mode']>(base?.mode ?? 'WenSuo-BGE');
   React.useEffect(() => {
@@ -307,7 +300,7 @@ function KnowledgeEditor({
 }
 
 function DocumentsSheet({ base }: { base: KnowledgeBase }) {
-  const { client } = useStudio();
+  const { client } = useStudio<KnowledgeManagerClient>();
   const docs = useQuery({
     queryKey: keys.documents(base.id),
     queryFn: ({ signal }) => client.knowledge.documents(base.id, signal),
@@ -403,7 +396,7 @@ function DocumentsSheet({ base }: { base: KnowledgeBase }) {
 }
 
 function TextDocument({ baseId, open, onDone }: { baseId: string; open: boolean; onDone: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<KnowledgeManagerClient>();
   const [title, setTitle] = React.useState('');
   const [content, setContent] = React.useState('');
   React.useEffect(() => {

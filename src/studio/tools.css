@@ -57,6 +57,78 @@
   font-family: var(--semi-font-family-mono, monospace);
 }
 
+.axc-plugin-debug {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--semi-color-border);
+}
+.axc-plugin-debug-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.axc-plugin-debug-grid label,
+.axc-plugin-debug-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.axc-plugin-debug-summary,
+.axc-plugin-debug-result,
+.axc-plugin-debug-approval,
+.axc-plugin-debug-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.axc-plugin-debug-params table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.axc-plugin-debug-params th,
+.axc-plugin-debug-params td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--semi-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+.axc-plugin-debug-output {
+  max-height: 280px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--semi-border-radius-medium);
+  background: var(--semi-color-fill-0);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.axc-plugin-debug-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--semi-color-border);
+}
+.axc-plugin-debug details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.axc-plugin-debug summary {
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .axc-plugin-debug-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .axc-tools-card {
     transition: none;

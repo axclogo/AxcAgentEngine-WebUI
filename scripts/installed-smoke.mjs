@@ -1,7 +1,10 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient } from '@tanstack/react-query';
-import { Workbench, SimulationDetail, SimulationManager, StudioProvider } from '@axclogo/agent-workbench';
+import { Workbench } from '@axclogo/agent-workbench/workbench';
+import { ToolCatalog } from '@axclogo/agent-workbench/tools';
+import { SimulationDetail, SimulationManager } from '@axclogo/agent-workbench/simulation';
+import { StudioProvider } from '@axclogo/agent-workbench/provider';
 import { noCapabilities } from '@axclogo/agent-workbench/core';
 import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import '@axclogo/agent-workbench/styles.css';
@@ -47,7 +50,6 @@ export async function run() {
   let subscriptions = 0,
     unsubscriptions = 0;
   const host = {
-    plugins: async () => [],
     catalog: async () => ({
       agents: [{ id: 'agent', name: 'Agent' }],
       defaultAgentId: 'agent',
@@ -69,6 +71,7 @@ export async function run() {
       return () => unsubscriptions++;
     },
     command: async () => ({}),
+    plugins: async () => [],
     create: async () => meta,
     saveSimulation: async () => meta,
   };
@@ -114,6 +117,8 @@ export async function run() {
     root.render(wrap(React.createElement(SimulationDetail, { scope, taskId: '1', readOnly: true }))),
   );
   await settle(() => document.body.textContent.includes('尚未生成'));
+  await act(async () => root.render(wrap(React.createElement(ToolCatalog))));
+  await settle(() => document.body.textContent.includes('工具目录'));
   await act(async () => root.unmount());
   queryClient.clear();
   assert.equal(subscriptions, unsubscriptions);

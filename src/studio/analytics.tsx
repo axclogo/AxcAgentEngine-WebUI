@@ -7,9 +7,11 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
+import type { AnalyticsManagerClient } from '../client';
 import { Combobox } from '../select';
-import { Page, PageBody, PageHeader, LoadState, keys, formatTokens } from './page';
-import { useAgents } from './agents';
+import { Page, PageBody, PageHeader, LoadState, formatTokens } from './page';
+import { keys } from '../query-keys';
+import { useAgents } from './queries';
 import { useNavigate } from './nav';
 import type { AnalyticsQuery } from '../client';
 import './analytics.css';
@@ -185,7 +187,7 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id: string) => string }) {
-  const { client } = useStudio();
+  const { client } = useStudio<AnalyticsManagerClient>();
   const q = useQuery({
     queryKey: keys.analytics('failures', query.agentId ?? '', query.days),
     queryFn: ({ signal }) => client.analytics.failures(query, signal),
@@ -240,7 +242,7 @@ function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id:
 }
 
 function Distill({ query }: { query: AnalyticsQuery }) {
-  const { client } = useStudio();
+  const { client } = useStudio<AnalyticsManagerClient>();
   const navigate = useNavigate();
   const q = useQuery({
     queryKey: keys.analytics('distill', query.agentId ?? '', query.days),
@@ -321,7 +323,7 @@ function Distill({ query }: { query: AnalyticsQuery }) {
 type Finding = { title: string; impact: number; recommendation: string };
 
 function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: string) => string }) {
-  const { client } = useStudio();
+  const { client } = useStudio<AnalyticsManagerClient>();
   const navigate = useNavigate();
   const q = useQuery({
     queryKey: keys.analytics('cost', query.agentId ?? '', query.days),

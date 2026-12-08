@@ -39,6 +39,7 @@ import {
   modes,
   resourceKey,
   type Scope,
+  type SimulationClient,
   type SimulationDefinition,
   type Meta,
   type Filter,
@@ -49,7 +50,8 @@ import { useResource, errorText } from './state';
 import { Markdown } from './markdown';
 import { modeLabel, modeLabels, phaseLabel, statusLabel } from './labels';
 import { useStudio } from './provider';
-import { Page, PageBody, PageHeader, LoadState, SearchBox, keys, formatTime } from './studio/page';
+import { Page, PageBody, PageHeader, LoadState, SearchBox, formatTime } from './studio/page';
+import { keys } from './query-keys';
 import './simulation-view.css';
 
 export interface SimulationDetailProps {
@@ -107,7 +109,7 @@ export function SimulationDetail(props: SimulationDetailProps) {
   );
 }
 function useAgentNames(scope: Scope) {
-  const { client } = useStudio();
+  const { client } = useStudio<SimulationClient>();
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
@@ -115,7 +117,7 @@ function useAgentNames(scope: Scope) {
   return (id: string) => catalog.data?.agents.find((a) => a.id === id)?.name ?? id;
 }
 function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailProps) {
-  const { client, Link, renderMessage } = useStudio();
+  const { client, Link, renderMessage } = useStudio<SimulationClient>();
   const {
     snapshot: s,
     error,
@@ -647,7 +649,7 @@ export function SimulationManager(props: SimulationManagerProps) {
   return <Manager key={props.scope.key} {...props} />;
 }
 function Manager({ scope }: SimulationManagerProps) {
-  const { client } = useStudio();
+  const { client } = useStudio<SimulationClient>();
   const qc = useQueryClient();
   const [filter, setFilter] = React.useState<Filter>({ keyword: '', mode: '', status: '' });
   const [selected, setSelected] = React.useState<string>();
@@ -657,12 +659,12 @@ function Manager({ scope }: SimulationManagerProps) {
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
-  const listKey = ['simulations', scope.key, filter];
+  const listKey = [...keys.simulations(scope.key), filter];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) => client.list('simulation', scope, filter, signal),
   });
-  const reload = () => void qc.invalidateQueries({ queryKey: ['simulations', scope.key] });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.simulations(scope.key) });
   const name = (id: string) => catalog.data?.agents.find((a) => a.id === id)?.name ?? id;
   if (selected)
     return (

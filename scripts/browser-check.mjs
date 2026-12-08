@@ -1,8 +1,8 @@
 // End-to-end check on the real engine (fixture model): every studio section, chat with attachment, fork tree,
 // simulation/interview/report, evaluation, embedded drawer at 390px. Screenshots go to docs/evidence/.
 // 真实引擎（夹具模型）端到端：各分区、附件对话、分支树、推演/采访/报告、评估、390px 抽屉。
-import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, createServer, preview } from 'vite';
@@ -29,6 +29,7 @@ function start(cmd, args, env = {}) {
   p.stdout.on('data', (d) => (logs += d));
   p.stderr.on('data', (d) => (logs += d));
   processes.push(p);
+  return p;
 }
 async function ready(url) {
   for (let i = 0; i < 150; i++) {
@@ -47,17 +48,31 @@ try {
     );
     if (busy) throw new Error(`端口 ${port} 已占用`);
   }
-  start(
-    process.env.AXC_PYTHON || 'python3',
-    ['-m', 'uvicorn', 'server.app:app', '--host', '127.0.0.1', '--port', String(apiPort)],
-    {
-      AXC_MODEL_MODE: 'fixture',
-      AXC_DATA: join(temp, 'data'),
-      AXC_DB: join(temp, 'data', 'workbench.db'),
-      AXC_SEED: '1',
-      AXC_SECRET_KEY: '',
-    },
-  );
+  const apiEnv = {
+    AXC_MODEL_MODE: 'fixture',
+    AXC_DATA: join(temp, 'data'),
+    AXC_DB: join(temp, 'data', 'workbench.db'),
+    AXC_SEED: '1',
+    AXC_SECRET_KEY: '',
+  };
+  const startApi = () =>
+    start(
+      process.env.AXC_PYTHON || 'python3',
+      ['-m', 'uvicorn', 'server.app:app', '--host', '127.0.0.1', '--port', String(apiPort)],
+      apiEnv,
+    );
+  let apiProcess = startApi();
+  const restartApi = async () => {
+    if (apiProcess.exitCode === null) {
+      apiProcess.kill('SIGTERM');
+      await new Promise((resolve, reject) => {
+        apiProcess.once('exit', resolve);
+        apiProcess.once('error', reject);
+      });
+    }
+    apiProcess = startApi();
+    await ready(apiUrl + '/api/agents');
+  };
   const serverOptions = { host: '127.0.0.1', port: webPort, strictPort: true, proxy: { '/api': apiUrl } };
   if (mode === 'production') {
     await build({ logLevel: 'error' });
@@ -89,10 +104,17 @@ try {
       .getByRole('menuitem', { name: label, exact: true })
       .click();
   const dlg = () => page.getByRole('dialog').last();
+  const setTheme = async (theme) => {
+    const current = (await page.evaluate(() => document.body.getAttribute('theme-mode'))) ?? 'light';
+    if (current !== theme)
+      await page
+        .getByRole('button', { name: theme === 'dark' ? '深色' : '浅色', exact: true })
+        .evaluate((button) => button.click());
+  };
   const reviewEditor = async (name, maxWidth) => {
     const initialTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
     for (const theme of ['light', 'dark']) {
-      await page.evaluate((theme) => document.body.setAttribute('theme-mode', theme), theme);
+      await setTheme(theme);
       for (const width of [1360, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await page.mouse.move(1, 1);
@@ -117,10 +139,7 @@ try {
       }
     }
     await page.setViewportSize({ width: 1360, height: 900 });
-    await page.evaluate((theme) => {
-      if (theme === null) document.body.removeAttribute('theme-mode');
-      else document.body.setAttribute('theme-mode', theme);
-    }, initialTheme);
+    await setTheme(initialTheme);
   };
   await page.goto(webUrl);
 
@@ -225,6 +244,9 @@ try {
     .getByRole('switch', { name: /启用插件 .*反思|启用插件 reflexion/ })
     .first()
     .click();
+  await page.getByRole('switch', { name: '启用插件 内置工具', exact: true }).click();
+  await page.getByRole('switch', { name: '启用交互自检', exact: true }).click();
+  await page.getByLabel('询问准则', { exact: true }).fill('先自行核实来源，再决定是否需要询问。');
   await shot('agent-plugins');
   // Check every editor tab, including the long session settings that previously collapsed into columns.
   // 逐页检查编辑器，覆盖曾被网格挤成竖排的长会话设置。
@@ -232,7 +254,7 @@ try {
   await page.getByRole('switch', { name: '允许操作其他会话', exact: true }).click();
   const editorTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
   for (const theme of ['light', 'dark']) {
-    await page.evaluate((theme) => document.body.setAttribute('theme-mode', theme), theme);
+    await setTheme(theme);
     for (const width of [1920, 1360, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const tab of ['基础信息', '模型', '知识与技能', '运行参数', '插件']) {
@@ -293,10 +315,7 @@ try {
       }
     }
   }
-  await page.evaluate((theme) => {
-    if (theme === null) document.body.removeAttribute('theme-mode');
-    else document.body.setAttribute('theme-mode', theme);
-  }, editorTheme);
+  await setTheme(editorTheme);
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.getByRole('button', { name: '校验并预览 YAML' }).click();
   await page.getByRole('heading', { name: '校验通过' }).waitFor();
@@ -390,6 +409,110 @@ try {
   await nav('工具目录');
   await page.getByText('plugins.graph').waitFor();
   await shot('tools');
+
+  // ---- 工具调试：真实 Agent、参数、结果、审批、停止与重启后的持久化历史 ----
+  const waitCall = async (ident, predicate, timeout = 10000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const response = await page.request.get(`${apiUrl}/api/plugins/tool-calls/${ident}`);
+      assert.equal(response.ok(), true);
+      const row = await response.json();
+      if (predicate(row)) return row;
+      await page.waitForTimeout(25);
+    }
+    throw new Error(`工具调用状态超时：${ident}`);
+  };
+  await page.getByText('plugins.builtin_tools', { exact: true }).click();
+  const debugDrawer = page.locator('.axc-drawer').last();
+  await debugDrawer.locator('.axc-plugin-debug-grid [role="combobox"]').nth(0).click();
+  await page.getByRole('option', { name: /情报分析助手/ }).click();
+  await debugDrawer.locator('.axc-plugin-debug-grid [role="combobox"]').nth(1).click();
+  await page.getByRole('option', { name: /获取时间/ }).click();
+  await debugDrawer.getByRole('button', { name: '运行', exact: true }).click();
+  const debugResult = debugDrawer.locator('[aria-label="调用结果"]');
+  await debugResult.getByText('成功', { exact: true }).waitFor();
+  await debugDrawer
+    .locator('[aria-label="最近调用"]')
+    .getByRole('button', { name: '回填参数' })
+    .first()
+    .waitFor();
+  const calls = await page.request.get(`${apiUrl}/api/plugins/builtin_tools/tools/get_time/calls`);
+  assert.equal(calls.ok(), true);
+  const callRows = await calls.json();
+  assert.equal(callRows.length, 1);
+  assert.equal(callRows[0].status, 'succeeded');
+  await shot('tool-debug');
+  await page.keyboard.press('Escape');
+
+  const shellResponse = await page.request.post(`${apiUrl}/api/plugins/tool-calls`, {
+    data: {
+      plugin: 'builtin_tools',
+      tool: 'shell',
+      agentId: null,
+      arguments: { command: 'rm -rf ./missing; pwd > standalone.txt; sleep 30' },
+      config: { load: ['shell'] },
+    },
+  });
+  assert.equal(shellResponse.ok(), true);
+  const shellCall = await shellResponse.json();
+  await waitCall(shellCall.id, (row) => row.approval?.status === 'pending');
+  const approval = await page.request.post(`${apiUrl}/api/plugins/tool-calls/${shellCall.id}/reply`, {
+    data: { approved: true },
+  });
+  assert.equal(approval.ok(), true);
+  const standaloneFile = join(temp, 'data', 'workspaces', '_tools', 'standalone.txt');
+  const shellDeadline = Date.now() + 10000;
+  while (!existsSync(standaloneFile) && Date.now() < shellDeadline) await page.waitForTimeout(25);
+  assert.equal(existsSync(standaloneFile), true, 'standalone shell 写入 _tools 工作区');
+  assert.match(readFileSync(standaloneFile, 'utf8'), /workspaces\/_tools/);
+  const stoppedAt = Date.now();
+  const stopped = await page.request.post(`${apiUrl}/api/plugins/tool-calls/${shellCall.id}/stop`);
+  assert.equal(stopped.ok(), true);
+  const stoppedCall = await stopped.json();
+  assert.equal(stoppedCall.status, 'cancelled');
+  assert.ok(Date.now() - stoppedAt < 5000, '手动 shell 调用在 5 秒内停止');
+
+  await restartApi();
+  const persisted = await page.request.get(`${apiUrl}/api/plugins/builtin_tools/tools/get_time/calls`);
+  assert.equal(persisted.ok(), true);
+  assert.equal((await persisted.json())[0].id, callRows[0].id);
+  assert.equal((await page.request.get(`${apiUrl}/api/plugins/tool-calls/${shellCall.id}`)).ok(), true);
+  assert.equal(
+    (await (await page.request.get(`${apiUrl}/api/plugins/tool-calls/${shellCall.id}`)).json()).status,
+    'cancelled',
+  );
+  const databaseRows = JSON.parse(
+    execFileSync(
+      process.env.AXC_PYTHON || 'python3',
+      [
+        '-c',
+        'import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); ' +
+          'rows=[json.loads(db.execute("select value from records where bucket=? and key=?",' +
+          '("tool_call",ident)).fetchone()[0]) for ident in sys.argv[2:]]; print(json.dumps(rows))',
+        apiEnv.AXC_DB,
+        callRows[0].id,
+        shellCall.id,
+      ],
+      { encoding: 'utf8' },
+    ),
+  );
+  assert.deepEqual(
+    databaseRows.map((row) => row.status),
+    ['succeeded', 'cancelled'],
+  );
+  await page.reload();
+  await nav('工具目录');
+  await page.getByText('plugins.builtin_tools', { exact: true }).click();
+  const restoredDrawer = page.locator('.axc-drawer').last();
+  await restoredDrawer.locator('.axc-plugin-debug-grid [role="combobox"]').nth(1).click();
+  await page.getByRole('option', { name: /获取时间/ }).click();
+  await restoredDrawer
+    .locator('[aria-label="最近调用"]')
+    .getByRole('button', { name: '回填参数' })
+    .first()
+    .waitFor();
+  await shot('tool-debug-restarted');
+  await page.keyboard.press('Escape');
 
   // ---- 对话：新会话、附件、发送、分叉树 ----
   await nav('对话');
@@ -727,7 +850,7 @@ try {
   await shot('chat-touch-actions');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    'Browser: root layout/theme at 1920/1360/768/390/320, centered simulation dialogs, providers(masked key)/agents(cascade, plugins, validate)/skills/knowledge upload/graph/tools, chat attachment + nested forks, dark theme, simulation interview/report, eval run, 720/390 drawer passed',
+    'Browser: root layout/theme at 1920/1360/768/390/320, centered simulation dialogs, providers(masked key)/agents(cascade, plugins, validate)/skills/knowledge upload/graph/tools, chat attachment + nested forks, dark theme, simulation interview/report, eval run, tool approval/stop/restart persistence, 720/390 drawer passed',
   );
 } catch (error) {
   await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
@@ -741,7 +864,20 @@ try {
   await closeServer?.();
   for (const p of processes) p.kill('SIGTERM');
   await Promise.all(
-    processes.map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r)))),
+    processes.map(
+      (p) =>
+        new Promise((resolve) => {
+          if (p.exitCode !== null || p.signalCode !== null) return resolve();
+          const timer = setTimeout(() => {
+            p.kill('SIGKILL');
+            resolve();
+          }, 5000);
+          p.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        }),
+    ),
   );
   writeFileSync(join(out, 'data-directory.txt'), temp + '\n');
 }

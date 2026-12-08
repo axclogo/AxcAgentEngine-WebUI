@@ -21,8 +21,10 @@ import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
+import type { SkillClient } from '../client';
 import { skillInputSchema, type Skill, type SkillInput } from './schema';
-import { Page, PageBody, PageHeader, LoadState, useAction, keys, formatTime, matches } from './page';
+import { Page, PageBody, PageHeader, LoadState, useAction, formatTime, matches } from './page';
+import { keys } from '../query-keys';
 import { Markdown } from '../markdown';
 import { errorText } from '../state';
 import './skills.css';
@@ -39,7 +41,7 @@ const toInput = ({ id: _i, createdAt: _c, updatedAt: _u, ...rest }: Skill): Skil
 
 /** Mutation that refreshes skill data and reports through UIKit toasts. / 刷新技能数据并以 UIKit 提示反馈。 */
 export function SkillManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<SkillClient>();
   const q = useQuery({ queryKey: keys.skills, queryFn: ({ signal }) => client.skills.list(signal) });
   const [keyword, setKeyword] = React.useState('');
   const [editor, setEditor] = React.useState<{ open: boolean; skill: Skill | null; key: number }>({
@@ -208,7 +210,7 @@ function SkillEditor({
   onClose: () => void;
   formKey: number;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<SkillClient>();
   const initial = skill ? toInput(skill) : blank;
   const formApi = React.useRef<FormApi<SkillInput>>();
   const [instructions, setInstructions] = React.useState(initial.instructions);

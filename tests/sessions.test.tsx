@@ -1,7 +1,8 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
-import { AgentEditor, Workbench, type Prompt, type Grant } from '../src/index';
-import { applyEvent } from '../src/core';
+import { AgentEditor } from '../src/studio/agents';
+import { Workbench } from '../src/workbench';
+import { applyEvent, type Prompt, type Grant } from '../src/core';
 import { blankAgent } from '../src/studio/agents';
 import { fixtureHost, snapshot, message, studio } from './fixtures';
 import { installGeometry, type Geometry } from './geometry';
@@ -35,6 +36,7 @@ async function openA(host: ReturnType<typeof fixtureHost>['host']) {
 const field = (key: string, type: 'integer' | 'boolean', value: unknown) => ({
   key,
   label: key,
+  labelEn: key,
   type,
   description: '',
   default: value,
@@ -48,10 +50,14 @@ const field = (key: string, type: 'integer' | 'boolean', value: unknown) => ({
 const sessionsPlugin = {
   name: 'sessions',
   displayName: '会话操作',
+  displayNameEn: 'Session operations',
   description: '',
+  descriptionEn: '',
   version: '1',
-  kind: 'plugin',
-  managed: true,
+  category: 'capability',
+  requiredServices: [],
+  requiredResources: ['sessions.service'],
+  optionalResources: [],
   fields: [
     field('max_active', 'integer', 16),
     field('max_depth', 'integer', 3),
@@ -63,8 +69,15 @@ const sessionsPlugin = {
     {
       name: 'session_send',
       displayName: '发消息给会话',
+      displayNameEn: 'Send session message',
+      description: '',
       capability: 'session_operate',
       riskLevel: 'moderate',
+      producesFileChanges: false,
+      parameters: { type: 'object', properties: {} },
+      invocation: 'agent',
+      availability: null,
+      loadable: false,
     },
   ],
   capabilities: [

@@ -3,6 +3,7 @@
 
 Record fields: id (= runId), agentId, conversationId, task, success, error, toolCalls [{name, success, error}],
 inputTokens, outputTokens, durationMs, model (ModelRef of the main model, '' when unset), createdAt.
+Manual tool calls use the separate ToolCallLog bucket and never enter this analytics source.
 """
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
@@ -28,11 +29,23 @@ class RunLog:
                 'runs': len(rows)}
 
 
+class ToolCallLog:
+    """Persisted manual calls, deliberately separate from conversation runs and analytics."""
+
+    def __init__(self, db):
+        self.items = Collection(db, 'tool_call', '工具调用')
+
+    def list(self, plugin: str, tool: str, limit: int = 20) -> list[dict]:
+        rows = [row for row in self.items.all() if row['plugin'] == plugin and row['tool'] == tool]
+        return sorted(rows, key=lambda row: (row['createdAt'], row['id']), reverse=True)[:limit]
+
+
 class ToolFailures:
     """Engine ``AuditSink`` collecting failed and rejected tool calls by (session id, tool call id).
     ``tool_result`` events carry no success flag (core/react_loop.py builds them from display content only), while
     the orchestrator audits every failure before that event is emitted; the run loop pops the entry per result.
-    tool_result 事件不带成败标记，失败与拒绝由审计事件提供，运行循环按结果逐条取出。"""
+    Human-initiated manual calls audit with actor=human and are excluded from model-run analytics.
+    tool_result 事件不带成败标记，失败与拒绝由审计事件提供，运行循环按结果逐条取出；人工手动调用不计入模型运行分析。"""
 
     FAILED = frozenset({AuditEventType.TOOL_CALL_FAILED, AuditEventType.TOOL_CALL_REJECTED})
 
@@ -40,7 +53,8 @@ class ToolFailures:
         self.errors: dict[tuple[str, str], str] = {}
 
     async def record(self, event) -> None:
-        if event.type in self.FAILED:
+        # Engine manual calls set actor=human; only model-run failures belong in analytics.
+        if event.actor != 'human' and event.type in self.FAILED:
             self.errors[(event.session_id, event.tool_call_id)] = str(event.error.get('message') or event.type)
 
     def pop(self, session_id: str, tool_call_id: str) -> str | None:

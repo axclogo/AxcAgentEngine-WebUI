@@ -36,21 +36,13 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
+import type { AgentManagerClient } from '../client';
 import { agentInputSchema, type Agent, type AgentInput, type PluginInfo, type Validation } from './schema';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  matches,
-  formatTokens,
-} from './page';
-import { modelGroups, modelLabel, useNavigate, useProviders, type ModelSlot } from './nav';
+import { Page, PageBody, PageHeader, LoadState, useAction, formatTime, matches, formatTokens } from './page';
+import { keys } from '../query-keys';
+import { modelGroups, modelLabel, useNavigate, type ModelSlot } from './nav';
 import { PluginConfigForm } from './plugin-form';
-import { useMcpServers } from './mcp';
+import { useAgents, useMcpServers, usePlugins, useProviders } from './queries';
 import { EditorModal, FieldRow, validate } from './form';
 import { Combobox, MultiCombobox } from '../select';
 import { errorText } from '../state';
@@ -80,14 +72,17 @@ export const blankAgent: AgentInput = {
   capabilityGrants: {},
 };
 export const agentToInput = (a: Agent): AgentInput => {
-  const { id: _id, modelStatus: _m, usage: _usage, createdAt: _c, updatedAt: _u, ...rest } = a;
+  const {
+    id: _id,
+    enabledPlugins: _enabledPlugins,
+    modelStatus: _m,
+    usage: _usage,
+    createdAt: _c,
+    updatedAt: _u,
+    ...rest
+  } = a;
   return rest;
 };
-
-export function useAgents() {
-  const { client } = useStudio();
-  return useQuery({ queryKey: keys.agents, queryFn: ({ signal }) => client.agents.list(signal) });
-}
 
 /** Download through a temporary link so the browser keeps the server file name. / 临时链接下载，保留服务端文件名。 */
 function download(href: string) {
@@ -101,7 +96,7 @@ function download(href: string) {
 
 export function AgentManager() {
   const strategyName = useStrategyName();
-  const { client } = useStudio();
+  const { client } = useStudio<AgentManagerClient>();
   const navigate = useNavigate();
   const q = useAgents();
   const providers = useProviders();
@@ -359,7 +354,7 @@ export function AgentEditor({
   initial: AgentInput;
   onDone: (saved?: Agent) => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<AgentManagerClient>();
   const strategies = useStrategies();
   const [value, setValue] = React.useState<AgentInput>(initial);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
@@ -386,11 +381,23 @@ export function AgentEditor({
   /** Validate with the zod contract and jump to the tab holding the first error. / 校验并跳到首个错误所在页。 */
   const checked = (run: (v: AgentInput) => unknown) => () => {
     const r = validate(agentInputSchema, value);
+    const selfCheck = value.plugins.human_in_the_loop?.config.self_check as
+      | { enabled?: unknown; guideline?: unknown }
+      | undefined;
+    if (
+      selfCheck?.enabled === true &&
+      (typeof selfCheck.guideline !== 'string' || !selfCheck.guideline.trim())
+    ) {
+      r.errors['plugins.human_in_the_loop.config.self_check.guideline'] =
+        '开启人工交互自检时，询问准则不能为空';
+      delete r.data;
+    }
     setErrors(r.errors);
     if (r.data) return void run(r.data);
     const paths = Object.keys(r.errors);
     if (paths.includes('name')) setTab('basic');
     else if (paths.some((p) => p.startsWith('runtime'))) setTab('runtime');
+    else if (paths.some((p) => p.startsWith('plugins'))) setTab('plugins');
   };
   const set = <K extends keyof AgentInput>(key: K, v: AgentInput[K]) => setValue((p) => ({ ...p, [key]: v }));
   const part: FormPart = { value, setValue, errors };
@@ -516,7 +523,12 @@ export function AgentEditor({
             <RuntimeFields {...part} />
           </TabPane>
           <TabPane itemKey="plugins" tab="插件">
-            <PluginFields {...part} confirm={confirm} setConfirm={setConfirm} />
+            <PluginFields
+              {...part}
+              enabledPlugins={agent?.enabledPlugins ?? []}
+              confirm={confirm}
+              setConfirm={setConfirm}
+            />
           </TabPane>
         </Tabs>
       </Form>
@@ -592,7 +604,7 @@ function ModelFields({ value, setValue }: FormPart) {
 }
 
 function ResourceFields({ value, setValue }: FormPart) {
-  const { client } = useStudio();
+  const { client } = useStudio<AgentManagerClient>();
   const skills = useQuery({ queryKey: keys.skills, queryFn: ({ signal }) => client.skills.list(signal) });
   const kbs = useQuery({ queryKey: keys.knowledge, queryFn: ({ signal }) => client.knowledge.list(signal) });
   const graphs = useQuery({ queryKey: keys.graphs, queryFn: ({ signal }) => client.graphs.list(signal) });
@@ -910,33 +922,11 @@ function SessionOperationsFields({ value: form, setValue }: FormPart) {
 
 /** Engine execution strategies (ReAct, POR, CodeAct, …) as declared by the plugin catalog. / 引擎声明的执行策略。 */
 function useStrategies() {
-  return (usePlugins().data ?? []).filter((p) => p.kind === 'strategy');
+  return (usePlugins().data ?? []).filter((p) => p.category === 'strategy');
 }
 function useStrategyName() {
   const strategies = useStrategies();
   return (name: string) => strategies.find((s) => s.name === name)?.displayName ?? name;
-}
-export function usePlugins() {
-  const { client } = useStudio();
-  return useQuery({
-    queryKey: keys.plugins,
-    queryFn: ({ signal }) => client.plugins(signal),
-    staleTime: Infinity,
-  });
-}
-/** Managed plugins are enabled by bindings or runtime switches, not by their own setting. / 托管插件的启用来源。 */
-function enabledPlugins(v: AgentInput, catalog: PluginInfo[]) {
-  const managed: Record<string, boolean> = {
-    skill: v.bindings.skills.length > 0,
-    knowledge: v.bindings.knowledge.length > 0,
-    graph: !!v.bindings.graph,
-    mcp: v.bindings.mcp.length > 0,
-    human_in_the_loop: true,
-    sessions: v.runtime.sessionOperations,
-  };
-  return new Set(
-    catalog.filter((p) => (p.managed ? managed[p.name] : !!v.plugins[p.name]?.enabled)).map((p) => p.name),
-  );
 }
 const riskText = { moderate: '中风险', dangerous: '高风险' } as const;
 /**
@@ -985,22 +975,83 @@ function CapabilityChecks({ plugin, value, setValue }: { plugin: PluginInfo } & 
     </ul>
   );
 }
+function HumanInteractionFields({ value, setValue, errors }: FormPart) {
+  const current = value.plugins.human_in_the_loop?.config.self_check;
+  const selfCheck =
+    current && typeof current === 'object' && !Array.isArray(current)
+      ? (current as Record<string, unknown>)
+      : {};
+  const enabled = selfCheck.enabled === true;
+  const guideline = typeof selfCheck.guideline === 'string' ? selfCheck.guideline : '';
+  const update = (patch: Record<string, unknown>) =>
+    setValue((p) => ({
+      ...p,
+      plugins: {
+        ...p.plugins,
+        human_in_the_loop: {
+          enabled: true,
+          config: {
+            ...p.plugins.human_in_the_loop?.config,
+            self_check: { ...selfCheck, ...patch },
+          },
+        },
+      },
+    }));
+  return (
+    <section aria-label="人工交互" className="axc-agents-box">
+      <Typography.Text strong>人工交互</Typography.Text>
+      <Typography.Paragraph type="tertiary" size="small">
+        开启后，Agent 发起的提问和人工审批先按本 Agent 的询问准则自检。人工手动调用不参与自检。
+      </Typography.Paragraph>
+      <FieldRow label="启用交互自检" htmlFor="a-self-check">
+        <Switch id="a-self-check" checked={enabled} onChange={(on) => update({ enabled: on })} />
+      </FieldRow>
+      <FieldRow
+        label="询问准则"
+        htmlFor="a-self-check-guideline"
+        required={enabled}
+        error={errors['plugins.human_in_the_loop.config.self_check.guideline']}
+        hint="填写本 Agent 的完整准则；开启自检时不能为空。"
+      >
+        <TextArea
+          id="a-self-check-guideline"
+          rows={4}
+          value={guideline}
+          placeholder="例如：先自行查清可验证的事实，再决定是否需要询问。"
+          validateStatus={
+            errors['plugins.human_in_the_loop.config.self_check.guideline'] ? 'error' : 'default'
+          }
+          onChange={(v) => update({ guideline: v })}
+        />
+      </FieldRow>
+    </section>
+  );
+}
+
 type PluginConfirmation = { text: string; names: string[]; on: boolean };
 function PluginFields({
+  enabledPlugins,
   confirm,
   setConfirm,
   ...part
 }: FormPart & {
+  enabledPlugins: string[];
   confirm: PluginConfirmation | null;
   setConfirm: (value: PluginConfirmation | null) => void;
 }) {
   const { value, setValue } = part;
   const plugins = usePlugins();
   const catalog = plugins.data ?? [];
-  const enabled = enabledPlugins(value, catalog);
+  const list = catalog.filter(
+    (p) => p.category === 'capability' && p.name !== 'human_in_the_loop' && p.name !== 'sessions',
+  );
+  const editableNames = new Set(list.map((plugin) => plugin.name));
+  const enabled = new Set([
+    ...enabledPlugins.filter((name) => !editableNames.has(name)),
+    ...list.filter((plugin) => value.plugins[plugin.name]?.enabled).map((plugin) => plugin.name),
+  ]);
   const byName = new Map(catalog.map((p) => [p.name, p]));
   const label = (name: string) => byName.get(name)?.displayName ?? name;
-  const list = catalog.filter((p) => p.kind === 'plugin' && !p.managed);
 
   // A plugin turning on pre-checks its moderate capabilities; dangerous ones stay off until the user grants them.
   // 插件开启时预先勾选中风险能力；高风险能力保持关闭，由用户授予。
@@ -1050,19 +1101,19 @@ function PluginFields({
     }
     setEnabled([p.name], on);
   };
-  const managedRisky = catalog.filter(
-    (p) => p.managed && enabled.has(p.name) && p.capabilities.some((c) => c.riskLevel !== 'safe'),
+  const hostBoundRisky = catalog.filter(
+    (p) => !list.includes(p) && enabled.has(p.name) && p.capabilities.some((c) => c.riskLevel !== 'safe'),
   );
   if (plugins.isLoading) return <Typography.Text type="tertiary">正在读取插件目录…</Typography.Text>;
   return (
     <div className="axc-agents-plugins">
+      <HumanInteractionFields {...part} />
       <Typography.Paragraph type="tertiary">
-        技能、知识库、图谱、MCP
-        插件由「知识与技能」中的绑定自动启用，会话操作由「运行参数」启用。其余插件按需开启，未填写的配置使用引擎默认值。低风险能力随插件开启授予，中高风险能力需要在下面打开。
+        资源插件由「知识与技能」中的绑定启用，会话操作由「运行参数」启用，人工审批始终开启。实际启用插件以宿主渲染结果为准；其余能力插件按需开启。低风险能力随插件开启授予，中高风险能力需要在下面打开。
       </Typography.Paragraph>
-      {managedRisky.length > 0 && (
-        <section aria-label="托管插件的能力授权" className="axc-agents-box">
-          {managedRisky.map((p) => (
+      {hostBoundRisky.length > 0 && (
+        <section aria-label="宿主接线插件的能力授权" className="axc-agents-box">
+          {hostBoundRisky.map((p) => (
             <div key={p.name} className="axc-agents-stack-tight">
               <Typography.Text strong>{p.displayName}</Typography.Text>
               <CapabilityChecks plugin={p} {...part} />

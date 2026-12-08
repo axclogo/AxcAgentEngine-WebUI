@@ -7,8 +7,8 @@ import json
 import logging
 from pathlib import Path
 import time
-from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, RunOptions,
-                                   WorkspaceCommandExecutor, create_host,
+from axc_agent_engine.host import (HostServices, LLMMessage, NotFoundError, PolicyDecision, RunOptions,
+                                   ToolCallOptions, WorkspaceCommandExecutor, create_host,
                                    task_runtime_plugin)
 from axc_agent_engine.sidecar.multi_agent import MultiAgentSession, SessionMode, SessionConfig
 from axc_agent_engine.sidecar.simulation import SIMULATION_MODE_ADAPTERS, AgentPolicyAdapter, AgentProfile
@@ -16,17 +16,17 @@ from ..crypto import SecretBox
 from ..artifacts import PersistentArtifactStore
 from ..db import Checkpoints, Database, KVStore, Messages
 from ..models import LocalScope, configured_model, openai_client
-from .agents import AgentService, build_registry, plugin_catalog
+from .agents import AgentService, agent_tool_declaration, build_registry, plugin_catalog
 from .analytics import AnalyticsService
 from .common import NotFound, now, safe_filename, suffix, uid
 from .evals import EvalService
 from .graphs import GraphServiceHost
-from .interaction import PromptChannel, expire_pending
+from .interaction import PromptChannel, ToolCallPromptStore, expire_pending
 from .knowledge import KnowledgeService
 from .mcp import McpService
 from .memories import MemoryService
 from .providers import ProviderService
-from .runs import RunLog, ToolFailures
+from .runs import RunLog, ToolCallLog, ToolFailures
 from .sessions import SessionsService, new_conversation_fields
 from .turns import Turn
 from .seed import seed as seed_demo
@@ -61,6 +61,20 @@ def scoped(scope):
 # scope (tenant_id, user_id, agent_name) and forks require. / 工作台是单个本机用户：每次运行声明该租户与用户。
 LOCAL_IDENTITY = {'tenant_id': 'local', 'user_id': 'local'}
 
+
+class StandalonePolicy:
+    """Authorize local human standalone calls only for capabilities declared by the registry."""
+
+    def __init__(self, capabilities):
+        self.capabilities = frozenset(capabilities)
+
+    def evaluate(self, request):
+        if not request.capability or request.capability in self.capabilities:
+            return PolicyDecision(allowed=True)
+        return PolicyDecision(allowed=False, reason=f"Capability '{request.capability}' is not declared",
+                              code='policy.capability_not_allowed')
+
+
 class HostService:
     def __init__(self, data, model=None, *, db=None, seed=False):
         # Absolute: skill symlinks and agent.yaml paths must not depend on the working directory.
@@ -75,6 +89,7 @@ class HostService:
         self.artifacts = PersistentArtifactStore(self.db)
         self.host_tasks = HostTasks(self.data)
         self.host_tasks.host = self
+        self.tool_engine = None
         self.engine = self.create_engine()
         # Shared model override (tests / fixture mode); None resolves each agent's providers.
         # 共享模型覆盖（测试或 fixture 模式）；None 表示按 Agent 解析提供商。
@@ -86,6 +101,7 @@ class HostService:
         self.graphs = GraphServiceHost(self.db)
         self.mcp = McpService(self.db, secrets)
         self.runs = RunLog(self.db)
+        self.tool_calls = ToolCallLog(self.db)
         self.sessions = SessionsService(self)
         self.agents_svc = AgentService(self.db, self.data, self.registry, self.providers, self.skills,
                                        self.knowledge, self.graphs, self.mcp, self.runs)
@@ -95,6 +111,9 @@ class HostService:
         self.analytics = AnalyticsService(self.runs, self.providers)
         self.memories = MemoryService(self.kv)
         self.tasks = {}
+        self.tool_tasks: dict[str, asyncio.Task] = {}
+        self.tool_channels: dict[str, PromptChannel] = {}
+        self.stopping_tool_calls: set[str] = set()
         self.running: set[asyncio.Task] = set()
         self.stopping: set[asyncio.Task] = set()  # Consumers already cleaning after cancel_run. / 已取消、正在清理的消费者。
         self.replies: dict[str, _Reply] = {}  # Each conversation's current reply. / 各会话当前运行的回复。
@@ -108,10 +127,11 @@ class HostService:
         self.restart_state()
         self.seed_requested = seed
 
-    def create_engine(self):
+    def create_engine(self, policy_evaluator=None):
         workspaces = self.data / 'workspaces'
         workspaces.mkdir(parents=True, exist_ok=True)
-        self.video = VideoProjects(self.db, self.data)
+        if not hasattr(self, 'video'):
+            self.video = VideoProjects(self.db, self.data)
         return create_host(
             plugin_registry=self.registry,
             runtime_plugins=(task_runtime_plugin(self.host_tasks.resources), *self.video.runtime_plugins()),
@@ -119,7 +139,17 @@ class HostService:
             # 命令只在 {data}/workspaces 内执行，每个 Agent 的工作目录是其子目录；不是系统级沙箱。
             services=HostServices(checkpoint_store=self.checkpoints, message_store=Messages(self.db), kv_store=self.kv,
                                   audit_sink=self.tool_failures, artifact_store=self.artifacts,
+                                  policy_evaluator=policy_evaluator,
                                   command_executor=WorkspaceCommandExecutor(str(workspaces))))
+
+    def _tool_host(self):
+        """Isolated standalone host whose local human calls still use the normal policy pipeline."""
+        if self.tool_engine is None:
+            capabilities = {capability.name
+                            for name in self.registry.list_plugin_ids()
+                            for capability in self.registry.get_plugin_declaration(name).capabilities}
+            self.tool_engine = self.create_engine(StandalonePolicy(capabilities))
+        return self.tool_engine
 
     # ---------- agents ----------
     def agent_row(self, agent_id):
@@ -140,9 +170,13 @@ class HostService:
             m = row['snapshot']['meta'] if row else {}
             if m.get('agentId') == agent_id or agent_id in (m.get('definition') or {}).get('agents', []):
                 return True
+        for ident, task in self.tool_tasks.items():
+            row = self.tool_calls.items.find(ident) if not task.done() else None
+            if row and row['agentId'] == agent_id:
+                return True
         return any(not t.done() for t in self.evals.tasks.values())
 
-    async def agent(self, agent_id):
+    async def agent(self, agent_id, manual=False):
         """Engine agent for an agent id, rebuilt when its definition changed. / 获取（必要时重建）引擎 Agent。"""
         self.agent_row(agent_id)
         await self.host_tasks.initialize()
@@ -150,7 +184,7 @@ class HostService:
             if self.closing:
                 raise RuntimeError('宿主正在关闭')
             busy = self.busy(agent_id) or await self.host_tasks.agent_busy(agent_id)
-            return await self.agents_svc.instance(self.engine, agent_id, self.model, busy)
+            return await self.agents_svc.instance(self.engine, agent_id, self.model, busy, manual=manual)
 
     async def unload_agent(self, agent_id):
         async with self.agent_lock:
@@ -165,7 +199,187 @@ class HostService:
             await self.unload_agent(agent_id)
 
     def plugins(self):
-        return plugin_catalog(self.registry)
+        return plugin_catalog(self.registry, {})
+
+    async def agent_tools(self, agent_id):
+        """Complete declarations for the tools actually available on one Agent instance."""
+        if not self.agent_row(agent_id)['enabled']:
+            raise ValueError(f'Agent 已停用：{self.display(agent_id)}')
+        agent = await self.agent(agent_id, manual=True)
+        return [agent_tool_declaration(tool) for tool in agent.tools.list_tools()]
+
+    # ---------- manual tool calls ----------
+    def start_tool_call(self, body: dict) -> dict:
+        """Start one human-initiated call through the engine's normal tool pipeline."""
+        plugin, tool = body['plugin'], body['tool']
+        if plugin not in self.registry.list_plugin_ids():
+            raise ValueError(f'未知插件：{plugin}')
+        agent_id, config = body.get('agentId'), deepcopy(body.get('config', {}))
+        workspace = None
+        if agent_id is not None:
+            row = self.agent_row(agent_id)
+            if not row['enabled']:
+                raise ValueError(f'Agent 已停用：{self.display(agent_id)}')
+            enabled = self.agents_svc.render(row, row['id'], self.agents_svc.runtime_dir / 'skills' / row['id'])['plugins']
+            if plugin not in enabled:
+                raise ValueError(f'Agent 未启用插件：{plugin}')
+            declared = self.registry.get_plugin_declaration(plugin, config={})
+            if not declared.dynamic_tools and all(item.name != tool for item in declared.tools):
+                raise ValueError(f'插件 {plugin} 没有声明工具：{tool}')
+        else:
+            declared = self.registry.get_plugin_declaration(plugin, config=config)
+            declaration = next((item for item in declared.tools if item.name == tool), None)
+            if declaration is None:
+                raise ValueError(f'插件 {plugin} 没有声明工具：{tool}')
+            if declaration.invocation != 'standalone':
+                raise ValueError(f'工具 {tool} 必须指定 Agent')
+            workspace = self.data / 'workspaces' / '_tools'
+            workspace.mkdir(parents=True, exist_ok=True)
+        ident = uid()
+        stamp = now()
+        record = dict(id=ident, plugin=plugin, tool=tool, agentId=agent_id,
+                      arguments=deepcopy(body.get('arguments', {})), config=config,
+                      workspace=str(workspace) if workspace else None, initiator='human', status='running',
+                      approval=None, result=None, createdAt=stamp, startedAt=stamp, completedAt=None, durationMs=0)
+        self.tool_calls.items.put(record)
+        task = asyncio.create_task(self._run_tool_call(record))
+        self.tool_tasks[ident] = task
+        self.running.add(task)
+        task.add_done_callback(self._tool_finished)
+        return self.tool_calls.items.get(ident)
+
+    async def _run_tool_call(self, record: dict) -> None:
+        ident = record['id']
+        started = time.monotonic()
+        channel = PromptChannel(self, None, ident, prompts=ToolCallPromptStore(self, ident))
+        self.tool_channels[ident] = channel
+        status = 'failed'
+        result = None
+        try:
+            options = ToolCallOptions(
+                run_id=ident, initiator='human', interaction_channel=channel.engine,
+                metadata={**LOCAL_IDENTITY, 'session_id': ident, 'session_title': f'工具调用 {record["tool"]}',
+                          'turn_origin': 'manual_tool_call', 'session_provenance': {'depth': 0, 'chain': []}})
+            if record['agentId'] is not None:
+                agent = await self.agent(record['agentId'], manual=True)
+                outcome = await agent.call_tool(record['tool'], deepcopy(record['arguments']), options=options)
+            else:
+                outcome = await self._tool_host().call_tool(
+                    record['plugin'], record['tool'], deepcopy(record['arguments']), config=deepcopy(record['config']),
+                    workspace=record['workspace'], options=options)
+            raw = outcome.to_dict()
+            result = {'runId': raw['run_id'], 'toolCallId': raw['tool_call_id'], 'toolName': raw['tool_name'],
+                      'arguments': raw['arguments'], 'success': raw['success'], 'content': raw['content'],
+                      'error': raw['error'], 'durationMs': raw['duration_ms'], 'artifacts': raw['artifacts']}
+            if outcome.success:
+                status = 'succeeded'
+            elif self.closing:
+                status = 'interrupted'
+            elif ident in self.stopping_tool_calls:
+                status = 'cancelled'
+            elif raw['error'] is not None and raw['error']['code'] == 'tool.call_cancelled':
+                status = 'cancelled'
+            else:
+                status = 'failed'
+        except asyncio.CancelledError:
+            status = 'interrupted' if self.closing else 'cancelled'
+            result = {'runId': ident, 'toolCallId': '', 'toolName': record['tool'],
+                      'arguments': deepcopy(record['arguments']), 'success': False, 'content': None,
+                      'error': {'code': 'tool.interrupted' if self.closing else 'tool.cancelled',
+                                'reason': '宿主关闭，工具调用已中断' if self.closing else '工具调用已停止'},
+                      'durationMs': int((time.monotonic() - started) * 1000), 'artifacts': []}
+            raise
+        except Exception as exc:
+            code = getattr(exc, 'code', None)
+            result = {'runId': ident, 'toolCallId': '', 'toolName': record['tool'],
+                      'arguments': deepcopy(record['arguments']), 'success': False, 'content': None,
+                      'error': {'code': code if isinstance(code, str) and code else 'tool.call_failed',
+                                'reason': str(exc)},
+                      'durationMs': int((time.monotonic() - started) * 1000), 'artifacts': []}
+            status = ('cancelled' if ident in self.stopping_tool_calls else
+                      'interrupted' if self.closing else 'failed')
+        finally:
+            try:
+                await channel.close()
+            finally:
+                self.tool_channels.pop(ident, None)
+                current = self.tool_calls.items.get(ident)
+                self.tool_calls.items.put({**current, 'status': status, 'result': result, 'completedAt': now(),
+                                     'durationMs': int((time.monotonic() - started) * 1000)})
+
+    def _tool_finished(self, task: asyncio.Task) -> None:
+        self.running.discard(task)
+        self.stopping.discard(task)
+        ident = next((key for key, current in self.tool_tasks.items() if current is task), None)
+        if ident is not None:
+            self.tool_tasks.pop(ident, None)
+        was_stopping = ident in self.stopping_tool_calls
+        if ident is not None:
+            self.stopping_tool_calls.discard(ident)
+            row = self.tool_calls.items.get(ident)
+            if row and row['status'] == 'running':
+                self.tool_calls.items.put({**row, 'status': 'cancelled' if was_stopping else 'interrupted',
+                                     'completedAt': now(), 'result': {
+                                         'runId': ident, 'toolCallId': '', 'toolName': row['tool'],
+                                         'arguments': deepcopy(row['arguments']), 'success': False, 'content': None,
+                                         'error': {'code': 'tool.cancelled' if was_stopping else 'tool.interrupted',
+                                                   'reason': '工具调用已停止' if was_stopping else '工具调用已中断'},
+                                         'durationMs': 0, 'artifacts': []}})
+        if not task.cancelled() and task.exception() is not None:
+            logger.error('manual tool call task failed', exc_info=task.exception())
+
+    def get_tool_call(self, ident: str) -> dict:
+        return self.tool_calls.items.get(ident)
+
+    def list_tool_calls(self, plugin: str, tool: str) -> list[dict]:
+        return self.tool_calls.list(plugin, tool)
+
+    async def reply_tool_call(self, ident: str, body: dict) -> dict:
+        approved, answer = body.get('approved'), body.get('answer')
+        if (approved is None) == (answer is None):
+            raise ValueError('审批回复需要 approved，提问回复需要 answer，且只能提供一种')
+        row = self.get_tool_call(ident)
+        channel = self.tool_channels.get(ident)
+        prompt = row.get('approval')
+        if row['status'] != 'running' or channel is None or not prompt or prompt['status'] != 'pending':
+            raise ValueError('该工具调用没有待回复的审批或提问')
+        await channel.respond(prompt, approved, answer)
+        return self.get_tool_call(ident)
+
+    async def stop_tool_call(self, ident: str) -> dict:
+        row = self.get_tool_call(ident)
+        if row['status'] != 'running':
+            return row
+        task = self.tool_tasks.get(ident)
+        if task is None or task.done():
+            raise ValueError('工具调用没有可停止的任务')
+        self.stopping.add(task)
+        self.stopping_tool_calls.add(ident)
+        try:
+            try:
+                engine = self.engine if row['agentId'] is not None else self._tool_host()
+                engine.cancel_run(ident, reason='user_stop')
+            except NotFoundError:
+                task.cancel()
+
+            async def wait_for_task(seconds):
+                outcome, = await asyncio.wait_for(
+                    asyncio.gather(asyncio.shield(task), return_exceptions=True), timeout=seconds)
+                return outcome
+            try:
+                outcome = await wait_for_task(5)
+            except TimeoutError:
+                task.cancel()
+                try:
+                    outcome = await wait_for_task(1)
+                except TimeoutError as exc:
+                    raise RuntimeError('工具调用未能在 5 秒内停止') from exc
+            if isinstance(outcome, BaseException) and not isinstance(outcome, asyncio.CancelledError):
+                raise outcome
+            return self.get_tool_call(ident)
+        finally:
+            self.stopping.discard(task)
+            self.stopping_tool_calls.discard(ident)
 
     # ---------- resources ----------
     def key(self, kind, ident):
@@ -1116,6 +1330,16 @@ class HostService:
         for row in self.evals.items.all():
             if row['status'] == 'running':
                 self.evals.items.put({**row, 'status': 'failed', 'error': '宿主重启，评估已中断'})
+        for row in self.tool_calls.items.all():
+            if row['status'] == 'running':
+                approval = row.get('approval')
+                if approval and approval['status'] == 'pending':
+                    row = {**row, 'approval': {**approval, 'status': 'expired'}}
+                self.tool_calls.items.put({**row, 'status': 'interrupted', 'completedAt': now(), 'result': {
+                    'runId': row['id'], 'toolCallId': '', 'toolName': row['tool'],
+                    'arguments': deepcopy(row['arguments']), 'success': False, 'content': None,
+                    'error': {'code': 'tool.interrupted', 'reason': '宿主重启，工具调用已中断'},
+                    'durationMs': 0, 'artifacts': []}})
 
     async def recover(self):
         """Initialize demo resources and replay settled notices. / 初始化演示资源并补发已完成通知。"""
@@ -1162,6 +1386,7 @@ class HostService:
         while tasks := [t for t in [*self.running, *self.evals.tasks.values()] if not t.done()]:
             for task in tasks:
                 if task not in self.stopping and not task.cancelling():
+                    self.stopping.add(task)
                     task.cancel()
             results = await asyncio.gather(*tasks, return_exceptions=True)
             errors.extend(e for e in results if isinstance(e, BaseException)
@@ -1169,6 +1394,8 @@ class HostService:
         # Do not release borrowed resources if engine shutdown fails. / 引擎未停止时不得释放其借用资源。
         async with self.agent_lock:
             await self.engine.close()
+            if self.tool_engine is not None:
+                await self.tool_engine.close()
             await self.agents_svc.close_validation_hosts()
         try:
             await self.agents_svc.close_clients(list(self.agents_svc.owned_clients))

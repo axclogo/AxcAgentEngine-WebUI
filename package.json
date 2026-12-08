@@ -10,11 +10,8 @@
     "README.md",
     "CHANGELOG.md",
     "docs/*.md",
-    "examples/*.tsx",
-    "server/**/*.py",
-    "server/requirements.txt",
-    "server/.env.example",
-    "scripts/migrate_knowledge.py"
+    "docs/screenshots/*.png",
+    "examples/*.tsx"
   ],
   "exports": {
     ".": {
@@ -24,6 +21,78 @@
     "./core": {
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    },
+    "./provider": {
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./workbench": {
+      "types": "./dist/workbench.d.ts",
+      "import": "./dist/workbench.js"
+    },
+    "./simulation": {
+      "types": "./dist/simulation.d.ts",
+      "import": "./dist/simulation.js"
+    },
+    "./agents": {
+      "types": "./dist/agents.d.ts",
+      "import": "./dist/agents.js"
+    },
+    "./providers": {
+      "types": "./dist/providers.d.ts",
+      "import": "./dist/providers.js"
+    },
+    "./skills": {
+      "types": "./dist/skills.d.ts",
+      "import": "./dist/skills.js"
+    },
+    "./knowledge": {
+      "types": "./dist/knowledge.d.ts",
+      "import": "./dist/knowledge.js"
+    },
+    "./graphs": {
+      "types": "./dist/graphs.d.ts",
+      "import": "./dist/graphs.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "import": "./dist/tools.js"
+    },
+    "./evals": {
+      "types": "./dist/evals.d.ts",
+      "import": "./dist/evals.js"
+    },
+    "./archive": {
+      "types": "./dist/archive.d.ts",
+      "import": "./dist/archive.js"
+    },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "import": "./dist/analytics.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
+    "./memory": {
+      "types": "./dist/memory.d.ts",
+      "import": "./dist/memory.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown.d.ts",
+      "import": "./dist/markdown.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    },
+    "./nav": {
+      "types": "./dist/nav.d.ts",
+      "import": "./dist/nav.js"
     },
     "./styles.css": "./dist/index.css"
   },
@@ -41,23 +110,24 @@
   },
   "peerDependencies": {
     "@antv/g6": "5.1.1",
-    "@axclogo/uikit": "0.9.0",
+    "@axclogo/uikit": "0.11.1",
     "@douyinfe/semi-icons": "^2.79.0",
     "@douyinfe/semi-ui": "^2.79.0",
+    "@tanstack/react-query": "^5.108.4",
     "mermaid": "^12.4.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@antv/g6": "5.1.1",
-    "@axclogo/uikit": "0.9.0",
+    "@axclogo/uikit": "0.11.1",
     "@douyinfe/semi-icons": "2.79.0",
     "@douyinfe/semi-ui": "2.79.0",
     "@playwright/test": "^1.56.0",
+    "@tanstack/react-query": "^5.108.4",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^24.0.0",
     "@types/react": "^18.3.32",

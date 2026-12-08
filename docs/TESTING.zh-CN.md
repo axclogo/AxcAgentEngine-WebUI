@@ -5,7 +5,10 @@
 ```sh
 npm run typecheck
 npm test
+node --test tests/sdk-boundary.test.mjs tests/package-check-version.test.mjs
+.venv/bin/python scripts/check_engine_boundary.py
 .venv/bin/python -m pytest tests/ -q
+npm run build:app
 AXC_PYTHON=.venv/bin/python npm run test:browser
 AXC_PYTHON=.venv/bin/python npm run test:knowledge
 npm run test:package
@@ -17,15 +20,17 @@ npm run test:package
 
 ## 自动检查
 
-| 入口                          | 覆盖内容                                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/*.test.ts(x)`          | 事件合并、订阅清理、IME、错误反馈、附件取消与重试、队列原位编辑、取回确认、跨会话草稿、慢发送回执、新编辑保护、表单校验与弹窗焦点 |
-| `tests/test_*.py`             | 范围与权限、幂等、持久化、分叉、人工审批、插件装配、知识库模式、索引原子更新、资源关闭、取消及重启                                |
-| `scripts/browser-check.mjs`   | 实际 HTTP 宿主、全部 13 个已接入导航页、Agent 五个页签、弹窗、附件对话、分叉、推演/采访/报告、评估、窄屏嵌入                      |
-| `scripts/knowledge-check.mjs` | 真实 BGE 检索、引用与阅读；真实 HTTP 文档/查询向量；模式与模型切换重建；停服重启及页面模式选择                                    |
-| `scripts/package-check.mjs`   | 打包后干净消费端安装、共享 peer、公开类型、实际浏览器挂载；不安装 React Flow/Dagre 的 RelationGraph + 样式 Vite 7 生产构建        |
+| 入口                               | 覆盖内容                                                                                                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/*.test.ts(x)`               | 事件合并、订阅清理、IME、错误反馈、附件取消与重试、队列原位编辑、取回确认、跨会话草稿、慢发送回执、新编辑保护、表单校验与弹窗焦点、Provider 主题/语言、Query 命名空间                                                      |
+| `tests/test_*.py`                  | 范围与权限、幂等、持久化、分叉、人工审批、插件装配、知识库模式、索引原子更新、资源关闭、取消及重启                                                                                                                         |
+| `scripts/browser-check.mjs`        | 实际 HTTP 宿主、全部 13 个已接入导航页、Agent 五个页签与自检配置、工具调试/审批/停止/重启后持久化历史、弹窗、附件对话、分叉、推演/采访/报告、评估、窄屏嵌入                                                                |
+| `scripts/knowledge-check.mjs`      | 真实 BGE 检索、引用与阅读；真实 HTTP 文档/查询向量；模式与模型切换重建；停服重启及页面模式选择                                                                                                                             |
+| `scripts/package-check.mjs`        | 打包后干净消费端安装、全部 focused entry、共享 peer、公开类型、ToolCatalog 实际浏览器挂载、tarball 不含 server；指定本地 UIKit 制品时验证复杂 Schema 转换；不安装 React Flow/Dagre 的 RelationGraph + 样式 Vite 7 生产构建 |
+| `tests/sdk-boundary.test.mjs`      | 包版本与 lockfile 依赖归属、逐页 export/entry、根入口无兼容页面导出、Workbench 无管理/插件硬依赖、管理页聚焦客户端契约、Provider 不改 body                                                                                 |
+| `scripts/check_engine_boundary.py` | 服务端、脚本与测试只导入引擎公开门面、插件 host 或 sidecar 包根，不访问引擎私有属性                                                                                                                                        |
 
-安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.9.0）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器。
+安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.11.1）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器；SDK 边界可运行 `node --test tests/sdk-boundary.test.mjs`，只读取清单与源码，不构建、不安装。
 
 jsdom 不计算虚拟列表尺寸，`tests/geometry.ts` 只提供宿主测试环境的尺寸桩，卸载后恢复原始 DOM 属性，不进入运行时包。CodeMirror 的 Range 测量桩同样只用于测试；几何布局、颜色和焦点由真实浏览器检查。
 
@@ -47,7 +52,7 @@ Semi 2.79 的首次可见 Modal 在开发 StrictMode 下存在 Portal 问题。�
 
 `tests/test_cancellation_lifecycle.py` 使用执行/清理屏障，验证取消响应等待清理、重复停止、停止与关服两种顺序、流登记前取消、循环体持久化时取消、旧停止请求不覆盖新运行、清理异常不伪装成功。权限事务延迟后实际提交取消，避免用伪造结果代替竞态复现。
 
-## 2026-12-05 最终候选记录
+## 历史最终候选记录（2026-12-05，非当前功能分支）
 
 - UIKit 0.9.0：提交 `7caba719c090fdc2c421dcf9db92f35a688062c6`，包 SHA-256 `b4d405aa19b49d0187ee32a60def77a3153619863ad2b46d64fce830dd2312b0`。
 - 引擎 4.0.0：wheel SHA-256 `ab1e3eb32a09a6d8fd6c815af1a29470ec1772239dc5e85572c8c169b487b8ea`，从宿主虚拟环境 `site-packages` 导入。

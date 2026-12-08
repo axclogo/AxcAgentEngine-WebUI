@@ -131,6 +131,34 @@ class AgentInput(Input):
     capability_grants: dict[str, list[str]] = {}
 
 
+# ---------- Manual tool calls ----------
+class ToolCallInput(Input):
+    model_config = ConfigDict(extra='forbid')
+    plugin: Name
+    tool: Name
+    agent_id: Name | None = None
+    arguments: dict[str, Any] = {}
+    config: dict[str, Any] = {}
+
+    @model_validator(mode='after')
+    def agent_config(self):
+        if self.agent_id is not None and self.config:
+            raise ValueError('指定 Agent 时不能同时提供插件 config')
+        return self
+
+
+class ToolCallReplyInput(Input):
+    model_config = ConfigDict(extra='forbid')
+    approved: bool | None = None
+    answer: str | None = None
+
+    @model_validator(mode='after')
+    def one_reply(self):
+        if (self.approved is None) == (self.answer is None):
+            raise ValueError('审批回复需要 approved，提问回复需要 answer，且只能提供一种')
+        return self
+
+
 # ---------- Skills ----------
 class SkillInput(Input):
     name: Annotated[str, _non_empty('名称不能为空'), Field(pattern=r'^[\w\-\u4e00-\u9fa5]+$')]

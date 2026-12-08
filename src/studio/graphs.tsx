@@ -25,6 +25,7 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
+import type { GraphClient } from '../client';
 import { errorText } from '../state';
 import {
   graphInputSchema,
@@ -37,17 +38,8 @@ import {
   type EntityInput,
   type RelationInput,
 } from './schema';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  SearchBox,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  matches,
-} from './page';
+import { Page, PageBody, PageHeader, SearchBox, LoadState, useAction, formatTime, matches } from './page';
+import { keys } from '../query-keys';
 import { FieldRow, validate } from './form';
 import './graphs.css';
 
@@ -67,7 +59,7 @@ const blankGraph: GraphInput = {
 };
 
 export function GraphManager({ initialId }: { initialId?: string }) {
-  const { client } = useStudio();
+  const { client } = useStudio<GraphClient>();
   const q = useQuery({ queryKey: keys.graphs, queryFn: ({ signal }) => client.graphs.list(signal) });
   const [keyword, setKeyword] = React.useState('');
   const [editing, setEditing] = React.useState<Graph | null | undefined>();
@@ -186,7 +178,7 @@ export function GraphManager({ initialId }: { initialId?: string }) {
 }
 
 function GraphEditor({ open, graph, onDone }: { open: boolean; graph: Graph | null; onDone: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<GraphClient>();
   const [v, setV] = React.useState<GraphInput>(() => (graph ? toInput(graph) : blankGraph));
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   React.useEffect(() => {
@@ -253,7 +245,7 @@ function toRecords(data: GraphData, color: (type: string) => string): RelationGr
   ];
 }
 function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<GraphClient>();
   const data = useQuery({
     queryKey: keys.graphData(graph.id),
     queryFn: ({ signal }) => client.graphs.data(graph.id, signal),
@@ -516,7 +508,7 @@ function EntityDialog({
   entity?: GraphEntity;
   onDone: (id?: string) => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<GraphClient>();
   const [v, setV] = React.useState<EntityInput>(() =>
     entity
       ? { name: entity.name, type: entity.type, description: entity.description, aliases: entity.aliases }
@@ -599,7 +591,7 @@ function RelationDialog({
   from?: string;
   onDone: () => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<GraphClient>();
   const [v, setV] = React.useState<RelationInput>({
     source: from ?? '',
     target: '',

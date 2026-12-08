@@ -1,21 +1,17 @@
 import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import {
-  ArchiveManager,
-  McpManager,
-  MemoryManager,
-  ProviderManager,
-  AgentEditor,
-  AgentStudio,
-  GraphManager,
-  KnowledgeManager,
-  Workbench,
-  type StudioClient,
-  type Provider,
-  type Agent,
-  type Prompt,
-} from '../src/index';
-import { blankAgent } from '../src/studio/agents';
+import { AgentStudio } from '../src/studio';
+import { ArchiveManager } from '../src/studio/archive';
+import { McpManager } from '../src/studio/mcp';
+import { MemoryManager } from '../src/studio/memory';
+import { ProviderManager } from '../src/studio/providers';
+import { AgentEditor, blankAgent } from '../src/studio/agents';
+import { GraphManager } from '../src/studio/graphs';
+import { KnowledgeManager } from '../src/studio/knowledge';
+import { Workbench } from '../src/workbench';
+import type { StudioClient } from '../src/client';
+import type { Provider, Agent } from '../src/studio/schema';
+import type { Prompt } from '../src/core';
 import { fixtureHost, snapshot, message, studio, pluginCatalog } from './fixtures';
 
 const now = '2026-01-01T00:00:00Z';
@@ -161,6 +157,13 @@ it('studio defaults to implemented sections and honors explicit navigation order
   expect(nav.getAllByRole('menuitem').map((el) => el.textContent)).toEqual(['模型', '对话']);
 });
 
+it('archive works with a conversation-only host and does not require provider management', async () => {
+  const { host } = fixtureHost();
+  render(<ArchiveManager scope={{ key: 'x' }} />, { wrapper: studio(host) });
+  expect(await screen.findByText('还没有归档的会话')).toBeTruthy();
+  expect((host as unknown as { providers?: unknown }).providers).toBeUndefined();
+});
+
 it('graph management renders its table actions and opens the create dialog', async () => {
   render(<GraphManager />, { wrapper: studio(client()) });
   fireEvent.click(await screen.findByRole('button', { name: /新建图谱/ }));
@@ -218,7 +221,7 @@ it('agent model slots cascade provider → model and filter by capability', asyn
 it('closing YAML validation with Escape preserves the Agent draft', async () => {
   const c = client();
   const done = vi.fn();
-  c.agents.validate = vi.fn(async () => ({ ok: true, errors: [], yaml: 'name: draft' }));
+  c.agents.validate = vi.fn(async () => ({ ok: true, errors: [], yaml: 'name: draft', enabledPlugins: ['react'] }));
   render(<AgentEditor open initial={{ ...blankAgent, name: '未保存的草稿' }} onDone={done} />, {
     wrapper: studio(c),
   });

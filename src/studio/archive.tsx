@@ -16,13 +16,15 @@ import { CopyButton, Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
-import type { Meta, Scope, Snapshot } from '../core';
+import type { ConversationClient, Meta, Scope, Snapshot } from '../core';
 import { Combobox } from '../select';
-import { Page, PageBody, PageHeader, SearchBox, LoadState, keys, formatTime, matches } from './page';
+import { Page, PageBody, PageHeader, SearchBox, LoadState, formatTime, matches } from './page';
+import { keys } from '../query-keys';
 import { Markdown } from '../markdown';
 import { statusLabel } from '../labels';
 import { errorText } from '../state';
-import { modelGroups, modelLabel, useNavigate, useProviders } from './nav';
+import { modelGroups, modelLabel, useNavigate } from './nav';
+import { useProviders } from './queries';
 import './archive.css';
 
 /**
@@ -37,14 +39,14 @@ export function ArchiveManager({
   scope?: Scope;
   initialAgentId?: string;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<ConversationClient>();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const catalog = useQuery({
     queryKey: keys.catalog(scope.key),
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
-  const listKey = ['conversations', scope.key, 'archive'];
+  const listKey = [...keys.conversations(scope.key), 'archive'];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) =>
@@ -56,7 +58,7 @@ export function ArchiveManager({
   const [extracting, setExtracting] = React.useState<Meta>();
   const [reading, setReading] = React.useState<Meta>();
   const [closed, setClosed] = React.useState<string[]>([]);
-  const reload = () => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) });
   const all = list.data ?? [];
   const archived = all.filter((m) => m.archived);
   const byId = new Map(all.map((m) => [m.id, m]));
@@ -147,7 +149,7 @@ export function ArchiveManager({
         scope={scope}
         meta={extracting}
         onClose={() => setExtracting(undefined)}
-        onStored={() => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] })}
+        onStored={() => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) })}
       />
       <SummaryView meta={reading} onClose={() => setReading(undefined)} />
       {preview && (
@@ -315,9 +317,9 @@ function ArchivePreview({
   onRestore: () => void;
   onDelete: () => void;
 }) {
-  const { client, Link } = useStudio();
+  const { client, Link } = useStudio<ConversationClient>();
   const snap = useQuery<Snapshot>({
-    queryKey: ['archive-preview', meta.id],
+    queryKey: keys.archivePreview(scope.key, meta.id),
     queryFn: ({ signal }) => client.snapshot({ kind: 'conversation', scope, id: meta.id }, signal),
   });
   return (
@@ -393,7 +395,7 @@ function SummaryExtract({
   onStored: () => void;
   onClose: () => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<ConversationClient>();
   const providers = useProviders();
   const [model, setModel] = React.useState<string | null>(meta?.summary?.model ?? null);
   const [prompt, setPrompt] = React.useState(meta?.summary?.prompt ?? DEFAULT_SUMMARY_PROMPT);

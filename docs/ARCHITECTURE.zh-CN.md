@@ -6,18 +6,22 @@
 宿主页面 ─┬─ AgentStudio（完整工坊）
           └─ StudioProvider + 单个界面（Workbench / SimulationDetail / *Manager）
                  │
-            StudioClient（唯一接缝）── createHttpClient ── server/（示例宿主）── AxcAgentEngine
+            StudioClient = ConversationClient + SimulationClient + ManagementClient
+                  │
+             createHttpClient ── server/（示例宿主，不在 SDK tarball 中）── AxcAgentEngine
 ```
 
-- **SDK 不执行工具、不保存凭据、不启动引擎。** 所有数据经 `StudioClient` 读写；宿主负责鉴权、存储与引擎调用。
+- **SDK 不执行工具、不保存凭据、不启动引擎。** 所有数据经 `StudioClient` 读写；宿主负责鉴权、存储与引擎调用。完整契约由 `ConversationClient`、`SimulationClient`、`ManagementClient` 组合，管理页各自依赖 `ProviderClient`、`AgentManagerClient`、`PluginDebugClient` 等聚焦接口，单页无需实现全部管理 API。
 - **`core.ts`**：会话 / 推演的快照 + 事件协议。快照覆盖到自身水位，之后的事件按 `seq` 重放，旧快照不回退。不依赖 React。
 - **`state.ts`**：单个资源的订阅生命周期与命令提交锁。
 - **管理分区**用 TanStack Query 缓存列表与详情，变更后按 key 失效；界面用 Semi UI 与 `@axclogo/uikit`（表格、抽屉、弹窗、通知、参数编辑器、关系图、对话）；表单用 Semi Form，提交时按 zod 校验（`studio/schema.ts` 同时是 HTTP 协议的类型定义）。
-- **`provider.tsx`**：Semi `ConfigProvider`（浮层渲染在根节点内）与中文 `LocaleProvider`、深浅主题（写 `body[theme-mode]`）、QueryClient。通知用 UIKit `notify`。
+- **`provider.tsx`**：Semi `ConfigProvider`（浮层渲染在根节点内）、可注入 `locale` 的 `LocaleProvider`、QueryClient。主题由宿主控制；Provider 只标记自身 `data-theme`，不修改 `document.body`。可选的 `toolCatalog` / `modelCatalog` 让对话与归档页面按需消费引擎声明或模型目录，不强迫实现完整管理 API。通知用 UIKit `notify`。
+- **包入口**：根入口仅导出完整工坊及公共契约；Workbench、推演和每个管理页都有独立 tsup entry 与 package export。共享查询集中在 `studio/queries.ts`，单页入口不会因 barrel export 或跨页 hook 静态加载全部管理器。
+- **React Query**：所有 SDK 键与失效前缀统一位于 `axc-studio` 命名空间，避免复用宿主 QueryClient 时与业务缓存互相覆盖。
 
 ## 样式
 
-不用 Tailwind。组件只用 Semi / UIKit；剩余布局写在组件旁的 CSS 文件里，类名以 `axc-` 开头，取值只用 Semi token（`--semi-color-*` 等），因此自动跟随深浅主题。tsup 把这些 CSS 与 `src/styles.css` 一起输出到 `dist/index.css`（包导出 `./styles.css`）；UIKit 各子路径的样式保持为外部引用。样式不做隔离，嵌入页与 SDK 共用 Semi 全局样式。
+不用 Tailwind。组件只用 Semi / UIKit；剩余布局写在组件旁的 CSS 文件里，类名以 `axc-` 开头，取值只用 Semi token（`--semi-color-*` 等），因此自动跟随深浅主题。tsup 把这些 CSS 与 `src/styles.css` 一起输出到 `dist/index.css`（包导出 `./styles.css`）；UIKit 各子路径的样式保持为外部引用。样式不做隔离，嵌入页与 SDK 共用 Semi 全局样式。宿主负责 `body[theme-mode]`，SDK 的 `theme` 只作为根节点的视觉提示；在浅色宿主中需要局部暗色时可使用 Provider 添加的 `semi-always-dark`。
 
 ## 对话
 
@@ -38,7 +42,7 @@
 - 分叉：引擎 3.3.0 的 `fork_run` 同时写入分支会话的历史（含工具调用与结果）；宿主只负责分支树、`forkCheckpointId` 和来源链。
 - 编辑重发：每条消息记录 `runId`。编辑时按 run 计算影响范围，用引擎 `rewind_session(before_run_id)` 回退会话历史；宿主删除对应消息与切点，归档受影响的分支和派生会话，再重新发送。
 
-- 人工交互：引擎 `runtime.human_in_the_loop` 字段在引擎内不生效，宿主改为由该开关启用 `human_in_the_loop` 插件，并为每次运行提供审批通道；待处理提示随快照与事件下发，回答后插件继续执行。
+- 人工交互：宿主在渲染 agent.yaml 时始终启用 `human_in_the_loop` 插件，并为每次运行提供审批通道；审批模式决定自动放行还是交给人，开启自检时未自检请求先退回 Agent。待处理提示随快照与事件下发，回答后插件继续执行。
 - 会话操作（`services/sessions.py`，契约见引擎 `docs/SESSIONS.md`）：
   - `SessionsService` 实现引擎 `SessionService` 的 7 个方法。存储：`session_grant`（授权）、`session_watch`（订阅）、`session_dispatch`（派发：哪个会话的哪一轮把任务送进了哪次运行）、`run_provenance`（每次运行开始时的来源链）。
   - 来源链：派发时子来源链为「发起方本轮的 depth+1、chain+[发起方]」。`session_create` 新建的会话把它存进会话 meta；发给已有空闲会话只影响那一轮。每次 `stream`/`resume_stream`/`fork_run` 都在 metadata 注入 `session_provenance={depth, chain}`、`session_title`、`turn_origin`；resume 取该运行记录的来源链。

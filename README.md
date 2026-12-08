@@ -22,7 +22,7 @@
 
 ## 发布与安装包
 
-宿主通过 GitHub Release 发布源码与 SDK 安装包，正式版本为 `v0.2.0`。可下载 Release 中的 `axclogo-agent-workbench-0.2.0.tgz`，在 React 项目中执行 `npm install ./axclogo-agent-workbench-0.2.0.tgz`。引擎和 UIKit 分别从 PyPI、npm 安装，宿主不再内嵌联调制品。
+当前功能分支只做源码与本地制品验收，不发布 GitHub Release、npm 包或引擎版本。`npm pack` 仅用于干净消费端测试；正式发布由维护者另行确认版本、制品 hash 与安装来源。
 
 ## 目录
 
@@ -30,7 +30,7 @@
 app/        独立应用入口（工坊、嵌入示例、富文本回归页）
 src/        SDK 源码
   core.ts       会话 / 推演协议、快照与事件合并（无 React 依赖）
-  client.ts     StudioClient 接口与默认 HTTP 实现
+  client.ts     聚焦页面契约、ManagementClient 组合与默认 HTTP 实现
   provider.tsx  StudioProvider：Semi 主题与语言、数据缓存
   studio.tsx    AgentStudio：完整工坊（导航 + 各分区）
   workbench.tsx 对话工作台（整页与窄抽屉共用）
@@ -49,7 +49,7 @@ docs/       协议与架构说明
 
 ## 启动
 
-需要 Node 22+ 和 Python 3.11+。引擎固定为 `axc-agent-engine==4.0.0`，按 requirements 从 PyPI 安装，不依赖相邻源码仓库。本地验收使用 Python 3.13。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
+需要 Node 22.18+ 和 Python 3.11+。引擎固定为 `AxcAgentEngine` 的 `codex/plugin-contract-unification` 功能分支，按 requirements 从 Git 安装，不依赖相邻源码仓库，也不把未发布的 PyPI 4.0.0 当成本次契约。本地验收使用 Python 3.13。Python 依赖统一用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```sh
 npm ci
@@ -72,7 +72,7 @@ npm run dev        # http://127.0.0.1:5173 ，嵌入示例 /embed.html
 
 ## 宿主界面设计
 
-UIKit 固定使用 `0.9.0`，继续使用 Semi 2.79；完整草稿和队列取回使用新版公开接口；队列编辑保留原项 ID、顺序与附件，跨会话保留当前工作台内的文字和附件草稿。宿主负责业务字段、数据状态和页面组合，通用控件、浮层、表格与聊天交互由 Semi / UIKit 提供；样式不覆盖组件库内部类名。
+UIKit 固定使用 `0.11.1`，继续使用 Semi 2.79；完整草稿和队列取回使用新版公开接口；队列编辑保留原项 ID、顺序与附件，跨会话保留当前工作台内的文字和附件草稿。宿主负责业务字段、数据状态和页面组合，通用控件、浮层、表格与聊天交互由 Semi / UIKit 提供；样式不覆盖组件库内部类名。
 
 - 管理页以标题 → 用途说明 → 操作与筛选 → 数据为阅读顺序，标题与正文统一对齐；同一任务区域优先突出一个主操作。
 - 使用现有 Semi 字体、颜色和圆角变量；页面标题 20px、正文 14px、辅助信息 12px。保留用户选择的 Agent 头像，不把头像当成功能图标。
@@ -83,7 +83,8 @@ UIKit 固定使用 `0.9.0`，继续使用 Semi 2.79；完整草稿和队列取�
 ## 作为 SDK 使用
 
 ```tsx
-import { AgentStudio, createHttpClient } from '@axclogo/agent-workbench';
+import { AgentStudio } from '@axclogo/agent-workbench';
+import { createHttpClient } from '@axclogo/agent-workbench/client';
 import '@axclogo/agent-workbench/styles.css';
 
 const client = createHttpClient({ base: '/api', headers: () => ({ Authorization: `Bearer ${token}` }) });
@@ -93,20 +94,29 @@ const client = createHttpClient({ base: '/api', headers: () => ({ Authorization:
 
 导航默认收起，仅展示已接入的功能；`sections` 按传入顺序显示。Agent、模型、Skills、MCP、推演新建与编辑使用居中弹窗；独立嵌入 `SimulationForm` 时由宿主提供容器标题。`StudioProvider` 自带全高根布局，宿主容器须有明确高度。
 
-只嵌入某个界面时包一层 `StudioProvider`：
+根入口用于完整工坊及公共契约；单个页面从同名子路径导入，不会静态加载全部管理页：
 
 ```tsx
+import { StudioProvider } from '@axclogo/agent-workbench/provider';
+import { Workbench } from '@axclogo/agent-workbench/workbench';
+import { SimulationDetail } from '@axclogo/agent-workbench/simulation';
+
 <StudioProvider client={client} Link={BusinessLink}>
   <Workbench
     scope={{ key: 'topic:1', shortcut: { shortcut_key: 'example.topic', context: { topic_id: 1 } } }}
   />
-</StudioProvider>
+</StudioProvider>;
 ```
 
-- 宿主实现 `StudioClient` 接口即可接入自己的后端，不必走 HTTP；协议见 [docs/API.zh-CN.md](docs/API.zh-CN.md)。
-- Semi UI、`@axclogo/uikit@0.9.0` 及关系图依赖 `@antv/g6` 是 peer 依赖，由宿主安装一份，与宿主共用；`mermaid` 可选，用于对话中的 Mermaid 图。
+其他独立入口为 `agents`、`providers`、`skills`、`knowledge`、`graphs`、`tools`、`evals`、`archive`、`analytics`、`mcp`、`memory`、`markdown`、`schema` 和 `nav`。根入口不再导出这些页面，避免兼容导出把完整依赖图重新带回单页应用。
+
+- 宿主按页面实现最小契约即可：`ConversationClient`（Workbench / Archive）、`SimulationClient`（推演），或 `ProviderClient`、`SkillClient`、`KnowledgeManagerClient`、`GraphClient`、`EvalManagerClient`、`McpClient`、`MemoryManagerClient`、`AnalyticsManagerClient`、`AgentManagerClient`、`ToolCatalogClient` 等聚焦管理接口；完整工坊使用组合后的 `StudioClient`。类型分别从 `core` 与 `client` 子路径导入，zod schema 从 `schema` 子路径导入，协议见 [docs/API.zh-CN.md](docs/API.zh-CN.md)。
+- Workbench 不导入 AgentEditor，也不要求插件目录。需要 Agent 管理时由宿主通过 `renderAgentActions` 注入；需要引擎工具显示名与会话工具声明时，通过 `StudioProvider` 的可选 `toolCatalog` 注入；归档摘要需要模型选择时注入 `modelCatalog`。完整工坊会组合这些能力，独立对话页可以完全不实现管理 API。
+- Semi UI、`@axclogo/uikit@0.11.1`、`@tanstack/react-query` 及关系图依赖 `@antv/g6` 是 peer 依赖，由宿主安装一份，与宿主共用；`mermaid` 可选，用于对话中的 Mermaid 图。
 - 关系图从 `@axclogo/uikit/graph/relation` 导入，本项目不使用 GraphWorkbench，无需安装 React Flow 或 Dagre。
-- 界面基于 Semi UI 2.79 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`；暗色通过 `body[theme-mode="dark"]` 切换（`theme` 属性会写入），配色跟随 Semi token。样式不做隔离，嵌入页与 SDK 共用同一套 Semi 全局样式。
+- 界面基于 Semi UI 2.79 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`。主题由宿主控制：宿主负责设置或移除 `body[theme-mode="dark"]`，Provider 只设置自身 `data-theme`，绝不修改 `document.body`；`locale` 属性可注入 Semi Locale，默认中文，同样不安装全局语言。
+- React Query 缓存统一位于 `axc-studio` 命名空间；宿主复用 QueryClient 时不会与业务键或旧版 SDK 键互相失效。
+- SDK tarball 只包含 `dist`、文档与嵌入示例，不包含 `server/` Python 宿主、依赖清单或环境配置。
 - 组件按自身容器宽度响应，窄抽屉里会把会话列表收成可打开的面板。
 
 ## 测试

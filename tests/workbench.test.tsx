@@ -1,6 +1,6 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
-import { Workbench } from '../src/index';
+import { Workbench } from '../src/workbench';
 import { fixtureHost, snapshot, deferred, message, studio } from './fixtures';
 import { installGeometry, type Geometry } from './geometry';
 import type { Attachment } from '../src/core';
@@ -539,6 +539,28 @@ it('consecutive messages hide repeated sender names and IME Escape preserves an 
   fireEvent.keyDown(editor, { key: 'Escape', keyCode: 27 });
   await waitFor(() => expect(screen.queryByLabelText('编辑消息')).toBeNull());
   expect(host.command).not.toHaveBeenCalled();
+});
+
+it('conversation-only hosts need neither plugin catalogs nor Agent management APIs', async () => {
+  const { host } = fixtureHost();
+  render(
+    <Workbench
+      scope={{ key: 'x' }}
+      renderAgentActions={({ onSaved }) => (
+        <button type="button" onClick={() => onSaved('analyst')}>
+          宿主 Agent 操作
+        </button>
+      )}
+    />,
+    { wrapper: studio(host, { toolCatalog: undefined }) },
+  );
+  fireEvent.click(await screen.findByText('a'));
+  await screen.findByPlaceholderText('输入消息');
+  expect(screen.queryByRole('button', { name: 'Agent 管理' })).toBeNull();
+  const catalogCalls = vi.mocked(host.catalog).mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: '宿主 Agent 操作' }));
+  await waitFor(() => expect(vi.mocked(host.catalog).mock.calls.length).toBeGreaterThan(catalogCalls));
+  expect(host.plugins).not.toHaveBeenCalled();
 });
 
 it('both conversation entry points share one pending operation and failures stay in the main area', async () => {

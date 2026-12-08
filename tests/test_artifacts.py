@@ -2,8 +2,7 @@
 import sqlite3
 import time
 
-from axc_agent_engine.extensions.artifacts import ArtifactLifetime, ArtifactStore
-from axc_agent_engine.extensions.errors import InvalidArgumentError, NotFoundError
+from axc_agent_engine.host import ArtifactLifetime, ArtifactStore, InvalidArgumentError, NotFoundError
 import pytest
 
 from server.artifacts import PersistentArtifactStore

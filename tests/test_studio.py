@@ -1,5 +1,6 @@
 """Management API (docs/API.zh-CN.md) end to end in fixture mode. / 管理端 API 端到端测试（fixture 模式）。"""
 import io
+from dataclasses import asdict
 import json
 import time
 import zipfile
@@ -284,15 +285,24 @@ def test_graph_crud_import_persistence_and_agent_mount(client, tmp_path):
 
 def test_plugin_catalog_shape(client):
     plugins = {p['name']: p for p in client.get('/api/plugins').json()}
-    assert plugins['react']['kind'] == 'strategy' and plugins['por']['kind'] == 'strategy'
-    assert all(plugins[n]['managed'] for n in ('skill', 'knowledge', 'graph'))
-    assert not plugins['safety']['managed'] and plugins['safety']['kind'] == 'plugin'
+    assert plugins['react']['category'] == 'strategy' and plugins['por']['category'] == 'strategy'
+    assert plugins['skill']['category'] == plugins['knowledge']['category'] == plugins['graph']['category'] == 'resource'
+    assert plugins['safety']['category'] == 'capability'
     for plugin in plugins.values():
-        assert set(plugin) == {'name', 'displayName', 'description', 'version', 'kind', 'managed', 'fields', 'tools',
-                               'capabilities', 'dependsOn', 'dynamicTools'}
+        assert 'managed' not in plugin and 'kind' not in plugin
+        assert set(plugin) == {'name', 'displayName', 'displayNameEn', 'description', 'descriptionEn', 'version',
+                               'category', 'requiredServices', 'requiredResources', 'optionalResources', 'fields',
+                               'tools', 'capabilities', 'dependsOn', 'dynamicTools'}
+        assert plugin['displayName'] and plugin['displayNameEn'] and plugin['descriptionEn']
         for field in plugin['fields']:
-            assert set(field) == {'key', 'label', 'type', 'description', 'default', 'required', 'enum', 'children',
-                                  'itemSchema', 'advanced'}
+            assert set(field) == {'key', 'label', 'labelEn', 'type', 'description', 'default', 'required', 'enum',
+                                  'children', 'itemSchema', 'advanced'}
+        for tool in plugin['tools']:
+            assert set(tool) == {'name', 'displayName', 'displayNameEn', 'description', 'capability', 'riskLevel',
+                                 'producesFileChanges', 'parameters', 'invocation', 'availability', 'loadable'}
+            assert tool['invocation'] in ('agent', 'standalone')
+            assert isinstance(tool['parameters'], dict)
+            assert tool['availability'] is None or isinstance(tool['availability'], dict)
     # Engine declarations: Chinese tool names and capability risks. / 引擎声明：工具中文名与能力风险。
     collaboration = plugins['collaboration']
     assert {t['name']: t['displayName'] for t in collaboration['tools']}['delegate_task'] == '委派契约任务'
@@ -436,10 +446,18 @@ def test_plugin_catalog_matches_every_engine_declaration(client):
     plugins = {p['name']: p for p in client.get('/api/plugins').json()}
     assert set(plugins) == set(registry.list_plugin_ids())
     for name, plugin in plugins.items():
-        declaration = registry.get_plugin_declaration(name)
-        assert plugin['displayName'] == declaration.display_name
-        assert plugin['tools'] == [dict(name=t.name, displayName=t.display_name, capability=t.capability,
-                                        riskLevel=t.risk_level, loadable=t.loadable) for t in declaration.tools]
+        declaration = registry.get_plugin_declaration(name, config={})
+        manifest = registry.get_plugin_manifest(name)
+        assert plugin['displayName'] == manifest.name and plugin['displayNameEn'] == manifest.name_en
+        assert plugin['description'] == manifest.description and plugin['descriptionEn'] == manifest.description_en
+        assert plugin['category'] == declaration.category
+        assert plugin['tools'] == [dict(name=t.name, displayName=t.display_name, displayNameEn=t.display_name_en,
+                                        description=t.description, capability=t.capability, riskLevel=t.risk_level,
+                                        producesFileChanges=t.produces_file_changes, parameters=t.parameters,
+                                        invocation=t.invocation,
+                                        availability=asdict(t.availability) if t.availability is not None else None,
+                                        loadable=t.loadable)
+                                   for t in declaration.tools]
         assert plugin['capabilities'] == [dict(name=c.name, riskLevel=c.risk_level) for c in declaration.capabilities]
         assert plugin['dependsOn'] == registry.get_plugin_dependencies(name)
         assert plugin['dynamicTools'] == declaration.dynamic_tools

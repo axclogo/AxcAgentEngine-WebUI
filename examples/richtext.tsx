@@ -1,14 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  Markdown,
-  Workbench,
-  StudioProvider,
-  type Host,
-  type LinkProps,
-  type StudioClient,
-} from '../src/index';
-import { noCapabilities, type Snapshot, type ResourceEvent } from '../src/core';
+import { Markdown } from '../src/markdown';
+import { Workbench } from '../src/workbench';
+import { StudioProvider } from '../src/provider';
+import type { LinkProps } from '../src/markdown';
+import { noCapabilities, type ConversationClient, type Snapshot, type ResourceEvent } from '../src/core';
 const scope = { key: 'qa' };
 const state: Snapshot = {
   seq: 1,
@@ -39,7 +35,7 @@ const state: Snapshot = {
   report: null,
 };
 const listeners = new Set<(e: ResourceEvent) => void>();
-const host: Host = {
+const host: ConversationClient = {
   catalog: async () => ({
     agents: [{ id: 'agent', name: 'Agent' }],
     defaultAgentId: 'agent',
@@ -56,7 +52,7 @@ const host: Host = {
   },
   command: async () => ({}),
   create: async () => state.meta,
-  saveSimulation: async () => state.meta,
+  summarize: async () => {},
 };
 const source =
   '## 中文报告\n\n|维度|结果|\n|---|---|\n|引用|[跨块][ref]|\n\n[ref]: https://example.com\n\n[有权引用](https://example.com/entities/2)\n\n```typescript\n' +
@@ -65,6 +61,10 @@ const source =
 function App() {
   const [dark, setDark] = useState(false),
     [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (dark) document.body.setAttribute('theme-mode', 'dark');
+    else document.body.removeAttribute('theme-mode');
+  }, [dark]);
   const Link = ({ href, children }: LinkProps) =>
     href.startsWith('https://example.com/entities/') ? (
       <button onClick={() => setOpened(true)}>{children}</button>
@@ -73,7 +73,7 @@ function App() {
     );
   return (
     <StudioProvider
-      client={host as StudioClient}
+      client={host}
       theme={dark ? 'dark' : 'light'}
       Link={Link}
       style={{ height: 'auto' }}

@@ -1,7 +1,4 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useStudio } from '../provider';
-import { keys } from './page';
 import type { ComboGroup } from '../select';
 import type { Provider } from './schema';
 
@@ -51,10 +48,6 @@ export function modelGroups(providers: Provider[], slot: ModelSlot): ComboGroup[
         })),
     }))
     .filter((g) => g.options.length > 0);
-}
-export function useProviders() {
-  const { client } = useStudio();
-  return useQuery({ queryKey: keys.providers, queryFn: ({ signal }) => client.providers.list(signal) });
 }
 export function modelLabel(providers: Provider[] | undefined, ref: string | null) {
   if (!ref) return null;

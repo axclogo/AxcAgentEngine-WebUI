@@ -9,6 +9,8 @@ import hashlib
 import json
 import math
 import os
+from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 import shutil
 import tempfile
@@ -19,23 +21,21 @@ from axc_agent_engine.host import (BUILTIN_PLUGINS, AgentModels, LocalPythonProg
                                    create_host, task_runtime_plugin)
 from axc_agent_engine.plugins.general.context.graph.host import InMemoryGraphStore
 from axc_agent_engine.plugins.video.video_editing.host import VideoEditingPlugin
-from ..models import FixtureModel, VisionRouter, openai_client
+from ..models import FixtureModel, ManualCallModel, VisionRouter, openai_client
 from ..schemas import AgentInput
 from .common import Collection, NotFound, now, uid
 
-# Plugins enabled and configured by bindings or runtime switches, hidden from the plugin list.
-# 由资源绑定或运行开关托管的插件，不出现在插件列表。
-MANAGED = ('skill', 'knowledge', 'graph', 'human_in_the_loop', 'mcp', 'sessions')
+CATEGORY_ORDER = {'strategy': 0, 'resource': 1, 'capability': 2}
 
 
 def is_strategy(registry: PluginRegistry, name: str) -> bool:
-    """Execution strategies (ReAct, POR, CodeAct, PTC, EO) subclass the engine's strategy base. / 执行策略插件。"""
-    return registry.get_plugin_declaration(name).kind == 'strategy'
+    """Execution strategies are identified by the engine category. / 执行策略由引擎类别标识。"""
+    return registry.get_plugin_declaration(name, config={}).category == 'strategy'
 
 
 def needs_program_executor(registry: PluginRegistry, name: str) -> bool:
     """Code strategies declare the program loop; they run on the host's program executor. / 代码类策略需要程序执行器。"""
-    return 'program.executor' in registry.get_plugin_declaration(name).required_resources
+    return 'program.executor' in registry.get_plugin_declaration(name, config={}).required_resources
 
 
 def build_registry() -> PluginRegistry:
@@ -45,34 +45,53 @@ def build_registry() -> PluginRegistry:
 
 
 def _field(f) -> dict:
-    return {'key': f.key, 'label': f.label or f.key, 'type': f.type, 'description': f.description, 'default': f.default,
-            'required': f.required, 'enum': list(f.enum), 'children': [_field(c) for c in f.children],
+    return {'key': f.key, 'label': f.label or f.key, 'labelEn': f.label_en, 'type': f.type,
+            'description': f.description, 'default': f.default, 'required': f.required, 'enum': list(f.enum),
+            'children': [_field(c) for c in f.children],
             'itemSchema': _field(f.item_schema) if f.item_schema else None, 'advanced': f.advanced}
 
 
-def plugin_catalog(registry: PluginRegistry) -> list[dict]:
+def tool_declaration(tool) -> dict:
+    """Serialize the complete engine declaration; the host does not recreate tool metadata."""
+    return {'name': tool.name, 'displayName': tool.display_name, 'displayNameEn': tool.display_name_en,
+            'description': tool.description, 'capability': tool.capability, 'riskLevel': tool.risk_level,
+            'producesFileChanges': tool.produces_file_changes, 'parameters': deepcopy(tool.parameters),
+            'invocation': tool.invocation,
+            'availability': asdict(tool.availability) if tool.availability is not None else None,
+            'loadable': tool.loadable}
+
+
+def agent_tool_declaration(tool) -> dict:
+    """Agent.tools wraps the same complete declaration with runtime authorization state."""
+    return {**tool_declaration(tool.declaration), 'capabilityAllowed': tool.capability_allowed,
+            'deferred': tool.deferred, 'pluginName': tool.plugin_name}
+
+
+def plugin_catalog(registry: PluginRegistry, configs: dict[str, dict]) -> list[dict]:
+    """Read configured declarations without constructing an Agent."""
     out = []
     for name in registry.list_plugin_ids():
         schema = registry.get_plugin_config_schema(name)
         manifest = registry.get_plugin_manifest(name)
-        declared = registry.get_plugin_declaration(name)
+        declared = registry.get_plugin_declaration(name, config=configs.get(name, {}))
         out.append({
             'name': name,
-            'displayName': declared.display_name,
-            'description': schema.description or manifest.description,
+            'displayName': manifest.name,
+            'displayNameEn': manifest.name_en,
+            'description': manifest.description,
+            'descriptionEn': manifest.description_en,
             'version': manifest.version,
-            'kind': 'strategy' if is_strategy(registry, name) else 'plugin',
-            'managed': name in MANAGED,
+            'category': declared.category,
+            'requiredServices': list(declared.required_services),
+            'requiredResources': list(declared.required_resources),
+            'optionalResources': list(declared.optional_resources),
             'fields': [_field(f) for f in schema.fields],
-            # Public engine declarations: tools, capabilities and the full prerequisite list.
-            # 引擎声明：工具、能力与完整前置插件列表。
-            'tools': [{'name': t.name, 'displayName': t.display_name, 'capability': t.capability,
-                       'riskLevel': t.risk_level, 'loadable': t.loadable} for t in declared.tools],
+            'tools': [tool_declaration(t) for t in declared.tools],
             'capabilities': [{'name': c.name, 'riskLevel': c.risk_level} for c in declared.capabilities],
             'dependsOn': registry.get_plugin_dependencies(name),
             'dynamicTools': declared.dynamic_tools,
         })
-    return sorted(out, key=lambda p: (p['kind'] != 'strategy', p['name']))
+    return sorted(out, key=lambda p: (CATEGORY_ORDER[p['category']], p['name']))
 
 
 def _errors(exc: ValidationError, prefix: str = '') -> list[dict]:
@@ -92,7 +111,7 @@ class AgentService:
         self.task_resources = None
         self.program_executor = LocalPythonProgramExecutor()
         self.sessions = None  # Set by the host; mounted as sessions.service. / 由宿主设置，挂载为 sessions.service。
-        self.cache: dict[str, tuple[str, Any, list]] = {}
+        self.cache: dict[str, tuple[str, Any, list, bool]] = {}
         self.owned_clients = []
         self.validation_hosts = []
 
@@ -105,7 +124,9 @@ class AgentService:
         return 'ok' if resolved and resolved[1]['type'] == 'llm' else 'missing'
 
     def public(self, row: dict) -> dict:
-        return {**row, 'modelStatus': self.model_status(row), 'usage': self.runs.usage(row['id'])}
+        enabled = sorted(self.render(row, row['id'], self.runtime_dir / 'skills' / row['id'])['plugins'])
+        return {**row, 'enabledPlugins': enabled, 'modelStatus': self.model_status(row),
+                'usage': self.runs.usage(row['id'])}
 
     def list(self) -> list[dict]:
         return [self.public(r) for r in self.items.all()]
@@ -139,6 +160,21 @@ class AgentService:
             return [{'path': 'strategy', 'message': f"未知推理策略：{row['strategy']}"}]
         errors = [{'path': 'plugins', 'message': f'未知插件：{p}'}
                   for p in sorted(set(row['plugins']) - set(self.registry.list_plugin_ids()))]
+        hitl = row['plugins'].get('human_in_the_loop', {}).get('config', {})
+        self_check = hitl.get('self_check') if isinstance(hitl, dict) else None
+        if self_check is not None:
+            if not isinstance(self_check, dict):
+                errors.append({'path': 'plugins.human_in_the_loop.config.self_check',
+                               'message': '人工交互自检配置必须是对象'})
+            else:
+                enabled = self_check.get('enabled', False)
+                guideline = self_check.get('guideline', '')
+                if type(enabled) is not bool or not isinstance(guideline, str):
+                    errors.append({'path': 'plugins.human_in_the_loop.config.self_check',
+                                   'message': '人工交互自检需要布尔 enabled 和字符串 guideline'})
+                elif enabled and not guideline.strip():
+                    errors.append({'path': 'plugins.human_in_the_loop.config.self_check.guideline',
+                                   'message': '开启人工交互自检时，询问准则不能为空'})
         errors += [{'path': 'bindings.mcp', 'message': f'MCP 服务不存在：{i}'} for i in row['bindings']['mcp']
                    if self.mcp.items.find(i) is None]
         if 'knowledge' in row['plugins']:
@@ -150,7 +186,7 @@ class AgentService:
         for plugin, caps in row['capabilityGrants'].items():
             if plugin not in self.registry.list_plugin_ids() and not caps:
                 errors.append({'path': 'capabilityGrants', 'message': f'未知插件：{plugin}'})
-            declared = ({c.name for c in self.registry.get_plugin_declaration(plugin).capabilities}
+            declared = ({c.name for c in self.registry.get_plugin_declaration(plugin, config={}).capabilities}
                         if plugin in self.registry.list_plugin_ids() else set())
             errors += [{'path': 'capabilityGrants', 'message': f'插件 {plugin} 没有声明能力：{c}'}
                        for c in caps if c not in declared]
@@ -173,8 +209,12 @@ class AgentService:
         settings = row['plugins']
         plugins: dict[str, dict] = {}
         for plugin, setting in settings.items():
-            if not is_strategy(self.registry, plugin) and plugin not in MANAGED and setting['enabled']:
+            if not is_strategy(self.registry, plugin) and setting['enabled']:
                 plugins[plugin] = {**setting['config'], 'enabled': True}
+        # Host-owned wiring is resolved only here, never as a catalog grouping or a second enablement source.
+        # 宿主接线只在此处解析，不作为目录分组，也不维护第二套启用来源。
+        for plugin in ('skill', 'knowledge', 'graph', 'human_in_the_loop', 'mcp', 'sessions'):
+            plugins.pop(plugin, None)
         plugins[row['strategy']] = {**settings.get(row['strategy'], {}).get('config', {}), 'enabled': True}
         bound = self._bound_skills(row)
         if bound:
@@ -187,7 +227,9 @@ class AgentService:
             plugins['graph'] = {**settings.get('graph', {}).get('config', {}), 'enabled': True, 'sources': []}
         # Approval is always on: every moderate or riskier call is raised, and the conversation's approval mode
         # decides which ones reach the user (interaction.py). / 审批始终开启：中等风险以上都提交审批，由会话的审批模式决定是否问用户。
-        plugins['human_in_the_loop'] = {'enabled': True, 'ask_human': True, 'risk_threshold': 'moderate'}
+        plugins['human_in_the_loop'] = {
+            **settings.get('human_in_the_loop', {}).get('config', {}),
+            'enabled': True, 'ask_human': True, 'risk_threshold': 'moderate', 'auto_approve': []}
         # Session operations: stored plugin config (e.g. max_active) plus the runtime wake-up limit.
         # 会话操作：保存的插件配置（如 max_active）加运行参数里的唤醒上限。
         if rt['sessionOperations']:
@@ -211,7 +253,7 @@ class AgentService:
         out = []
         for plugin in plugins:
             granted = row['capabilityGrants'].get(plugin, [])
-            for cap in self.registry.get_plugin_declaration(plugin).capabilities:
+            for cap in self.registry.get_plugin_declaration(plugin, config={}).capabilities:
                 if (cap.risk_level == 'safe' or cap.name in granted) and cap.name not in out:
                     out.append(cap.name)
         return out
@@ -244,16 +286,17 @@ class AgentService:
         try:
             body = AgentInput.model_validate(raw)
         except ValidationError as exc:
-            return {'ok': False, 'errors': _errors(exc), 'yaml': ''}
+            return {'ok': False, 'errors': _errors(exc), 'yaml': '', 'enabledPlugins': []}
         row = {**body.dump(), 'id': 'validate'}
         errors = self.definition_errors(row)
         if errors:
-            return {'ok': False, 'errors': errors, 'yaml': ''}
+            return {'ok': False, 'errors': errors, 'yaml': '', 'enabledPlugins': []}
         with tempfile.TemporaryDirectory() as tmp:
             skill_dir = Path(tmp) / 'skills'
             self.link_skills(row, skill_dir)
             config = self.render(row, row['name'], skill_dir)
             text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
+            enabled_plugins = sorted(config['plugins'])
             engine = create_host(plugin_registry=self.registry,
                                  runtime_plugins=(task_runtime_plugin(self.task_resources),))
             self.validation_hosts.append(engine)
@@ -262,7 +305,7 @@ class AgentService:
                 errors = [{'path': '.'.join(map(str, issue.path)), 'message': issue.message}
                           for issue in engine.validate_agent_config(config)]
                 if errors:
-                    return {'ok': False, 'errors': errors, 'yaml': text}
+                    return {'ok': False, 'errors': errors, 'yaml': text, 'enabledPlugins': enabled_plugins}
                 path = Path(tmp) / 'agent.yaml'
                 path.write_text(text, encoding='utf-8')
                 resource = await self.knowledge.acquire(row['bindings']['knowledge'], 'validate-' + uid(),
@@ -277,13 +320,14 @@ class AgentService:
                 await engine.load_agent_template(path).instantiate(models=AgentModels(default=FixtureModel()),
                                                                    mounts=mounts)
             except Exception as exc:
-                return {'ok': False, 'errors': [{'path': 'plugins', 'message': str(exc)}], 'yaml': text}
+                return {'ok': False, 'errors': [{'path': 'plugins', 'message': str(exc)}], 'yaml': text,
+                        'enabledPlugins': enabled_plugins}
             finally:
                 await engine.close()
                 self.validation_hosts.remove(engine)
                 if resource:
                     await resource.close()
-        return {'ok': True, 'errors': [], 'yaml': text}
+        return {'ok': True, 'errors': [], 'yaml': text, 'enabledPlugins': enabled_plugins}
 
     # ---------- runtime ----------
     def fingerprint(self, row: dict) -> str:
@@ -329,11 +373,14 @@ class AgentService:
                 return openai_client(provider['baseUrl'], key, entry['id'])
         raise ValueError('Agent 未配置可用的主模型')
 
-    async def instance(self, engine: Host, ident: str, override, busy: bool):
+    async def instance(self, engine: Host, ident: str, override, busy: bool, manual: bool = False):
         row = self.items.get(ident)
         version = self.fingerprint(row)
         cached = self.cache.get(ident)
-        if cached and (cached[0] == version or busy):
+        if cached and busy and cached[3] != manual:
+            raise ValueError('Agent 正在运行，不能切换手动调试实例')
+        reusable = cached and (cached[0] == version or busy) and cached[3] == manual
+        if reusable:
             return cached[1]
         errors = self.definition_errors(row)
         if errors:
@@ -343,7 +390,7 @@ class AgentService:
         clients = [resource] if resource else []
         self.owned_clients.extend(clients)
         try:
-            models, model_clients = self._models(row, override)
+            models, model_clients = self._models(row, ManualCallModel() if manual else override)
             clients.extend(model_clients)
             path, mounts, overrides = self._assembly(row, resource)
             if cached:
@@ -357,7 +404,7 @@ class AgentService:
         # Failed plugin rollback may retain borrowers; keep their clients until Host.close succeeds.
         # 插件回滚失败可能保留使用者；宿主关闭成功后才释放这些客户端。
         agent = await engine.load_agent_template(path).instantiate(models=models, mounts=mounts, overrides=overrides)
-        self.cache[ident] = (version, agent, clients)
+        self.cache[ident] = (version, agent, clients, manual)
         return agent
 
     def _assembly(self, row, resource):

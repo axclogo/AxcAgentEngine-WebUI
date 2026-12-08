@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Button, Form, Input, Select, Space, Switch, Tag, TagInput, Typography } from '@douyinfe/semi-ui';
 import { IconDelete, IconEdit, IconLink, IconPlus } from '@douyinfe/semi-icons';
 import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
@@ -11,8 +10,11 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/json-editor/styles.css';
 import { useStudio } from '../provider';
+import type { McpClient } from '../client';
 import { mcpInputSchema, type McpInput, type McpServer, type McpTest } from './schema';
-import { Page, PageBody, PageHeader, LoadState, useAction, keys, formatTime, matches } from './page';
+import { Page, PageBody, PageHeader, LoadState, useAction, formatTime, matches } from './page';
+import { keys } from '../query-keys';
+import { useMcpServers } from './queries';
 import { errorText } from '../state';
 import './mcp.css';
 const blank: McpInput = {
@@ -40,13 +42,9 @@ const toInput = (m: McpServer): McpInput => ({
 });
 /** Every value of an env/header map is a string. / 环境变量与请求头的值均为字符串。 */
 const stringMap: JsonFieldDefinition = { type: 'object', additionalProperties: { type: 'string' } };
-export function useMcpServers() {
-  const { client } = useStudio();
-  return useQuery({ queryKey: keys.mcp, queryFn: ({ signal }) => client.mcp.list(signal) });
-}
 /** Mutation that refreshes MCP data and reports through UIKit toasts. / 刷新 MCP 数据并以 UIKit 提示反馈。 */
 export function McpManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<McpClient>();
   const q = useMcpServers();
   const [keyword, setKeyword] = React.useState('');
   const [editor, setEditor] = React.useState<{ open: boolean; server: McpServer | null }>({
@@ -223,7 +221,7 @@ function McpEditor({
   server: McpServer | null;
   onClose: () => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<McpClient>();
   const [v, setV] = React.useState<McpInput>(() => (server ? toInput(server) : blank));
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   React.useEffect(() => {

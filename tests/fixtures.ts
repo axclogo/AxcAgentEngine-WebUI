@@ -1,6 +1,12 @@
 import { vi } from 'vitest';
 import type { PluginInfo } from '../src/studio/schema';
-import { noCapabilities, type Host, type Snapshot, type ResourceEvent } from '../src/core';
+import {
+  noCapabilities,
+  type ConversationClient,
+  type SimulationClient,
+  type Snapshot,
+  type ResourceEvent,
+} from '../src/core';
 export const definition = {
   name: '任务 A',
   mode: 'discussion' as const,
@@ -69,15 +75,30 @@ const declared = (
   name,
   displayName,
   description: '',
+  displayNameEn: displayName,
+  descriptionEn: '',
   version: '1',
-  kind: 'plugin' as const,
-  managed: false,
+  category: 'capability',
+  requiredServices: [],
+  requiredResources: [],
+  optionalResources: [],
   fields: [],
   tools: tools.map(([tool, label]) => ({
     name: tool,
     displayName: label,
-    capability: '',
+    displayNameEn: label,
+    description: '',
+    capability: tool.startsWith('session_')
+      ? ['session_send', 'session_stop', 'session_create'].includes(tool)
+        ? 'session_operate'
+        : 'session_read'
+      : '',
     riskLevel: 'safe',
+    producesFileChanges: false,
+    parameters: { type: 'object', properties: {} },
+    invocation: 'agent',
+    availability: null,
+    loadable: false,
   })),
   capabilities,
   dependsOn: [],
@@ -111,13 +132,16 @@ export const pluginCatalog = [
     dependsOn: ['prerequisite'],
   },
 ];
+export type FixtureHost = ConversationClient &
+  SimulationClient & { plugins: (signal?: AbortSignal) => Promise<PluginInfo[]> };
+
 export function fixtureHost() {
   const subscriptions = new Map<
     string,
     { receive: (e: ResourceEvent) => void; reconnect: () => void; error: (e: Error) => void }
   >();
   const off = vi.fn();
-  const host: Host = {
+  const host: FixtureHost = {
     catalog: vi.fn(async () => ({
       agents: [{ id: 'analyst', name: '分析师' }],
       defaultAgentId: 'analyst',
@@ -133,19 +157,23 @@ export function fixtureHost() {
     command: vi.fn(async () => ({})),
     create: vi.fn(async () => snapshot('new').meta),
     saveSimulation: vi.fn(async () => snapshot().meta),
+    summarize: vi.fn(async () => {}),
+    plugins: vi.fn(async () => pluginCatalog),
   };
-  Object.assign(host, { plugins: vi.fn(async () => pluginCatalog) });
   return { host, subscriptions, off };
 }
 
 import * as React from 'react';
-import { StudioProvider } from '../src/provider';
-import type { StudioClient } from '../src/client';
-/** Wrap SDK components for tests; only conversation methods are needed. / 测试用包装。 */
-export const studio = (host: Host, extra: Partial<React.ComponentProps<typeof StudioProvider>> = {}) =>
+import { StudioProvider, type StudioProviderProps } from '../src/provider';
+/** Wrap SDK components for tests; conversation/simulation hosts need no management implementation. */
+export const studio = (
+  host: FixtureHost,
+  extra: Partial<StudioProviderProps<ConversationClient & SimulationClient>> = {},
+) =>
   function Wrapper({ children }: { children: React.ReactNode }) {
     return React.createElement(StudioProvider, {
-      client: host as unknown as StudioClient,
+      client: host,
+      toolCatalog: (signal) => host.plugins(signal),
       ...extra,
       children,
     });

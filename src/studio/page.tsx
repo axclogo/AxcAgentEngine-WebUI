@@ -6,24 +6,7 @@ import { notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/feedback/styles.css';
 import './page.css';
 import { errorText } from '../state';
-
-export const keys = {
-  providers: ['providers'] as const,
-  plugins: ['plugins'] as const,
-  agents: ['agents'] as const,
-  skills: ['skills'] as const,
-  knowledge: ['knowledge'] as const,
-  documents: (id: string) => ['knowledge', id, 'documents'] as const,
-  graphs: ['graphs'] as const,
-  graphData: (id: string) => ['graphs', id, 'data'] as const,
-  mcp: ['mcp'] as const,
-  memories: (agentId: string) => ['memories', agentId] as const,
-  analytics: (kind: string, agentId: string, days: number) => ['analytics', kind, agentId, days] as const,
-  evals: ['evals'] as const,
-  evalCases: (id: string) => ['evals', id, 'cases'] as const,
-  evalResults: (id: string) => ['evals', id, 'results'] as const,
-  catalog: (scope: string) => ['catalog', scope] as const,
-};
+import { keys } from '../query-keys';
 
 /** Mutation that toasts errors/success and invalidates the given keys. / 统一的变更：错误提示与缓存失效。 */
 export function useAction<V, R>(
@@ -35,7 +18,7 @@ export function useAction<V, R>(
     mutationFn: fn,
     onSuccess: (r) => {
       for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
-      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: keys.catalogRoot });
       if (success) notify.success(typeof success === 'function' ? success(r) : success);
     },
     onError: (e) => notify.error(errorText(e)),

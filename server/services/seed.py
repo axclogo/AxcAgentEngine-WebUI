@@ -23,7 +23,7 @@ def _agent(catalog, name, avatar, strategy, description, prompt, bindings):
     它们会让会话不可分叉。"""
     catalog = [p for p in catalog if p['name'] not in VIDEO_PLUGINS]
     plugins = {p['name']: {'enabled': True, 'config': {}}
-               for p in catalog if p['kind'] == 'plugin' and not p['managed']}
+               for p in catalog if p['category'] == 'capability'}
     builtin = next(p for p in catalog if p['name'] == 'builtin_tools')
     plugins['builtin_tools']['config'] = {'load': [t['name'] for t in builtin['tools'] if t['loadable']]}
     grants = {p['name']: [c['name'] for c in p['capabilities']] for p in catalog
@@ -52,7 +52,7 @@ async def seed(host) -> None:
     for source, target, rel in (('工作台', 'AxcAgentEngine', 'USES'), ('工作台', '知识库', 'HAS_FEATURE'),
                                 ('工作台', '知识图谱', 'HAS_FEATURE')):
         host.graphs.upsert_relation(graph['id'], RelationInput(source=source, target=target, relation_type=rel))
-    catalog = plugin_catalog(host.registry)
+    catalog = plugin_catalog(host.registry, {})
     bindings = {'skills': [skill['id']], 'knowledge': [kb['id']], 'graph': graph['id']}
     host.agents_svc.save(_agent(catalog, '通用助手', '🤖', 'react', '可直接对话的通用 Agent', '你是一个乐于助人的中文助手。',
                                 bindings), fixed_id=GENERAL_ID)

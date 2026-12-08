@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   ResourceStore,
   applyEvent,
@@ -84,6 +84,40 @@ describe('ten mode parity', () => {
       false,
     );
   });
+});
+
+it('the HTTP client sends host headers on SSE and stops the fetch stream', async () => {
+  const { createHttpClient } = await import('../src/client');
+  const r = { kind: 'conversation' as const, scope: { key: 'local' }, id: 'c 1' };
+  const calls: [string, RequestInit][] = [];
+  const client = createHttpClient({
+    base: '/api',
+    headers: () => ({ Authorization: 'Bearer t' }),
+    fetch: async (url, init) => {
+      calls.push([String(url), init!]);
+      const event = { seq: 1, kind: 'report', value: null };
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+        },
+      });
+      return new Response(body, { status: 200 });
+    },
+  });
+  const received: unknown[] = [];
+  const errors: unknown[] = [];
+  const close = client.subscribe(
+    r,
+    (event) => received.push(event),
+    () => {},
+    (error) => errors.push(error),
+  );
+  await vi.waitFor(() => expect(received).toEqual([{ seq: 1, kind: 'report', value: null }]));
+  expect(calls[0][0]).toBe(`/api/conversation/c%201?scope=${encodeURIComponent('{"key":"local"}')}&events=1`);
+  expect((calls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer t');
+  close();
+  expect(calls[0][1].signal?.aborted).toBe(true);
+  expect(errors).toEqual([]);
 });
 
 it('the HTTP client streams a summary and reports errors', async () => {

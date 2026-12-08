@@ -1,8 +1,7 @@
-/* SDK stylesheet entry: shell-level rules only, on Semi tokens. Components import their own CSS;
-   dark mode follows body[theme-mode="dark"] through the Semi tokens.
-   SDK 样式入口：只含外壳规则，基于 Semi 变量；各组件自带 CSS，暗色随 body[theme-mode] 切换。 */
+/* SDK stylesheet entry: shell-level rules only, on Semi tokens. Components import their own CSS.
+   The host owns Semi's global body[theme-mode]; the provider never mutates document.body.
+   SDK 样式入口：只含外壳规则，基于 Semi 变量；各组件自带 CSS。主题由宿主控制，Provider 不修改 document.body。 */
 .axc-root {
-  color-scheme: light;
   position: relative;
   height: 100%;
   min-height: 0;
@@ -13,7 +12,10 @@
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
-body[theme-mode='dark'] .axc-root {
+.axc-root[data-theme='light'] {
+  color-scheme: light;
+}
+.axc-root[data-theme='dark'] {
   color-scheme: dark;
 }
 .axc-root *,

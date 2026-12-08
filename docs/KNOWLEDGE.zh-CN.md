@@ -4,16 +4,16 @@
 
 ## 两种模式
 
-| 模式 | 模型与查询 | 持久化与阅读 |
-| --- | --- | --- |
-| WenSuo-BGE | 文索内置 BGE，`dense.enabled=true`，与关键词融合；不提供外部模型选择 | 文索索引持久化；保留后端排名、状态、来源和带哈希的引用；支持 `knowledge_read` |
+| 模式               | 模型与查询                                                                                                                           | 持久化与阅读                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WenSuo-BGE         | 文索内置 BGE，`dense.enabled=true`，与关键词融合；不提供外部模型选择                                                                 | 文索索引持久化；保留后端排名、状态、来源和带哈希的引用；支持 `knowledge_read`                                                                     |
 | External-Embedding | 在「模型」页登记本地或远程 OpenAI-compatible `/embeddings` 服务，模型类型设为「向量」，再在知识库中选择；文档与查询使用同一个模型 ID | 使用引擎 `ExternalEmbeddingKnowledgeIndex`，内存 BM25/线性向量检索；重启后按保存的原文重新生成向量；不是持久向量数据库，也不提供 `knowledge_read` |
 
 外部模式是另一种检索后端，不替换文索内部 BGE。模型异常、解析错误、缺模型、错误模式、错误绑定和存储失败都直接报错，不退回关键词或伪向量。
 
 ## 准备与启动
 
-从仓库根目录安装 `server/requirements.txt`，其中固定公开引擎 `4.0.0`，并启用 `knowledge` extra；不需要 editable 源码安装：
+从仓库根目录安装 `server/requirements.txt`，其中锁定引擎 `codex/plugin-contract-unification` 功能分支，并启用 `knowledge` extra；不需要 editable 源码安装：
 
 ```sh
 uv pip install --python .venv/bin/python -r server/requirements.txt

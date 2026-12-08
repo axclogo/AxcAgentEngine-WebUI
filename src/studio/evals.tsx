@@ -31,6 +31,7 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
+import type { EvalManagerClient } from '../client';
 import {
   evalInputSchema,
   evalCaseInputSchema,
@@ -39,18 +40,9 @@ import {
   type EvalCaseInput,
   type EvalResult,
 } from './schema';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  matches,
-  formatTokens,
-} from './page';
-import { useAgents } from './agents';
+import { Page, PageBody, PageHeader, LoadState, useAction, formatTime, matches, formatTokens } from './page';
+import { keys } from '../query-keys';
+import { useAgents } from './queries';
 import { statusLabel } from '../labels';
 import { errorText } from '../state';
 import './evals.css';
@@ -66,7 +58,7 @@ const check =
   };
 
 export function EvalManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<EvalManagerClient>();
   const agents = useAgents();
   const q = useQuery({
     queryKey: keys.evals,
@@ -193,7 +185,7 @@ export function EvalManager() {
 }
 
 function EvalEditor({ open, task, onDone }: { open: boolean; task: EvalTask | null; onDone: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<EvalManagerClient>();
   const agents = useAgents();
   const blank: EvalInput = { name: '', agentId: '', description: '' };
   const save = useAction(
@@ -230,7 +222,7 @@ function EvalEditor({ open, task, onDone }: { open: boolean; task: EvalTask | nu
 }
 
 function EvalDetail({ task, onRun, onClose }: { task: EvalTask; onRun: () => void; onClose: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<EvalManagerClient>();
   const cases = useQuery({
     queryKey: keys.evalCases(task.id),
     queryFn: ({ signal }) => client.evals.cases(task.id, signal),
@@ -409,7 +401,7 @@ function Score({ result: r, judge }: { result: EvalResult; judge?: boolean }) {
 }
 
 function Review({ taskId, result: r }: { taskId: string; result: EvalResult }) {
-  const { client } = useStudio();
+  const { client } = useStudio<EvalManagerClient>();
   const [manual, setManual] = React.useState(r.manualPassed === null ? '' : String(r.manualPassed));
   const [note, setNote] = React.useState(r.note);
   const labelId = React.useId();
@@ -461,7 +453,7 @@ const blankCase: EvalCaseInput = { input: '', expectedOutput: '', expectedTools:
 
 /** Plain Dialog + Form: "save and continue" keeps the dialog open and clears it. / 「保存并继续」需保持打开并清空表单。 */
 function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; onDone: () => void }) {
-  const { client } = useStudio();
+  const { client } = useStudio<EvalManagerClient>();
   const api = React.useRef<FormApi<EvalCaseInput>>();
   const save = useAction((v: EvalCaseInput) => client.evals.addCase(taskId, v), {
     invalidate: [keys.evalCases(taskId), keys.evals],

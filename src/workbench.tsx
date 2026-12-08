@@ -18,7 +18,6 @@ import {
   IconChevronRight,
   IconClose,
   IconDelete,
-  IconEdit,
   IconExternalOpen,
   IconFile,
   IconHandle,
@@ -55,6 +54,7 @@ import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import {
+  type ConversationClient,
   type Scope,
   type Meta,
   type Message,
@@ -73,9 +73,8 @@ import { statusLabel, partLabel, activityLabel } from './labels';
 import { StructuredResult, parseStructured } from './structured';
 import { useStudio } from './provider';
 import { Combobox } from './select';
-import { keys, formatTime, LoadState } from './studio/page';
-import { AgentEditor, agentToInput, blankAgent, usePlugins } from './studio/agents';
-import type { Agent } from './studio/schema';
+import { formatTime, LoadState } from './studio/page';
+import { keys } from './query-keys';
 import './workbench.css';
 
 export interface WorkbenchProps {
@@ -83,12 +82,19 @@ export interface WorkbenchProps {
   className?: string;
   /** Agent preselected when the workbench mounts. */
   initialAgentId?: string;
-  /** Show 新建 / 编辑 Agent entry points next to the agent picker (needs management API). */
-  manageAgents?: boolean;
+  /** Host-owned Agent management controls next to the picker; Workbench never imports the editor. */
+  renderAgentActions?: (actions: WorkbenchAgentActions) => React.ReactNode;
   /** Extra controls under the conversation header. */
   toolbar?: React.ReactNode;
   /** Called when a conversation belongs to another page and the user wants to continue there. */
   openSource?: (meta: Meta) => void;
+}
+
+export interface WorkbenchAgentActions {
+  /** Currently selected Agent ID, if any. */
+  agentId: string;
+  /** Select a newly created Agent and refresh conversation catalogs after a save. */
+  onSaved: (agentId?: string) => void;
 }
 
 type TagColor = 'red' | 'blue' | 'grey' | 'orange';
@@ -114,22 +120,17 @@ function WorkbenchScope({
   scope,
   className,
   initialAgentId,
-  manageAgents,
+  renderAgentActions,
   toolbar,
   openSource,
 }: WorkbenchProps) {
-  const { client } = useStudio();
+  const { client } = useStudio<ConversationClient>();
   const qc = useQueryClient();
   const [agentId, setAgentId] = React.useState(initialAgentId ?? '');
   const [selected, setSelected] = React.useState<string>();
   const [listOpen, setListOpen] = React.useState(false);
   const [error, setError] = React.useState('');
   const { busy: creating, run: createConversation } = useAsyncAction((e) => setError(errorText(e)));
-  const [editor, setEditor] = React.useState<{ agent?: Agent } | undefined>();
-  const editorInitial = React.useMemo(
-    () => (editor?.agent ? agentToInput(editor.agent) : blankAgent),
-    [editor],
-  );
   const [liveMeta, setLiveMeta] = React.useState<Meta>();
   const drafts = React.useRef(new Map<string, ConversationDraft>());
   const catalog = useQuery({
@@ -137,14 +138,14 @@ function WorkbenchScope({
     queryFn: ({ signal }) => client.catalog(scope, signal),
   });
   const agent = agentId || catalog.data?.defaultAgentId || '';
-  const listKey = ['conversations', scope.key, agent];
+  const listKey = [...keys.conversations(scope.key), 'agent', agent];
   const list = useQuery({
     queryKey: listKey,
     queryFn: ({ signal }) =>
       client.list('conversation', scope, { keyword: '', mode: '', status: '', agentId: agent }, signal),
     enabled: !!agent || !!scope.shortcut,
   });
-  const reload = () => void qc.invalidateQueries({ queryKey: ['conversations', scope.key] });
+  const reload = () => void qc.invalidateQueries({ queryKey: keys.conversations(scope.key) });
   const rows = React.useMemo(
     () => list.data?.map((m) => (m.id === liveMeta?.id ? liveMeta : m)),
     [list.data, liveMeta],
@@ -195,10 +196,6 @@ function WorkbenchScope({
       会话列表
     </Button>
   );
-  const editAgent = async () => {
-    const a = await qc.fetchQuery({ queryKey: keys.agents, queryFn: () => client.agents.list() });
-    setEditor({ agent: a.find((x) => x.id === (chosen?.agentId ?? agent)) });
-  };
   return (
     <section className={className ? `axc-wb ${className}` : 'axc-wb'} aria-label="Agent 工作台">
       <aside
@@ -227,24 +224,13 @@ function WorkbenchScope({
                 ]}
               />
             </div>
-            {manageAgents && (
-              <Dropdown
-                trigger="click"
-                position="bottomRight"
-                render={
-                  <Dropdown.Menu>
-                    <Dropdown.Item icon={<IconPlus />} onClick={() => setEditor({})}>
-                      新建 Agent
-                    </Dropdown.Item>
-                    <Dropdown.Item icon={<IconEdit />} disabled={!agent} onClick={() => void editAgent()}>
-                      编辑当前 Agent
-                    </Dropdown.Item>
-                  </Dropdown.Menu>
-                }
-              >
-                <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="Agent 管理" />
-              </Dropdown>
-            )}
+            {renderAgentActions?.({
+              agentId: agent,
+              onSaved: (savedId) => {
+                if (savedId) setAgentId(savedId);
+                void qc.invalidateQueries({ queryKey: keys.catalogRoot });
+              },
+            })}
             <Button
               theme="borderless"
               type="tertiary"
@@ -356,16 +342,6 @@ function WorkbenchScope({
       >
         已归档会话的消息与附件会被删除，无法恢复；它的分支会保留。
       </Dialog>
-      <AgentEditor
-        open={!!editor}
-        agent={editor?.agent}
-        initial={editorInitial}
-        onDone={(saved) => {
-          setEditor(undefined);
-          void qc.invalidateQueries({ queryKey: ['catalog'] });
-          if (saved && !editor?.agent) setAgentId(saved.id);
-        }}
-      />
     </section>
   );
 }
@@ -533,11 +509,19 @@ type PresentationValue = {
 /** Tool name -> display name, and the tools of the sessions plugin. / 工具显示名与会话插件的工具。 */
 type ToolNames = { label: (name: string) => string; sessions: Set<string> };
 function useToolNames(): ToolNames {
-  const plugins = usePlugins();
+  const { toolCatalog } = useStudio<ConversationClient>();
+  const plugins = useQuery({
+    queryKey: keys.plugins,
+    queryFn: ({ signal }) => toolCatalog!(signal),
+    enabled: !!toolCatalog,
+    staleTime: Infinity,
+  });
   return React.useMemo(() => {
     const names = new Map<string, string>();
     for (const p of plugins.data ?? []) for (const t of p.tools) names.set(t.name, t.displayName);
-    const sessions = plugins.data?.find((p) => p.name === 'sessions')?.tools ?? [];
+    const sessions = (plugins.data ?? []).flatMap((plugin) =>
+      plugin.tools.filter((tool) => tool.capability === 'session_read' || tool.capability === 'session_operate'),
+    );
     // Tools a plugin did not declare (MCP, custom) keep their own name. / 未声明的工具（MCP、自定义）保留原名。
     return { label: (name) => names.get(name) ?? name, sessions: new Set(sessions.map((t) => t.name)) };
   }, [plugins.data]);
@@ -766,7 +750,7 @@ function SessionToolCard({ part }: { part: MessagePart }) {
 
 /** Artifact and sub-agent parts: collapsed card with the structured result. / 产物与子 Agent 部件。 */
 function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean }) {
-  const { Link } = useStudio();
+  const { Link } = useStudio<ConversationClient>();
   const running = part.status === 'running';
   return (
     <div className="axc-wb-card axc-wb-part">
@@ -825,7 +809,7 @@ function Conversation({
   onDelete: () => void;
   onUpdated: (meta: Meta) => void;
 }) {
-  const { client, Link, renderMessage } = useStudio();
+  const { client, Link, renderMessage } = useStudio<ConversationClient>();
   const resource = React.useMemo(() => ({ kind: 'conversation' as const, scope, id }), [scope, id]);
   const threadId = resourceKey(resource);
   const composer = React.useRef<ChatComposerHandle | null>(null);
@@ -971,7 +955,7 @@ function Conversation({
     [s?.messages],
   );
   const others = useQuery({
-    queryKey: ['conversations', scope.key, '*'],
+    queryKey: [...keys.conversations(scope.key), 'all'],
     queryFn: ({ signal }) =>
       client.list('conversation', scope, { keyword: '', mode: '', status: '', agentId: '' }, signal),
     enabled: referenced,
@@ -1025,10 +1009,12 @@ function Conversation({
                 {
                   id: p.id,
                   type: 'approval',
-                  title: 'Agent 想调用工具',
+                  title: p.selfChecked ? 'Agent 已完成自检，想调用工具' : 'Agent 想调用工具',
                   toolName: p.toolName ?? '',
                   ...(p.arguments && Object.keys(p.arguments).length ? { args: p.arguments } : {}),
-                  ...(p.riskLevel ? { risk: `风险：${p.riskLevel}` } : {}),
+                  ...(p.riskLevel || p.explanation
+                    ? { risk: [p.riskLevel ? `风险：${p.riskLevel}` : '', p.explanation ? `自检说明：${p.explanation}` : ''].filter(Boolean).join('；') }
+                    : {}),
                   allowReason: false,
                   status: p.status,
                 },

@@ -8,19 +8,11 @@ import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
+import type { MemoryManagerClient } from '../client';
 import type { Memory } from './schema';
-import {
-  Page,
-  PageBody,
-  PageHeader,
-  SearchBox,
-  LoadState,
-  keys,
-  useAction,
-  formatTime,
-  matches,
-} from './page';
-import { useAgents } from './agents';
+import { Page, PageBody, PageHeader, SearchBox, LoadState, useAction, formatTime, matches } from './page';
+import { keys } from '../query-keys';
+import { useAgents } from './queries';
 import './memory.css';
 
 const layerLabel: Record<string, string> = {
@@ -36,7 +28,7 @@ const layerLabel: Record<string, string> = {
  * 引擎记忆插件按 Agent 记下的内容；由 Agent 自己写入，这里可查看和删除。
  */
 export function MemoryManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<MemoryManagerClient>();
   const agents = useAgents();
   const [agentId, setAgentId] = React.useState('');
   const [keyword, setKeyword] = React.useState('');
@@ -46,7 +38,7 @@ export function MemoryManager() {
     queryFn: ({ signal }) => client.memories.list(agentId || undefined, signal),
   });
   const remove = useAction((m: Memory) => client.memories.remove(m.id), {
-    invalidate: [['memories']],
+    invalidate: [keys.memoriesRoot],
     success: '已删除这条记忆',
   });
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;

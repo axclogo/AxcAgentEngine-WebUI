@@ -1,13 +1,17 @@
 import * as React from 'react';
-import { Button, Empty, Nav, Tooltip, Typography } from '@douyinfe/semi-ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { Button, Dropdown, Empty, Nav, Tooltip, Typography } from '@douyinfe/semi-ui';
 import {
   IconArchive,
   IconBookOpenStroked,
   IconCheckList,
   IconComment,
   IconCommentStroked,
+  IconEdit,
   IconHistogram,
+  IconMore,
   IconMoon,
+  IconPlus,
   IconPuzzle,
   IconServer,
   IconSetting,
@@ -20,10 +24,12 @@ import {
   IconPlayCircle,
   IconVideo,
 } from '@douyinfe/semi-icons';
-import { StudioProvider, type StudioProviderProps, type Theme } from './provider';
+import { StudioProvider, useStudio, type StudioProviderProps, type Theme } from './provider';
 import { NavContext, type NavTarget, type SectionId } from './studio/nav';
-import { Workbench } from './workbench';
-import { AgentManager } from './studio/agents';
+import { Workbench, type WorkbenchAgentActions, type WorkbenchProps } from './workbench';
+import { AgentEditor, AgentManager, agentToInput, blankAgent } from './studio/agents';
+import type { Agent, AgentInput } from './studio/schema';
+import { keys } from './query-keys';
 import { ProviderManager } from './studio/providers';
 import { SkillManager } from './studio/skills';
 import { KnowledgeManager } from './studio/knowledge';
@@ -112,7 +118,7 @@ export function AgentStudio({
     switch (current.section) {
       case 'chat':
         return (
-          <Workbench
+          <StudioWorkbench
             key={`${current.id}-${k}`}
             scope={scope}
             initialAgentId={current.id}
@@ -150,7 +156,11 @@ export function AgentStudio({
     }
   })();
   return (
-    <StudioProvider {...provider}>
+    <StudioProvider
+      {...provider}
+      toolCatalog={provider.toolCatalog ?? ((signal) => provider.client.plugins(signal))}
+      modelCatalog={provider.modelCatalog ?? ((signal) => provider.client.providers.list(signal))}
+    >
       <NavContext.Provider value={navigate}>
         <div className="axc-shell">
           <nav aria-label="工坊导航" className="axc-shell-nav">
@@ -193,6 +203,57 @@ export function AgentStudio({
       </NavContext.Provider>
     </StudioProvider>
   );
+}
+
+/** Full-studio composition owns Agent management; the standalone Workbench entry stays conversation-only. */
+function StudioWorkbench({
+  manageAgents,
+  ...props
+}: Omit<WorkbenchProps, 'renderAgentActions'> & { manageAgents: boolean }) {
+  const { client } = useStudio();
+  const qc = useQueryClient();
+  const [editing, setEditing] = React.useState<{ agent?: Agent; initial: AgentInput }>();
+  const edit = async (agentId: string) => {
+    const agents = await qc.fetchQuery({ queryKey: keys.agents, queryFn: () => client.agents.list() });
+    const agent = agents.find((item) => item.id === agentId);
+    setEditing({ agent, initial: agent ? agentToInput(agent) : blankAgent });
+  };
+  const renderAgentActions = manageAgents
+    ? ({ agentId, onSaved }: WorkbenchAgentActions) => (
+        <>
+          <Dropdown
+            trigger="click"
+            position="bottomRight"
+            render={
+              <Dropdown.Menu>
+                <Dropdown.Item icon={<IconPlus />} onClick={() => setEditing({ initial: blankAgent })}>
+                  新建 Agent
+                </Dropdown.Item>
+                <Dropdown.Item
+                  icon={<IconEdit />}
+                  disabled={!agentId}
+                  onClick={() => void edit(agentId)}
+                >
+                  编辑当前 Agent
+                </Dropdown.Item>
+              </Dropdown.Menu>
+            }
+          >
+            <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="Agent 管理" />
+          </Dropdown>
+          <AgentEditor
+            open={!!editing}
+            agent={editing?.agent}
+            initial={editing?.initial ?? blankAgent}
+            onDone={(saved) => {
+              setEditing(undefined);
+              if (saved) onSaved(saved.id);
+            }}
+          />
+        </>
+      )
+    : undefined;
+  return <Workbench {...props} renderAgentActions={renderAgentActions} />;
 }
 
 // Work modes whose pages are not built yet; each becomes its own business domain with its own agents.

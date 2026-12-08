@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ResourceStore, resourceKey, type Host, type Resource, type Command } from './core';
+import { ResourceStore, resourceKey, type ResourceClient, type Resource, type Command } from './core';
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-export function useResource(host: Host, resource: Resource) {
+export function useResource(host: ResourceClient, resource: Resource) {
   const key = resourceKey(resource);
   const store = useMemo(() => new ResourceStore(), [host, key]);
   const [, render] = useState(0);

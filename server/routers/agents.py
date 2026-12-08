@@ -24,6 +24,11 @@ async def validate_agent(request: Request):
     return await host_of(request).agents_svc.validate(raw)
 
 
+@router.get('/{ident}/tools')
+async def get_agent_tools(request: Request, ident: str):
+    return await host_of(request).agent_tools(ident)
+
+
 @router.get('/{ident}')
 async def get_agent(request: Request, ident: str):
     return host_of(request).agents_svc.get(ident)

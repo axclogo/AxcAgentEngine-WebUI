@@ -6,12 +6,10 @@ from pathlib import Path
 import time
 from uuid import uuid4
 
-from axc_agent_engine.extensions.artifacts import (
+from axc_agent_engine.host import (
     ArtifactCollectionResult, ArtifactLifetime, ArtifactRead, ArtifactSearchMatch, ArtifactStats,
+    InvalidArgumentError, NotFoundError, ToolArtifactRef,
 )
-from axc_agent_engine.extensions.errors import InvalidArgumentError, NotFoundError
-from axc_agent_engine.extensions.run_request import require_identifier
-from axc_agent_engine.extensions.tool_output import ToolArtifactRef
 
 
 class PersistentArtifactStore:
@@ -60,7 +58,7 @@ class PersistentArtifactStore:
         return ref
 
     def _entry(self, artifact_id):
-        require_identifier(artifact_id, 'artifact_id')
+        self._identifier(artifact_id, 'artifact_id')
         row = self.db.execute('SELECT ref, payload, path, expires_at FROM tool_artifacts WHERE id=?',
                               (artifact_id,)).fetchone()
         if row is None or (row[3] is not None and row[3] <= time.time()):
@@ -108,7 +106,7 @@ class PersistentArtifactStore:
         return await self.read_artifact(artifact_id, (page - 1) * page_size, page_size)
 
     async def search_artifact(self, artifact_id, query, max_results=20):
-        require_identifier(query, 'query')
+        self._identifier(query, 'query')
         self._integer(max_results, 'max_results', 1)
         results, offset = [], 0
         with self._open(self._require(artifact_id)) as source:
@@ -127,7 +125,7 @@ class PersistentArtifactStore:
             self.db.execute('DELETE FROM tool_artifacts WHERE id=?', (artifact_id,))
 
     async def delete_run_artifacts(self, run_id):
-        require_identifier(run_id, 'run_id')
+        self._identifier(run_id, 'run_id')
         with self.db:
             self.db.execute('DELETE FROM tool_artifacts WHERE run_id=? AND durable=0', (run_id,))
 
@@ -143,6 +141,11 @@ class PersistentArtifactStore:
         count, size = self.db.execute(
             'SELECT count(*), coalesce(sum(length(payload)),0) FROM tool_artifacts').fetchone()
         return ArtifactStats(count, size, None, None, None)
+
+    @staticmethod
+    def _identifier(value, name):
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidArgumentError(f'{name} must be a nonempty string: {value!r}')
 
     @staticmethod
     def _integer(value, name, minimum):

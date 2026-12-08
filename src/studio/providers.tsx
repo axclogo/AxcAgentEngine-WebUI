@@ -18,9 +18,11 @@ import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
+import type { ProviderClient } from '../client';
 import { Combobox } from '../select';
 import { providerInputSchema, type Provider, type ProviderInput } from './schema';
-import { Page, PageHeader, PageBody, LoadState, useAction, keys, formatTime, matches } from './page';
+import { Page, PageHeader, PageBody, LoadState, useAction, formatTime, matches } from './page';
+import { keys } from '../query-keys';
 import { errorText } from '../state';
 import './providers.css';
 
@@ -44,7 +46,7 @@ const blankModel = (id = ''): Model => ({
 const invalidate: QueryKey[] = [keys.providers, keys.agents];
 
 export function ProviderManager() {
-  const { client } = useStudio();
+  const { client } = useStudio<ProviderClient>();
   const q = useQuery({ queryKey: keys.providers, queryFn: ({ signal }) => client.providers.list(signal) });
   const [keyword, setKeyword] = React.useState('');
   const [editor, setEditor] = React.useState<{ open: boolean; provider: Provider | null; key: number }>({
@@ -223,7 +225,7 @@ function ProviderEditor({
   provider: Provider | null;
   onClose: () => void;
 }) {
-  const { client } = useStudio();
+  const { client } = useStudio<ProviderClient>();
   const initial: ProviderInput = provider
     ? {
         name: provider.name,

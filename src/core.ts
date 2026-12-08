@@ -99,6 +99,10 @@ export const promptSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).optional(),
   /** Present on every approval prompt. / 审批提示必带。 */
   riskLevel: z.enum(['safe', 'moderate', 'dangerous', 'blocked']).optional(),
+  selfChecked: z.boolean().optional(),
+  explanation: z.string().optional(),
+  fileChanges: z.array(z.record(z.string(), z.unknown())).optional(),
+  reconciliation: z.record(z.string(), z.unknown()).optional(),
   question: z.string().optional(),
   options: z.array(z.string()).optional(),
   /** session_access: the requested level and the target conversation. / 会话授权的级别与目标。 */
@@ -314,8 +318,7 @@ export interface Filter {
   status: string;
   agentId?: string;
 }
-export interface Host {
-  catalog(scope: Scope, signal: AbortSignal): Promise<Catalog>;
+export interface ResourceClient {
   list(kind: Resource['kind'], scope: Scope, filter: Filter, signal: AbortSignal): Promise<Meta[]>;
   snapshot(resource: Resource, signal: AbortSignal): Promise<Snapshot>;
   subscribe(
@@ -325,9 +328,26 @@ export interface Host {
     error: (error: Error) => void,
   ): () => void;
   command(resource: Resource, command: Command): Promise<CommandResult>;
+}
+
+/** Conversation surface required by Workbench and ArchiveManager. / 对话界面需要的最小契约。 */
+export interface ConversationClient extends ResourceClient {
+  catalog(scope: Scope, signal: AbortSignal): Promise<Catalog>;
   create(scope: Scope, agentId: string): Promise<Meta>;
-  saveSimulation(scope: Scope, definition: SimulationDefinition, id?: string): Promise<Meta>;
+  /** Stream a summary of an archived conversation; resolves when it is stored. / 流式提取归档会话摘要。 */
+  summarize(
+    resource: Resource,
+    body: { model: string; prompt: string },
+    onText: (delta: string) => void,
+    signal?: AbortSignal,
+  ): Promise<void>;
   upload?(resource: Resource, file: File, signal: AbortSignal): Promise<Attachment>;
+}
+
+/** Simulation surface required by SimulationDetail and SimulationManager. / 推演界面需要的最小契约。 */
+export interface SimulationClient extends ResourceClient {
+  catalog(scope: Scope, signal: AbortSignal): Promise<Catalog>;
+  saveSimulation(scope: Scope, definition: SimulationDefinition, id?: string): Promise<Meta>;
 }
 
 function upsert<T extends { id: string; order: number }>(items: T[], item: T): T[] {

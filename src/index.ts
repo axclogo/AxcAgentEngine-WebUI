@@ -1,33 +1,49 @@
-// @axclogo/agent-workbench — Agent Studio SDK.
-// Full app: <AgentStudio client={createHttpClient()} />. Single surfaces: wrap in <StudioProvider>.
+// Full-studio entry. Focused surfaces live in their own package entrypoints so they do not load every manager.
+// 完整工坊入口；独立界面使用各自子路径，避免静态加载全部分区。
 export { AgentStudio } from './studio';
 export type { AgentStudioProps, SectionId } from './studio';
 export { StudioProvider, useStudio } from './provider';
-export type { StudioProviderProps, StudioConfig, Theme } from './provider';
+export type {
+  StudioProviderProps,
+  StudioConfig,
+  StudioSurfaceClient,
+  PluginCatalog,
+  Theme,
+} from './provider';
 export { createHttpClient, HttpError } from './client';
-export type { StudioClient, Crud, HttpClientOptions, AnalyticsQuery } from './client';
-export { Workbench } from './workbench';
-export type { WorkbenchProps } from './workbench';
-export { SimulationDetail, SimulationManager, SimulationForm } from './simulation-view';
-export type { SimulationDetailProps, SimulationManagerProps } from './simulation-view';
-export { AgentManager, AgentEditor } from './studio/agents';
-export { ProviderManager } from './studio/providers';
-export { SkillManager } from './studio/skills';
-export { KnowledgeManager } from './studio/knowledge';
-export { GraphManager } from './studio/graphs';
-export { ToolCatalog } from './studio/tools';
-export { EvalManager } from './studio/evals';
-export { ArchiveManager } from './studio/archive';
-export { AnalyticsManager } from './studio/analytics';
-export { McpManager } from './studio/mcp';
-export { MemoryManager } from './studio/memory';
-export { NavContext } from './studio/nav';
-export type { NavTarget } from './studio/nav';
-export { Markdown, SafeLink } from './markdown';
-export type { MarkdownProps, LinkProps } from './markdown';
+export type {
+  StudioClient,
+  ManagementClient,
+  ManagementSurfaceClient,
+  AgentListClient,
+  AgentManagerClient,
+  AgentToolsClient,
+  AnalyticsClient,
+  AnalyticsManagerClient,
+  EvalClient,
+  EvalManagerClient,
+  GraphClient,
+  KnowledgeClient,
+  KnowledgeManagerClient,
+  McpClient,
+  MemoryClient,
+  MemoryManagerClient,
+  PluginClient,
+  PluginDebugClient,
+  ProviderClient,
+  ProviderListClient,
+  SkillClient,
+  ToolCallClient,
+  ToolCatalogClient,
+  Crud,
+  HttpClientOptions,
+  AnalyticsQuery,
+} from './client';
 export * from './studio/schema';
 export type {
-  Host,
+  ResourceClient,
+  ConversationClient,
+  SimulationClient,
   Scope,
   Resource,
   Message,
