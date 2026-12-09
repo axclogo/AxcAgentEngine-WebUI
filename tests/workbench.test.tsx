@@ -68,7 +68,7 @@ it('live insertion submits immediately without an optimistic duplicate or local 
   }));
   await open(host);
   fireEvent.change(input(), { target: { value: '插话一' } });
-  await sendVia('立即插话');
+  fireEvent.click(screen.getByRole('button', { name: '直接发送' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),
@@ -451,6 +451,37 @@ it('source navigation and custom domain rendering stay in host', async () => {
   fireEvent.click(screen.getByText('打开来源'));
   expect(source).toHaveBeenCalledWith(expect.objectContaining({ source: 'topic' }));
 });
+it('toggles direct send and queue mode while running', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: {
+      ...snapshot(r.id).meta,
+      status: 'running',
+      capabilities: {
+        ...snapshot().meta.capabilities,
+        insert: true,
+        enqueue: true,
+      },
+    },
+  }));
+  await open(host);
+
+  fireEvent.change(input(), { target: { value: '直接消息' } });
+  fireEvent.click(screen.getByRole('button', { name: '直接发送' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'insert', text: '直接消息' })),
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '切换为队列模式' }));
+  expect(screen.getByRole('button', { name: '切换为直接发送' })).toBeTruthy();
+  fireEvent.change(input(), { target: { value: '排队消息' } });
+  fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+  await waitFor(() =>
+    expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'enqueue', text: '排队消息' })),
+  );
+});
+
 it('enqueue and priority are host commands, and a pending fork cannot navigate after switching', async () => {
   const { host } = fixtureHost();
   host.snapshot = vi.fn(async (r) => ({
@@ -471,8 +502,10 @@ it('enqueue and priority are host commands, and a pending fork cannot navigate a
   await open(host);
   for (const mode of ['enqueue', 'priority']) {
     fireEvent.change(input(), { target: { value: mode } });
-    if (mode === 'enqueue') fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
-    else await sendVia('排到队首');
+    if (mode === 'enqueue') {
+      fireEvent.click(screen.getByRole('button', { name: '切换为队列模式' }));
+      fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+    } else await sendVia('排到队首');
     await waitFor(() =>
       expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode })),
     );

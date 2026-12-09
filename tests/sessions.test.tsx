@@ -367,6 +367,7 @@ it('queued messages: Enter queues while running, reorder, steer, edit, cancel', 
     ],
   }));
   await openA(host);
+  fireEvent.click(screen.getByRole('button', { name: '切换为队列模式' }));
   fireEvent.change(input(), { target: { value: '下一轮再说' } });
   fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' });
   await waitFor(() =>

@@ -874,6 +874,7 @@ function Conversation({
   const [forkOpen, setForkOpen] = React.useState(false);
   const [infoOpen, setInfoOpen] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [queueMode, setQueueMode] = React.useState(false);
   // One request id per edit, shared by preview and confirm. / 每次编辑一个请求 ID，预览与确认共用。
   const editReceipt = React.useRef('');
   const canUpload = React.useRef(false);
@@ -890,10 +891,19 @@ function Conversation({
   const c = s?.meta.capabilities;
   const running = s?.meta.status === 'running';
   canUpload.current = !!c?.upload && !blocked;
-  // While running, the primary button queues for the next turn; insertion is an explicit choice.
-  // 运行中主按钮默认排队到下一轮；插话需要明确选择。
-  const runModes = (['enqueue', 'priority', 'insert'] as const).filter((m) => c?.[m]);
-  const sendModes: ChatSendMode[] = running && runModes.length ? [...runModes] : ['send'];
+  // Direct send uses the engine's live-input channel while running; queue mode waits for the next turn.
+  // 运行中的直接发送走即时输入通道；队列模式等待下一轮。
+  const directMode: ChatSendMode = running && c?.insert ? 'insert' : 'send';
+  const canDirect = !running || !!c?.insert;
+  const runModes = (['enqueue', 'priority'] as const).filter((m) => c?.[m]);
+  const canQueue = running && !!c?.enqueue;
+  const effectiveQueueMode = queueMode && canQueue && canDirect;
+  const sendModes: ChatSendMode[] = running && runModes.length
+    ? canDirect ? [directMode, ...runModes] : [...runModes]
+    : ['send'];
+  React.useEffect(() => {
+    if (!canQueue || !canDirect) setQueueMode(false);
+  }, [canQueue, canDirect]);
   const disabledReason = blocked
     ? '回来源页继续对话'
     : running
@@ -1280,7 +1290,7 @@ function Conversation({
           queueActions={queueActions}
           running={running}
           sendModes={sendModes}
-          defaultSendMode={sendModes.includes('enqueue') ? 'enqueue' : sendModes[0]}
+          defaultSendMode={effectiveQueueMode && sendModes.includes('enqueue') ? 'enqueue' : directMode}
           disabledReason={disabledReason}
           onSend={send}
           onStop={c?.stop ? () => act({ type: 'stop' }) : undefined}
@@ -1292,11 +1302,27 @@ function Conversation({
           slots={{
             header,
             composerTop,
-            composerTools: c?.approvalMode && s.meta.approvalMode && (
-              <ApprovalMenu
-                mode={s.meta.approvalMode}
-                set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
-              />
+            composerTools: (
+              <Space spacing={8}>
+                <Tooltip content={canQueue && canDirect ? '切换直接发送与队列模式' : '运行中可切换队列模式'}>
+                  <Button
+                    size="small"
+                    theme={effectiveQueueMode ? 'solid' : 'borderless'}
+                    type={effectiveQueueMode ? 'primary' : 'tertiary'}
+                    aria-label={effectiveQueueMode ? '切换为直接发送' : '切换为队列模式'}
+                    disabled={!canQueue || !canDirect}
+                    onClick={() => setQueueMode((current) => !current)}
+                  >
+                    {effectiveQueueMode ? '队列模式' : '直接发送'}
+                  </Button>
+                </Tooltip>
+                {c?.approvalMode && s.meta.approvalMode && (
+                  <ApprovalMenu
+                    mode={s.meta.approvalMode}
+                    set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
+                  />
+                )}
+              </Space>
             ),
           }}
           showActorName={(message, previous) => message.actorId !== previous?.actorId}
