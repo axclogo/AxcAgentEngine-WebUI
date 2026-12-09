@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-09)
 
 - 接入统一插件声明与工具手动调用：目录按 `category` 分组，Agent 返回 `enabledPlugins` 与实际工具，工具抽屉支持 Agent/standalone 调试、审批、停止、结果与最近 20 条持久化记录；人工交互自检通过引擎公开通道接入。
 - SDK 拆分为真实 tsup 子路径入口，管理页改用聚焦客户端契约；React Query 归为 peer，Workbench 不再导入 Agent 管理，SDK tarball 删除示例 Python 宿主；SSE 通过 fetch 携带宿主请求头并支持显式停止。
-- 引擎依赖固定到 `codex/plugin-contract-unification` 的 `abf432d3f207a9a02faf5c87560307d14cd392c6` commit；UIKit 对齐 `0.11.1`，参数编辑器支持数值、数组长度与本地引用等 Schema 转换。
+- 引擎依赖固定到 PyPI 正式版 `axc-agent-engine==4.0.2`；UIKit 对齐 `0.11.2`，参数编辑器支持数值、数组长度与本地引用等 Schema 转换。
 - 知识库提供默认 WenSuo-BGE 与 External-Embedding 两种明确模式，统一挂载 `knowledge.index`。外部模式实际调用所选模型生成文档和查询向量；更换模式或模型重建索引，失败保留原有效索引。
 - 删除旧知识库资源挂载和关键词降级路径。模型缺失、配置错误及索引异常直接报告；旧数据通过显式备份迁移，启动时不自动改写。
 - 停止命令等待实际消费者和模型流退出，避免取消、重复停止与关服相互打断清理；重启保留持久记录，不自动恢复执行。
