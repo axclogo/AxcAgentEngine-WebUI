@@ -110,11 +110,21 @@
   word-break: break-word;
 }
 .axc-plugin-debug-history-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   padding: 6px 0;
   border-bottom: 1px solid var(--semi-color-border);
+}
+.axc-plugin-debug-history-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.axc-plugin-debug-history-row summary {
+  cursor: pointer;
+}
+.axc-plugin-debug-history-row pre {
+  width: 100%;
 }
 .axc-plugin-debug details {
   display: flex;

@@ -462,34 +462,36 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
           {history.data?.map((call) => (
             <details key={call.id} className="axc-plugin-debug-history-row">
               <summary>
-                <Tag
-                  color={call.status === 'succeeded' ? 'green' : call.status === 'running' ? 'blue' : 'red'}
-                >
-                  {statusText[call.status]}
-                </Tag>
-                <Typography.Text type="tertiary">
-                  {new Date(call.createdAt).toLocaleString()} · {call.durationMs} ms
-                </Typography.Text>
-                <Button
-                  size="small"
-                  theme="borderless"
-                  disabled={running}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    if (call.agentId && !eligibleAgents.some((agent) => agent.id === call.agentId)) {
-                      notify.error('原调用 Agent 已不可用，不能回填执行上下文');
-                      return;
-                    }
-                    setAgentId(call.agentId ?? '');
-                    setToolName(call.tool);
-                    setContent({ kind: 'value', value: parseJsonValue(call.arguments) });
-                    setConfig(call.config);
-                    setArgumentError('');
-                    setActiveId('');
-                  }}
-                >
-                  回填参数
-                </Button>
+                <div className="axc-plugin-debug-history-summary">
+                  <Tag
+                    color={call.status === 'succeeded' ? 'green' : call.status === 'running' ? 'blue' : 'red'}
+                  >
+                    {statusText[call.status]}
+                  </Tag>
+                  <Typography.Text type="tertiary">
+                    {new Date(call.createdAt).toLocaleString()} · {call.durationMs} ms
+                  </Typography.Text>
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    disabled={running}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      if (call.agentId && !eligibleAgents.some((agent) => agent.id === call.agentId)) {
+                        notify.error('原调用 Agent 已不可用，不能回填执行上下文');
+                        return;
+                      }
+                      setAgentId(call.agentId ?? '');
+                      setToolName(call.tool);
+                      setContent({ kind: 'value', value: parseJsonValue(call.arguments) });
+                      setConfig(call.config);
+                      setArgumentError('');
+                      setActiveId('');
+                    }}
+                  >
+                    回填参数
+                  </Button>
+                </div>
               </summary>
               {call.result?.error && (
                 <Typography.Text type="danger">

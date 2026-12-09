@@ -116,6 +116,7 @@ it('runs a standalone tool through the debugger and reads persisted history', as
   expect(start.mock.calls[0][0]).toMatchObject({ plugin: 'builtin_tools', tool: 'get_time', agentId: null });
   expect((await screen.findAllByText('2026-01-01T00:00:00Z')).length).toBeGreaterThan(0);
   expect(await screen.findByRole('button', { name: '回填参数' })).toBeTruthy();
+  expect(document.querySelector('.axc-plugin-debug-history-summary')).toBeTruthy();
 });
 
 it('refills the original Agent or standalone context without clearing arguments', async () => {
