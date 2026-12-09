@@ -67,6 +67,20 @@ function parameterRows(tool: Pick<ToolDeclaration, 'parameters'>) {
   });
 }
 
+export function selectableDebugTools(
+  plugin: PluginInfo,
+  agentTools: ToolDeclaration[],
+  agentSelected: boolean,
+  loading: boolean,
+  error: unknown,
+) {
+  if (!agentSelected) {
+    return plugin.tools.filter((item) => item.invocation === 'standalone' && item.loadable);
+  }
+  if (loading || error) return [];
+  return agentTools.filter((item) => item.pluginName === plugin.name && item.capabilityAllowed !== false);
+}
+
 /** Host-side debugger for one plugin declaration. / 单个插件声明的宿主调试区。 */
 export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
   const { client } = useStudio<PluginDebugClient>();
@@ -76,6 +90,8 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
     (agent) => agent.enabled && agent.enabledPlugins.includes(plugin.name),
   );
   const standalone = plugin.tools.some((tool) => tool.invocation === 'standalone');
+  const agentLabelId = React.useId();
+  const toolLabelId = React.useId();
   const [agentId, setAgentId] = React.useState('');
   const [toolName, setToolName] = React.useState(plugin.tools[0]?.name ?? '');
   const [config, setConfig] = React.useState<Record<string, unknown>>({});
@@ -95,12 +111,15 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
     queryFn: ({ signal }) => client.agents.tools(agentId, signal),
     enabled: !!agentId,
   });
-  const discovered = (actualTools.data ?? []).filter((item) => item.pluginName === plugin.name);
-  const toolsByName = new Map(plugin.tools.map((item) => [item.name, item]));
-  for (const item of discovered) toolsByName.set(item.name, item);
-  const tools = [...toolsByName.values()];
+  const tools = selectableDebugTools(
+    plugin,
+    actualTools.data ?? [],
+    !!agentId,
+    actualTools.isLoading,
+    actualTools.error,
+  );
   const tool = tools.find((item) => item.name === toolName);
-  const actual = discovered.find((item) => item.name === toolName);
+  const actual = tools.find((item) => item.name === toolName);
   const form = React.useMemo(() => {
     if (!tool) return {};
     try {
@@ -111,27 +130,29 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
   }, [tool]);
 
   React.useEffect(() => {
-    if (!tool && tools[0]) {
-      setToolName(tools[0].name);
+    if (agentId && (actualTools.isLoading || actualTools.error)) return;
+    if (plugin.dynamicTools && agentId && tools.length === 0) return;
+    if (tool) return;
+    const next = tools[0]?.name ?? '';
+    if (next !== toolName) {
+      setToolName(next);
       resetArguments();
     }
-  }, [tool, tools, resetArguments]);
+  }, [agentId, actualTools.isLoading, actualTools.error, plugin.dynamicTools, tool, tools, toolName, resetArguments]);
 
   const dynamicPending = plugin.dynamicTools && !!agentId && !!toolName && !actual && !actualTools.error;
   const unavailable =
     !tool && !dynamicPending
-      ? '请选择工具'
-      : !agentId && tool?.invocation === 'agent'
-        ? '该功能必须指定 Agent'
-        : agentId && actualTools.isLoading
-          ? '正在读取 Agent 工具…'
-          : agentId && actualTools.error
-            ? `读取 Agent 工具失败：${errorText(actualTools.error)}`
-            : agentId && !actual && !dynamicPending
-              ? '当前 Agent 未启用该工具或出现条件不满足'
-              : actual?.capabilityAllowed === false
-                ? `未授权能力：${actual.capability || 'unknown'}`
-                : '';
+      ? agentId && !actualTools.isLoading && !actualTools.error && tools.length === 0
+        ? '当前 Agent 未启用该插件工具或出现条件不满足'
+        : '请选择工具'
+      : agentId && actualTools.isLoading
+        ? '正在读取 Agent 工具…'
+        : agentId && actualTools.error
+          ? `读取 Agent 工具失败：${errorText(actualTools.error)}`
+          : agentId && !actual && !dynamicPending
+            ? '当前 Agent 未启用该工具或出现条件不满足'
+            : '';
 
   const active = useQuery({
     queryKey: [...keys.plugins, 'tool-call', activeId],
@@ -207,9 +228,9 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
       <Typography.Title heading={6}>工具调试</Typography.Title>
       <div className="axc-plugin-debug-grid">
         <label>
-          <Typography.Text type="tertiary">Agent</Typography.Text>
+          <Typography.Text id={agentLabelId} type="tertiary">Agent</Typography.Text>
           <Select
-            aria-label="调试 Agent"
+            aria-labelledby={agentLabelId}
             className="axc-plugin-debug-fill"
             value={agentId}
             optionList={agentOptions}
@@ -221,9 +242,9 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
           />
         </label>
         <label>
-          <Typography.Text type="tertiary">功能</Typography.Text>
+          <Typography.Text id={toolLabelId} type="tertiary">功能</Typography.Text>
           <Select
-            aria-label="调试功能"
+            aria-labelledby={toolLabelId}
             className="axc-plugin-debug-fill"
             value={toolName}
             optionList={tools.map((item) => ({ value: item.name, label: item.displayName || item.name }))}
@@ -231,7 +252,7 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
               setToolName(String(value));
               resetArguments();
             }}
-            disabled={running || !tools.length}
+            disabled={running || (!!agentId && (actualTools.isLoading || !!actualTools.error)) || !tools.length}
           />
         </label>
       </div>

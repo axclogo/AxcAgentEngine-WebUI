@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StudioProvider } from '../src/provider';
 import type { ToolCatalogClient } from '../src/client';
 import { ToolCatalog } from '../src/studio/tools';
+import { selectableDebugTools } from '../src/studio/plugin-debug';
 import { toolCallInputSchema, type Agent, type PluginInfo, type ToolCall } from '../src/studio/schema';
 
 const plugin: PluginInfo = {
@@ -186,4 +187,34 @@ it('refills the original Agent or standalone context without clearing arguments'
       }),
     ),
   );
+});
+
+it('only offers loadable standalone tools and tools actually available to the selected Agent', () => {
+  const mixedPlugin: PluginInfo = {
+    ...plugin,
+    tools: [
+      ...plugin.tools,
+      {
+        ...plugin.tools[0],
+        name: 'agent_only',
+        displayName: '仅 Agent 工具',
+        invocation: 'agent',
+      },
+      {
+        ...plugin.tools[0],
+        name: 'not_loadable',
+        displayName: '不可加载工具',
+        loadable: false,
+      },
+    ],
+  };
+  const agentTools = [
+    { ...plugin.tools[0], pluginName: plugin.name, capabilityAllowed: true },
+    { ...mixedPlugin.tools[1], pluginName: plugin.name, capabilityAllowed: false },
+  ];
+
+  expect(selectableDebugTools(mixedPlugin, agentTools, false, false, null).map((tool) => tool.name)).toEqual(['get_time']);
+  expect(selectableDebugTools(mixedPlugin, agentTools, true, false, null).map((tool) => tool.name)).toEqual(['get_time']);
+  expect(selectableDebugTools(mixedPlugin, agentTools, true, true, null)).toEqual([]);
+  expect(selectableDebugTools(mixedPlugin, agentTools, true, false, new Error('failed'))).toEqual([]);
 });
