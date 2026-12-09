@@ -1,5 +1,12 @@
 import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
+
+// jsdom does not run Lottie's animation loop; avoid timers surviving test teardown.
+// jsdom 不运行 Lottie 动画循环，避免计时器在测试环境销毁后继续执行。
+vi.mock('lottie-web', () => ({
+  default: { loadAnimation: vi.fn(() => ({ destroy: vi.fn() })) },
+}));
+
 afterEach(cleanup);
 globalThis.ResizeObserver = class {
   observe() {}

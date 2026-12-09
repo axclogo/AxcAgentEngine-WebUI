@@ -30,7 +30,7 @@ npm run test:package
 | `tests/sdk-boundary.test.mjs`      | 包版本与 lockfile 依赖归属、逐页 export/entry、根入口无兼容页面导出、Workbench 无管理/插件硬依赖、管理页聚焦客户端契约、Provider 不改 body                                                                                 |
 | `scripts/check_engine_boundary.py` | 服务端、脚本与测试只导入引擎公开门面、插件 host 或 sidecar 包根，不访问引擎私有属性                                                                                                                                        |
 
-安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.11.2）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器；SDK 边界可运行 `node --test tests/sdk-boundary.test.mjs`，只读取清单与源码，不构建、不安装。
+安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.11.3）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器；SDK 边界可运行 `node --test tests/sdk-boundary.test.mjs`，只读取清单与源码，不构建、不安装。
 
 jsdom 不计算虚拟列表尺寸，`tests/geometry.ts` 只提供宿主测试环境的尺寸桩，卸载后恢复原始 DOM 属性，不进入运行时包。CodeMirror 的 Range 测量桩同样只用于测试；几何布局、颜色和焦点由真实浏览器检查。
 
