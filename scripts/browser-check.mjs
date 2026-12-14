@@ -1043,7 +1043,9 @@ try {
     for (const width of [1360, 375]) {
       await page.setViewportSize({ width, height: 900 });
       await page.locator('.axc-code-block').first().waitFor();
-      assert.ok((await page.locator('.axc-code-block').count()) >= 3, '代码块样式入口已加载');
+      // Two mermaid fences render as diagrams, so the fixture has two code blocks; both style entries must load.
+      // 两个 mermaid 围栏渲染为关系图，夹具只剩两个代码块；两处代码块样式入口都必须加载。
+      assert.ok((await page.locator('.axc-code-block').count()) >= 2, '代码块样式入口已加载');
       await page.locator('.qa-richtext svg').first().waitFor();
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

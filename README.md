@@ -22,7 +22,7 @@
 
 ## 发布与安装包
 
-`@axclogo/agent-workbench` 发布到 npm，安装使用 `npm install @axclogo/agent-workbench@0.2.1`。源码仓库不创建 GitHub Release；发布前完成构建、测试和打包检查。
+`@axclogo/agent-workbench` 发布到 npm，安装使用 `npm install @axclogo/agent-workbench@0.3.0`。源码仓库不创建 GitHub Release；发布前完成构建、测试和打包检查。
 
 ## 目录
 

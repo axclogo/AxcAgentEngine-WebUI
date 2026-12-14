@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-14)
 
 - UIKit 升级到 `0.12.0`：表格、JSON 编辑器、Chat、Dialog/Drawer 与关系图全部迁移到新接口，删除旧名与内部样式覆盖。
 - ChatComposer 只保留 `send` / `queue`，宿主显式映射引擎的即时插话与优先排队；运行中无直接发送能力时仍可排队。
