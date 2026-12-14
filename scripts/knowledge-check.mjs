@@ -153,7 +153,7 @@ try {
   await dialog.getByRole('combobox', { name: '检索模式' }).click();
   await page.getByText('External-Embedding', { exact: true }).click();
   await dialog.getByRole('combobox', { name: '向量模型' }).waitFor();
-  await dialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  await dialog.getByRole('button', { name: '确定', exact: true }).click();
   assert.equal(await dialog.count(), 1);
   await dialog.getByRole('combobox', { name: '向量模型' }).click();
   await page.getByRole('option', { name: /bge-b/ }).click();
@@ -167,7 +167,7 @@ try {
       await page.screenshot({ path: join(evidence, `knowledge-external-${theme}-${width}.png`) });
     }
   }
-  await dialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  await dialog.getByRole('button', { name: '确定', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.ok(
     (await request('/api/knowledge')).some(

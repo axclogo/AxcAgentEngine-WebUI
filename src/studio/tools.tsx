@@ -4,6 +4,7 @@ import { IconPuzzle } from '@douyinfe/semi-icons';
 import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
 import { Drawer } from '@axclogo/uikit/drawer';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';

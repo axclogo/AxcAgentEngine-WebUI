@@ -3,13 +3,23 @@ import { ResourceStore, resourceKey, type ResourceClient, type Resource, type Co
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function useResource(host: ResourceClient, resource: Resource) {
   const key = resourceKey(resource);
+  // A new host or resource key needs a fresh event store. / 更换宿主或资源键需要独立的事件存储。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const store = useMemo(() => new ResourceStore(), [host, key]);
+  // Resource identity is its serialized key; callers may pass a fresh inline object on every render.
+  // 资源身份由序列化键决定；调用方可以在每次渲染时传入新对象。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableResource = useMemo(() => resource, [key]);
   const [, render] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Command locks belong to one store, so replacing the host also releases the old lock.
+  // 命令锁属于一个存储，更换宿主时同时释放旧锁。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const lifecycle = useMemo(() => ({ active: true, locked: false }), [store]);
   useEffect(() => {
-    lifecycle.active = true;
+    const lifecycleState = lifecycle;
+    lifecycleState.active = true;
     let live = true;
     const controllers = new Set<AbortController>();
     setError('');
@@ -21,7 +31,7 @@ export function useResource(host: ResourceClient, resource: Resource) {
       const controller = new AbortController();
       controllers.add(controller);
       host
-        .snapshot(resource, controller.signal)
+        .snapshot(stableResource, controller.signal)
         .then((s) => {
           if (live) {
             store.snapshot(s);
@@ -35,7 +45,7 @@ export function useResource(host: ResourceClient, resource: Resource) {
         .finally(() => controllers.delete(controller));
     };
     const off = host.subscribe(
-      resource,
+      stableResource,
       (e) => {
         if (live) {
           store.event(e);
@@ -48,11 +58,11 @@ export function useResource(host: ResourceClient, resource: Resource) {
     refresh();
     return () => {
       live = false;
-      lifecycle.active = false;
+      lifecycleState.active = false;
       off();
       controllers.forEach((c) => c.abort());
     };
-  }, [host, key, store, lifecycle]);
+  }, [host, stableResource, store, lifecycle]);
   const command = useCallback(
     async (c: Command) => {
       if (lifecycle.locked) throw new Error('上一条命令仍在提交');
@@ -60,7 +70,7 @@ export function useResource(host: ResourceClient, resource: Resource) {
       setBusy(true);
       setError('');
       try {
-        const result = await host.command(resource, c);
+        const result = await host.command(stableResource, c);
         if (lifecycle.active) {
           result.events?.forEach((e) => store.event(e));
           render((n) => n + 1);
@@ -74,7 +84,7 @@ export function useResource(host: ResourceClient, resource: Resource) {
         if (lifecycle.active) setBusy(false);
       }
     },
-    [host, key, store, lifecycle],
+    [host, stableResource, store, lifecycle],
   );
   return { snapshot: store.value, error, busy, command };
 }

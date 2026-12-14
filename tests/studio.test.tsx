@@ -695,12 +695,12 @@ it('knowledge defaults to BGE and only external mode offers a required embedding
   fireEvent.click(option);
   fireEvent.animationEnd(popup);
   expect(await dialog().findByText(/内存参考索引/)).toBeTruthy();
-  fireEvent.click(dialog().getByRole('button', { name: 'confirm' }));
+  fireEvent.click(dialog().getByRole('button', { name: '确定' }));
   await waitFor(() => expect(dialog().getAllByText('请选择向量模型').length).toBeGreaterThan(0));
   expect(c.knowledge.create).not.toHaveBeenCalled();
   fireEvent.click(dialog().getByRole('combobox', { name: '向量模型' }));
   fireEvent.click(await screen.findByText('emb-1', { exact: true }));
-  fireEvent.click(dialog().getByRole('button', { name: 'confirm' }));
+  fireEvent.click(dialog().getByRole('button', { name: '确定' }));
   await waitFor(() =>
     expect(c.knowledge.create).toHaveBeenCalledWith(
       expect.objectContaining({

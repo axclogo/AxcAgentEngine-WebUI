@@ -2,8 +2,9 @@ import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Card, Empty, Space, TabPane, Tabs, Tag, Typography } from '@douyinfe/semi-ui';
 import { IconAlertTriangle, IconBulb, IconCoinMoneyStroked } from '@douyinfe/semi-icons';
-import { DataTable, type DataColumn } from '@axclogo/uikit/table';
+import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
@@ -338,7 +339,7 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
     const rows = Object.entries(data)
       .sort((a, b) => b[1] - a[1])
       .map(([k, v]) => ({ k, v }));
-    const columns: DataColumn<{ k: string; v: number }>[] = [
+    const columns: TableColumn<{ k: string; v: number }>[] = [
       { key: 'k', title: '名称', ellipsis: true, render: ({ row }) => label(row.k) },
       {
         key: 'v',
@@ -352,11 +353,11 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
         <Typography.Title heading={6} className="axc-analytics-h">
           {title}
         </Typography.Title>
-        <DataTable rows={rows} rowKey="k" columns={columns} />
+        <BaseTable rows={rows} rowKey="k" columns={columns} />
       </section>
     );
   };
-  const findingColumns: DataColumn<Finding>[] = [
+  const findingColumns: TableColumn<Finding>[] = [
     {
       key: 'title',
       title: '发现',
@@ -400,7 +401,7 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
           <Typography.Title heading={6} className="axc-analytics-h">
             优化建议
           </Typography.Title>
-          <DataTable<Finding> rows={r.findings} rowKey="title" columns={findingColumns} />
+          <BaseTable<Finding> rows={r.findings} rowKey="title" columns={findingColumns} />
         </section>
       )}
     </div>

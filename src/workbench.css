@@ -343,12 +343,3 @@
     opacity: 1;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .axc-wb-dot.is-running {
-    animation: none;
-  }
-  .axc-wb-caret,
-  .axc-wb-node-actions {
-    transition: none;
-  }
-}

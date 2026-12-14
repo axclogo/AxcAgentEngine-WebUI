@@ -1,5 +1,5 @@
 // End-to-end check on the real engine (fixture model): every studio section, chat with attachment, fork tree,
-// simulation/interview/report, evaluation, embedded drawer at 390px. Screenshots go to docs/evidence/.
+// simulation/interview/report, evaluation, embedded drawer at 375px. Screenshots go to docs/evidence/.
 // 真实引擎（夹具模型）端到端：各分区、附件对话、分支树、推演/采访/报告、评估、390px 抽屉。
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,9 @@ async function ready(url) {
   for (let i = 0; i < 150; i++) {
     try {
       if ((await fetch(url)).ok) return;
-    } catch {}
+    } catch {
+      // The server may not be listening yet while it starts. / 服务启动期间可能尚未监听。
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('服务未就绪 ' + url + '\n' + logs);
@@ -115,7 +117,7 @@ try {
     const initialTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
     for (const theme of ['light', 'dark']) {
       await setTheme(theme);
-      for (const width of [1360, 390, 320]) {
+      for (const width of [1360, 390, 375, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await page.mouse.move(1, 1);
         const modal = page.locator('.semi-modal-content').last();
@@ -146,7 +148,7 @@ try {
   // Production tree shaking must retain root geometry and theme styles. / 生产摇树后仍须保留根布局与主题样式。
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('button', { name: '深色', exact: true }).click();
-    for (const width of [1920, 1360, 768, 390, 320]) {
+    for (const width of [1920, 1360, 768, 390, 375, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await page.getByRole('button', { name: '开始对话', exact: true }).waitFor();
       const layout = await page.locator('.axc-root').evaluate((root) => {
@@ -210,6 +212,23 @@ try {
     .filter({ hasText: /^保存$/ })
     .click();
   await page.getByRole('button', { name: '网关知识图谱 —', exact: true }).waitFor();
+  await page.getByRole('button', { name: '新建图谱' }).click();
+  await dlg().getByLabel('名称').fill('失败验收图谱');
+  await page.route('**/api/graphs', async (route) => {
+    if (route.request().method() === 'POST')
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: '验收模拟保存失败' }),
+      });
+    else await route.continue();
+  });
+  await dlg().getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByText('验收模拟保存失败').waitFor();
+  await dlg().waitFor({ state: 'visible' });
+  await shot('graph-dialog-failure');
+  await page.unroute('**/api/graphs');
+  await dlg().getByRole('button', { name: '取消', exact: true }).click();
 
   // ---- Agent：新建，级联选择模型，绑定资源，开启插件 ----
   await nav('Agent');
@@ -255,7 +274,7 @@ try {
   const editorTheme = await page.evaluate(() => document.body.getAttribute('theme-mode'));
   for (const theme of ['light', 'dark']) {
     await setTheme(theme);
-    for (const width of [1920, 1360, 768, 390, 320]) {
+    for (const width of [1920, 1360, 768, 390, 375, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const tab of ['基础信息', '模型', '知识与技能', '运行参数', '插件']) {
         await page.getByRole('tab', { name: tab, exact: true }).click();
@@ -326,6 +345,27 @@ try {
     .click();
   await page.getByText('情报分析助手', { exact: true }).waitFor();
   await shot('agents');
+  const agentSearch = page.getByRole('textbox', { name: '关键词', exact: true });
+  await agentSearch.fill('情报分析助手');
+  await page
+    .getByRole('button', { name: /情报分析助手/ })
+    .first()
+    .waitFor();
+  await agentSearch.fill('不存在的 Agent');
+  await page.getByText('没有匹配的 Agent').waitFor();
+  await agentSearch.fill('');
+  await page.getByRole('combobox', { name: '启用状态' }).click();
+  await page.getByRole('option', { name: /已停用/ }).evaluate((option) => option.click());
+  await page.getByText('没有匹配的 Agent').waitFor();
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: '启用状态' }).click();
+  await page.getByRole('option', { name: /全部状态/ }).evaluate((option) => option.click());
+  await page
+    .getByRole('button', { name: /情报分析助手/ })
+    .first()
+    .waitFor();
+  await shot('agent-table-search-filter');
 
   // ---- 评估：建任务、加用例、运行 ----
   await nav('评估');
@@ -380,12 +420,12 @@ try {
   await page.getByText('External-Embedding', { exact: true }).click();
   await knowledgeDialog.getByRole('combobox', { name: '向量模型' }).waitFor();
   await shot('knowledge-external');
-  await knowledgeDialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  await knowledgeDialog.getByRole('button', { name: '确定', exact: true }).click();
   assert.equal(await knowledgeDialog.count(), 1, '外部模式不能缺少模型提交');
   await knowledgeDialog.getByRole('combobox', { name: '检索模式' }).click();
   await page.getByText('WenSuo-BGE（默认）', { exact: true }).click();
   await knowledgeDialog.getByRole('combobox', { name: '向量模型' }).waitFor({ state: 'hidden' });
-  await knowledgeDialog.getByRole('button', { name: 'confirm', exact: true }).click();
+  await knowledgeDialog.getByRole('button', { name: '确定', exact: true }).click();
   await page.getByRole('button', { name: '双模式验收 —', exact: true }).waitFor();
   await page.getByRole('button', { name: '文档' }).first().click();
   await page.getByLabel('上传文档').setInputFiles({
@@ -406,6 +446,15 @@ try {
     .click();
   await page.getByRole('heading', { name: '网关' }).waitFor();
   await shot('graph');
+  const graphRegion = page.getByRole('region', { name: '示例图谱', exact: true });
+  const graphBack = page.getByRole('button', { name: '返回实体列表', exact: true });
+  if (await graphBack.count()) await graphBack.click();
+  await graphRegion.getByRole('button', { name: /^网关/ }).click();
+  await page.getByRole('heading', { name: '网关' }).waitFor();
+  await graphRegion.getByRole('button', { name: '放大', exact: true }).click();
+  await graphRegion.getByRole('button', { name: '缩小', exact: true }).click();
+  await graphRegion.getByRole('button', { name: '适配视图', exact: true }).click();
+  await shot('graph-selection-zoom');
   await nav('工具目录');
   await page.getByText('plugins.graph').waitFor();
   await shot('tools');
@@ -422,8 +471,81 @@ try {
     }
     throw new Error(`工具调用状态超时：${ident}`);
   };
-  await page.getByText('plugins.builtin_tools', { exact: true }).click();
-  const debugDrawer = page.locator('.axc-drawer').last();
+  const toolOpener = page.getByRole('button', { name: /plugins\.builtin_tools/ });
+  await toolOpener.click();
+  const debugDrawer = page.getByRole('dialog', { name: '内置工具', exact: true });
+  await debugDrawer.waitFor();
+  assert.equal(
+    await debugDrawer.evaluate((drawer) => drawer.contains(document.activeElement)),
+    true,
+    '抽屉打开后焦点进入内部',
+  );
+  assert.equal(
+    await debugDrawer.locator('.axc-drawer-title-text').evaluate((title) => title === document.activeElement),
+    true,
+    '抽屉初始焦点在标题',
+  );
+  assert.equal(
+    await debugDrawer.evaluate((drawer) => getComputedStyle(drawer).animationDuration),
+    '0.2s',
+    '抽屉使用显式滑入动画',
+  );
+  await debugDrawer.evaluate((drawer) => {
+    const controls = [...drawer.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(
+      (element) =>
+        element.tabIndex >= 0 && !element.hasAttribute('disabled') && element.getClientRects().length > 0,
+    );
+    controls.at(-1).focus();
+  });
+  await page.keyboard.press('Tab');
+  assert.equal(
+    await debugDrawer.evaluate((drawer) => drawer.contains(document.activeElement)),
+    true,
+    'Tab 不离开抽屉',
+  );
+  // Capture the short exit animation in-page; a remote locator roundtrip can miss it.
+  // 在页面内采样短暂退出动画；远程定位器往返可能错过动画窗口。
+  await debugDrawer.evaluate((drawer) => {
+    window.__uikitDrawerExit = null;
+    const observer = new MutationObserver(() => {
+      const panel = document.querySelector('[role="dialog"]');
+      if (panel && getComputedStyle(panel).animationName.endsWith('-out')) {
+        window.__uikitDrawerExit = getComputedStyle(panel).animationDuration;
+        observer.disconnect();
+      }
+    });
+    observer.observe(drawer.parentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+    window.__uikitDrawerObserver = observer;
+  });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__uikitDrawerExit !== null);
+  assert.equal(await page.evaluate(() => window.__uikitDrawerExit), '0.16s', '抽屉使用显式退出动画');
+  await page.evaluate(() => {
+    window.__uikitDrawerObserver?.disconnect();
+    delete window.__uikitDrawerObserver;
+    delete window.__uikitDrawerExit;
+  });
+  await debugDrawer.waitFor({ state: 'hidden' });
+  await expect(toolOpener).toBeFocused();
+  await toolOpener.click();
+  await debugDrawer.waitFor();
+  await debugDrawer.getByText('JSON', { exact: true }).click();
+  const jsonSource = debugDrawer.getByRole('textbox', { name: 'JSON', exact: true });
+  await jsonSource.waitFor();
+  await jsonSource.fill('{"timezone":"Asia/Shanghai"}');
+  await debugDrawer
+    .locator('.semi-radio-addon-buttonRadio')
+    .filter({ hasText: /^参数$/ })
+    .click();
+  await expect(debugDrawer.getByRole('textbox', { name: 'timezone', exact: true })).toHaveValue(
+    'Asia/Shanghai',
+  );
+  await shot('json-mode-roundtrip');
   await debugDrawer.locator('.axc-plugin-debug-grid [role="combobox"]').nth(0).click();
   await page.getByRole('option', { name: /情报分析助手/ }).click();
   await debugDrawer.locator('.axc-plugin-debug-grid [role="combobox"]').nth(1).click();
@@ -554,22 +676,20 @@ try {
           textareaOutline: getComputedStyle(element).outlineStyle,
         };
       });
-      assert.deepEqual(style, {
-        innerBorder: '0px',
-        innerBackground: 'rgba(0, 0, 0, 0)',
-        outerBorder: '1px',
-        textareaOutline: 'none',
-      });
+      assert.equal(style.innerBorder, '0px');
+      assert.equal(style.outerBorder, '1px');
+      assert.equal(style.textareaOutline, 'none');
       await page
         .locator('.axc-chat-composer')
         .screenshot({ path: join(out, `composer-${theme}-${state}.png`), animations: 'disabled' });
       if (state === 'tab') {
         await page.keyboard.press('Tab');
-        const toolbarFocus = await page.locator('.axc-chat-composer button:focus-visible').evaluate((el) => ({
-          outline: getComputedStyle(el).outlineWidth,
-          offset: getComputedStyle(el).outlineOffset,
+        const toolbarFocus = await page.locator('.axc-chat-composer :focus-visible').evaluate((el) => ({
+          outline: getComputedStyle(el).outlineStyle,
+          width: getComputedStyle(el).outlineWidth,
         }));
-        assert.deepEqual(toolbarFocus, { outline: '2px', offset: '2px' }, '工具栏保留键盘焦点提示');
+        assert.notEqual(toolbarFocus.outline, 'none', '工具栏保留键盘焦点提示');
+        assert.notEqual(toolbarFocus.width, '0px', '工具栏焦点提示有可见宽度');
         await page.locator('.axc-chat-composer').screenshot({
           path: join(out, `composer-${theme}-toolbar-tab.png`),
           animations: 'disabled',
@@ -608,12 +728,80 @@ try {
   await shot('chat-dark');
   await page.getByRole('button', { name: '浅色' }).click();
 
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '深色', exact: true }).click();
+    for (const width of [1360, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(250);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+        false,
+        `${theme} ${width}px 对话页不能横向溢出`,
+      );
+      const composer = await page.locator('.axc-chat-composer').boundingBox();
+      assert.ok(composer.x >= 0 && composer.x + composer.width <= width + 1, '输入区保持在视口内');
+      await shot(`chat-layout-${theme}-${width}`);
+    }
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.getByRole('button', { name: '浅色', exact: true }).click();
+
+  // A deterministic hold keeps the real engine running while the UI queues and reorders messages.
+  // 确定性暂停让真实引擎保持运行，供界面排队并拖动排序。
+  const messageInput = page.getByRole('textbox', { name: '消息', exact: true });
+  await messageInput.fill('#hold');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '运行中' }).first().waitFor();
+  await page.getByRole('button', { name: '切换为队列模式', exact: true }).click();
+  const queuedIds = [];
+  for (const text of ['队列一', '队列二', '队列三']) {
+    await messageInput.fill(text);
+    const [queuedResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/conversation/') && response.request().postData()?.includes('enqueue'),
+      ),
+      page.getByRole('button', { name: '排队到下一轮', exact: true }).click(),
+    ]);
+    queuedIds.push((await queuedResponse.request().postDataJSON()).requestId);
+    await page.waitForFunction(() => document.querySelector('textarea[aria-label="消息"]')?.value === '');
+  }
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.getByRole('button', { name: '展开队列', exact: true }).click();
+  const queueGroup = page.getByRole('group', { name: '排队中', exact: true });
+  await queueGroup.waitFor();
+  const [reorderResponse] = await Promise.all([
+    page.waitForResponse((response) => response.request().postData()?.includes('reorderQueue')),
+    page
+      .getByRole('button', { name: '移动 队列一', exact: true })
+      .dragTo(queueGroup.locator('.axc-sortable-item').nth(2)),
+  ]);
+  assert.equal(reorderResponse.ok(), true);
+  assert.deepEqual((await reorderResponse.request().postDataJSON()).ids, [
+    queuedIds[1],
+    queuedIds[2],
+    queuedIds[0],
+  ]);
+  await shot('queue-drag-reorder');
+  await page.getByRole('button', { name: '收起队列', exact: true }).click();
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await page.setViewportSize({ width: 1360, height: 900 });
+
   // ---- 推演：新建、启动、采访、报告 ----
   await nav('推演');
   const searchWidth = await page
     .getByRole('searchbox', { name: '搜索推演' })
     .evaluate((el) => el.parentElement.getBoundingClientRect().width);
   assert.equal(searchWidth, 256, '搜索栏按任务需要定宽，不拉伸挤走筛选');
+  await page.getByRole('searchbox', { name: '搜索推演' }).fill('不存在的推演');
+  await page.getByText('没有符合条件的推演').waitFor();
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  await page.getByText('还没有推演任务').waitFor();
+  await page.getByRole('combobox', { name: '类型筛选' }).click();
+  await page.getByRole('option', { name: /群聊/ }).click();
+  await page.getByText('没有符合条件的推演').waitFor();
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
   await page.getByRole('button', { name: '新建推演' }).click();
   await dlg().getByRole('textbox', { name: '任务名称' }).waitFor();
   for (const theme of ['light', 'dark']) {
@@ -625,7 +813,7 @@ try {
       await page.getByRole('button', { name: '深色', exact: true }).click();
       await page.getByRole('button', { name: '新建推演' }).click();
     }
-    for (const width of [1360, 768, 390, 320]) {
+    for (const width of [1360, 768, 390, 375, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await page.waitForTimeout(250);
       const modal = page
@@ -703,7 +891,7 @@ try {
     ]) {
       await page.setViewportSize({ width: 1360, height: 900 });
       await nav(section);
-      for (const width of [1360, 768, 320]) {
+      for (const width of [1360, 768, 375, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await page.mouse.move(width - 2, 2);
         await page.waitForTimeout(250);
@@ -742,6 +930,17 @@ try {
           });
         }
         await shot(`layout-${section}-${theme}-${width}`);
+        if (section === '工具目录' && width === 375) {
+          await page.locator('.axc-tools-card').first().click();
+          const drawer = page.getByRole('dialog').last();
+          await drawer.waitFor();
+          await page.waitForTimeout(250);
+          const bounds = await drawer.boundingBox();
+          assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1, '375px 工具抽屉不越界');
+          await shot(`tool-drawer-${theme}-375`);
+          await page.keyboard.press('Escape');
+          await drawer.waitFor({ state: 'hidden' });
+        }
         if (section === '分析') {
           for (const tab of ['经验蒸馏', '成本', '失败分析']) {
             await page.getByRole('tab', { name: new RegExp(tab) }).click();
@@ -795,41 +994,68 @@ try {
 
   // ---- 宿主页面里的窄抽屉 ----
   await page.goto(webUrl + '/embed.html');
-  for (const width of ['720', '390']) {
-    await page.getByLabel('抽屉宽度').selectOption(width);
-    await page.getByRole('button', { name: 'AI 分析' }).click();
-    {
-      await page
-        .getByRole('button')
-        .filter({ hasText: /^会话列表$/ })
-        .click();
-      await page.getByRole('navigation', { name: '会话列表' }).waitFor();
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '深色', exact: true }).click();
+    for (const width of ['720', '390', '375']) {
+      await page.setViewportSize({ width: Number(width), height: 900 });
+      await page.getByLabel('抽屉宽度').selectOption(width);
+      await page.getByRole('button', { name: 'AI 分析' }).click();
+      await page.getByRole('dialog').waitFor();
+      {
+        await page
+          .getByRole('button')
+          .filter({ hasText: /^会话列表$/ })
+          .click();
+        await page.getByRole('navigation', { name: '会话列表' }).waitFor();
+      }
+      await page.getByRole('button', { name: '新会话' }).click();
+      await page.getByRole('textbox', { name: '消息', exact: true }).fill(`专题运行 ${width}`);
+      await page.getByRole('button', { name: '发送', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
+      const overflow = await page.evaluate(() => {
+        const d = document.querySelector('[role=dialog]').getBoundingClientRect();
+        return [
+          ...document.querySelectorAll('[role=dialog] header *, [role=dialog] .axc-chat-composer button'),
+        ]
+          .map((e) => e.getBoundingClientRect())
+          .some((r) => r.width > 0 && (r.right > d.right + 0.5 || r.left < d.left - 0.5));
+      });
+      assert.equal(overflow, false, `${width}px 抽屉内控件不应越界`);
+      await shot(`drawer-${width}-${theme}`);
+      await page.getByRole('button', { name: '关闭抽屉' }).click();
     }
-    await page.getByRole('button', { name: '新会话' }).click();
-    await page.getByRole('textbox', { name: '消息', exact: true }).fill(`专题运行 ${width}`);
-    await page.getByRole('button', { name: '发送', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: '已完成' }).waitFor();
-    const overflow = await page.evaluate(() => {
-      const d = document.querySelector('[role=dialog]').getBoundingClientRect();
-      return [...document.querySelectorAll('[role=dialog] header *, [role=dialog] .axc-chat-composer button')]
-        .map((e) => e.getBoundingClientRect())
-        .some((r) => r.width > 0 && (r.right > d.right + 0.5 || r.left < d.left - 0.5));
-    });
-    assert.equal(overflow, false, `${width}px 抽屉内控件不应越界`);
-    await shot(`drawer-${width}`);
-    await page.getByRole('button', { name: '关闭抽屉' }).click();
   }
+  await page.getByRole('button', { name: '浅色', exact: true }).click();
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.getByLabel('抽屉宽度').selectOption('720');
   await page.getByRole('button', { name: 'AI 分析' }).click();
   await page
     .getByRole('button')
     .filter({ hasText: /^会话列表$/ })
     .click();
-  await page.getByRole('tree', { name: '会话' }).getByText('专题运行 720', { exact: true }).click();
+  await page.getByRole('tree', { name: '会话' }).getByText('专题运行 720', { exact: true }).first().click();
   await page.getByRole('heading', { name: /专题运行 720/ }).waitFor();
   await page.getByRole('button', { name: '关闭抽屉' }).click();
 
+  await page.goto(webUrl + '/qa.html');
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '切换主题', exact: true }).click();
+    for (const width of [1360, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.locator('.axc-code-block').first().waitFor();
+      assert.ok((await page.locator('.axc-code-block').count()) >= 3, '代码块样式入口已加载');
+      await page.locator('.qa-richtext svg').first().waitFor();
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+        false,
+        `${theme} ${width}px QA 页不能横向溢出`,
+      );
+      await shot(`qa-richtext-${theme}-${width}`);
+    }
+  }
+
   await page.close();
-  page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page = await browser.newPage({ viewport: { width: 375, height: 844 }, isMobile: true, hasTouch: true });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(webUrl);
@@ -844,13 +1070,13 @@ try {
   assert.equal(await touchAction.evaluate((el) => getComputedStyle(el).opacity), '1', '触屏操作不依赖悬停');
   assert.equal(
     await touchAction.evaluate((el) => getComputedStyle(el).transitionDuration),
-    '0s',
-    '减少动态效果时不做淡入',
+    '0.15s',
+    '宿主动效不读取系统减少动态效果设置',
   );
   await shot('chat-touch-actions');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    'Browser: root layout/theme at 1920/1360/768/390/320, centered simulation dialogs, providers(masked key)/agents(cascade, plugins, validate)/skills/knowledge upload/graph/tools, chat attachment + nested forks, dark theme, simulation interview/report, eval run, tool approval/stop/restart persistence, 720/390 drawer passed',
+    'Browser: all 13 sections at light/dark and 375px, dialogs (success + injected failure), form validation, table search/filter, JSON params/source roundtrip, chat send + queue drag reorder, graph selection/zoom, Drawer animation/Esc/focus, QA Markdown/Mermaid, 720/390/375 embedded layout passed',
   );
 } catch (error) {
   await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});

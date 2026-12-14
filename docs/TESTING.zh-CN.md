@@ -4,6 +4,7 @@
 
 ```sh
 npm run typecheck
+npm run lint
 npm test
 node --test tests/sdk-boundary.test.mjs tests/package-check-version.test.mjs
 .venv/bin/python scripts/check_engine_boundary.py
@@ -20,17 +21,17 @@ npm run test:package
 
 ## 自动检查
 
-| 入口                               | 覆盖内容                                                                                                                                                                                                                   |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/*.test.ts(x)`               | 事件合并、订阅清理、IME、错误反馈、附件取消与重试、队列原位编辑、取回确认、跨会话草稿、慢发送回执、新编辑保护、表单校验与弹窗焦点、Provider 主题/语言、Query 命名空间                                                      |
-| `tests/test_*.py`                  | 范围与权限、幂等、持久化、分叉、人工审批、插件装配、知识库模式、索引原子更新、资源关闭、取消及重启                                                                                                                         |
-| `scripts/browser-check.mjs`        | 实际 HTTP 宿主、全部 13 个已接入导航页、Agent 五个页签与自检配置、工具调试/审批/停止/重启后持久化历史、弹窗、附件对话、分叉、推演/采访/报告、评估、窄屏嵌入                                                                |
-| `scripts/knowledge-check.mjs`      | 真实 BGE 检索、引用与阅读；真实 HTTP 文档/查询向量；模式与模型切换重建；停服重启及页面模式选择                                                                                                                             |
-| `scripts/package-check.mjs`        | 打包后干净消费端安装、全部 focused entry、共享 peer、公开类型、ToolCatalog 实际浏览器挂载、tarball 不含 server；指定本地 UIKit 制品时验证复杂 Schema 转换；不安装 React Flow/Dagre 的 RelationGraph + 样式 Vite 7 生产构建 |
-| `tests/sdk-boundary.test.mjs`      | 包版本与 lockfile 依赖归属、逐页 export/entry、根入口无兼容页面导出、Workbench 无管理/插件硬依赖、管理页聚焦客户端契约、Provider 不改 body                                                                                 |
-| `scripts/check_engine_boundary.py` | 服务端、脚本与测试只导入引擎公开门面、插件 host 或 sidecar 包根，不访问引擎私有属性                                                                                                                                        |
+| 入口                               | 覆盖内容                                                                                                                                                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tests/*.test.ts(x)`               | 事件合并、订阅清理、IME、错误反馈、附件取消与重试、队列原位编辑、取回确认、跨会话草稿、慢发送回执、新编辑保护、表单校验与弹窗焦点、Provider 主题/语言、Query 命名空间                                                                                  |
+| `tests/test_*.py`                  | 范围与权限、幂等、持久化、分叉、人工审批、插件装配、知识库模式、索引原子更新、资源关闭、取消及重启                                                                                                                                                     |
+| `scripts/browser-check.mjs`        | 实际 HTTP 宿主、全部 13 个已接入导航页、Agent 五个页签与自检配置、工具调试/审批/停止/重启后持久化历史、弹窗成功与注入失败、附件对话、分叉、推演/采访/报告、评估、表格搜索与筛选、JSON 参数/源码往返、队列拖动排序、图谱选择与缩放、亮暗/375px 窄屏嵌入 |
+| `scripts/knowledge-check.mjs`      | 真实 BGE 检索、引用与阅读；真实 HTTP 文档/查询向量；模式与模型切换重建；停服重启及页面模式选择                                                                                                                                                         |
+| `scripts/package-check.mjs`        | 打包后干净消费端安装、全部 focused entry、共享 peer、公开类型、ToolCatalog 实际浏览器挂载、tarball 不含 server；指定本地 UIKit 制品时验证复杂 Schema 转换；不安装 React Flow/Dagre 的 RelationGraph + 样式 Vite 7 生产构建                             |
+| `tests/sdk-boundary.test.mjs`      | 包版本与 lockfile 依赖归属、逐页 export/entry、根入口无兼容页面导出、Workbench 无管理/插件硬依赖、管理页聚焦客户端契约、Provider 不改 body                                                                                                             |
+| `scripts/check_engine_boundary.py` | 服务端、脚本与测试只导入引擎公开门面、插件 host 或 sidecar 包根，不访问引擎私有属性                                                                                                                                                                    |
 
-安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.11.3）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器；SDK 边界可运行 `node --test tests/sdk-boundary.test.mjs`，只读取清单与源码，不构建、不安装。
+安装检查默认采用根 `package.json` 的 `devDependencies['@axclogo/uikit']`（当前为正式版 0.12.0）；发布前可用 `AXC_UIKIT_PACKAGE=file:/absolute/package.tgz` 指定待验收制品。脚本从消费端实际安装的 `@axclogo/uikit/package.json` 读取版本，用于 lockfile 一致性断言和验收日志；这个变量只影响测试消费端，不参与运行时装配。版本读取可运行 `node --test tests/package-check-version.test.mjs` 自检，不安装依赖或启动浏览器；SDK 边界可运行 `node --test tests/sdk-boundary.test.mjs`，只读取清单与源码，不构建、不安装。
 
 jsdom 不计算虚拟列表尺寸，`tests/geometry.ts` 只提供宿主测试环境的尺寸桩，卸载后恢复原始 DOM 属性，不进入运行时包。CodeMirror 的 Range 测量桩同样只用于测试；几何布局、颜色和焦点由真实浏览器检查。
 
@@ -38,11 +39,11 @@ jsdom 不计算虚拟列表尺寸，`tests/geometry.ts` 只提供宿主测试环
 
 采用现有 Semi / UIKit 的工具型界面：管理页按标题、用途、操作、数据组织；短任务使用居中弹窗，长设置在弹窗内分组，窄屏按容器重排。没有增加第二套设计系统、`.semi-*` 样式覆盖或 `!important`。
 
-检查亮暗主题、1920 / 1360 / 768 / 390 / 320px、680×450 CSS px 的 200% 缩放等效可用空间、长文本、表格局部横向滚动及行操作可达性。单独验证 Tab / Shift+Tab、Esc 关闭与焦点返回、触屏操作、减少动态效果与强制颜色仿真。聊天 textarea 不叠加宿主 outline，外层圆角焦点与工具栏按钮键盘焦点均保留。
+检查亮暗主题、1920 / 1360 / 768 / 390 / 375 / 320px、680×450 CSS px 的 200% 缩放等效可用空间、长文本、表格局部横向滚动及行操作可达性。单独验证 Tab / Shift+Tab、Esc 关闭与焦点返回、触屏操作；静态边界检查确认组件不读取系统动效设置，浏览器在减少动态效果/强制颜色仿真下做抽样截图。聊天 textarea 不叠加宿主 outline，外层圆角焦点与工具栏键盘焦点均保留。
 
 视觉与行为分别验收：逐页查看标题层级、对齐、密度、文字换行和弹窗边界；自动断言用于确认实际操作可完成。颜色检查只对实际抽样色对负责，不宣称整站 WCAG 认证。设计脚本使用 `--scale off --tailwind off --strict` 复用 Semi 刻度；41 个 CSS/TSX 文件为 0 错误、0 警告，7 个提示均为可选 Agent 头像 emoji。脚本不覆盖动态计算样式、TS 数据对象、真实移动设备或读屏软件。
 
-Semi 2.79 的首次可见 Modal 在开发 StrictMode 下存在 Portal 问题。宿主让编辑弹窗初始隐藏并保持挂载，通过公开 `visible` 控制，打开时重置表单数据；没有关闭 StrictMode 或修改依赖源码。
+Semi 2.79 的首次可见 Modal 在开发 StrictMode 下存在 Portal 问题。宿主让编辑弹窗初始隐藏并保持挂载，通过 Semi 的 `visible` 或 UIKit 的 `open` 控制，打开时重置表单数据；没有关闭 StrictMode 或修改依赖源码。
 
 ## 知识库与资源归属验收
 
@@ -64,6 +65,5 @@ Semi 2.79 的首次可见 Modal 在开发 StrictMode 下存在 Portal 问题。�
 
 最终格式收尾逐文件核对宿主与引擎 AST、字符串常量不变；行为验收证据继续有效，并补做静态和制品安装检查。宿主 Python 行长不超过 120，函数不超过 50 行。
 
-证据位于本地 `docs/evidence/release-final/`，包含日志、截图、制品 hash 和保留数据目录。早期联调制品与失败复现记录保留在 `docs/evidence/host-handoff/`，不进入正式依赖或发布包。
 
 生成回复和工具请求由确定性模型驱动；向量计算、引擎执行、数据库和网络入口真实运行。这不代表公网 LLM 输出质量或远程供应商计算被强制终止。真实模型验收可对已配置的服务运行 `node scripts/real-check.mjs http://127.0.0.1:5173`，它会创建以「验收」开头的资源，不应混同为本次离线夹具结果。

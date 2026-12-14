@@ -23,11 +23,12 @@ import {
   IconClear,
   IconList,
 } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { Drawer } from '@axclogo/uikit/drawer';
 import { Dialog, FormDialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
@@ -80,7 +81,7 @@ export function EvalManager() {
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const rows = (q.data ?? []).filter((e) => matches(keyword, e.name, e.description, agentName(e.agentId)));
   const current = q.data?.find((e) => e.id === open);
-  const columns: DataColumn<EvalTask>[] = [
+  const columns: TableColumn<EvalTask>[] = [
     {
       key: 'name',
       title: '名称',
@@ -160,7 +161,7 @@ export function EvalManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
-            primaryActions={
+            toolbarStart={
               <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
                 新建评估
               </Button>
@@ -174,7 +175,7 @@ export function EvalManager() {
         <EvalDetail task={current} onRun={() => run.mutate(current)} onClose={() => setOpen(undefined)} />
       ) : null}
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         okType="danger"
         title={`删除评估「${deleting?.name}」？`}
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
@@ -194,7 +195,7 @@ function EvalEditor({ open, task, onDone }: { open: boolean; task: EvalTask | nu
   );
   return (
     <FormDialog<EvalInput>
-      visible={open}
+      open={open}
       title={task ? '编辑评估' : '新建评估'}
       initValues={task ? { name: task.name, agentId: task.agentId, description: task.description } : blank}
       onClose={onDone}
@@ -460,7 +461,7 @@ function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; o
   });
   return (
     <Dialog
-      visible={open}
+      open={open}
       width="medium"
       title="添加用例"
       okText="保存并继续"

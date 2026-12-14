@@ -72,12 +72,7 @@ function App() {
       <a href={href}>{children}</a>
     );
   return (
-    <StudioProvider
-      client={host}
-      theme={dark ? 'dark' : 'light'}
-      Link={Link}
-      style={{ height: 'auto' }}
-    >
+    <StudioProvider client={host} theme={dark ? 'dark' : 'light'} Link={Link} style={{ height: 'auto' }}>
       <button onClick={() => setDark(!dark)}>切换主题</button>
       <button
         onClick={() => {
@@ -105,4 +100,6 @@ function App() {
     </StudioProvider>
   );
 }
-createRoot(document.getElementById('root')!).render(<App />);
+export function mountRichtext() {
+  createRoot(document.getElementById('root')!).render(<App />);
+}

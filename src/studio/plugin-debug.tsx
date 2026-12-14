@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Select, Space, Tag, Typography } from '@douyinfe/semi-ui';
 import {
-  JsonObjectEditor,
+  JsonEditor,
   jsonSchemaToField,
   parseJsonContent,
   parseJsonValue,
@@ -326,7 +326,7 @@ export function PluginDebug({ plugin }: { plugin: PluginInfo }) {
       )}
       <Typography.Text strong>参数值</Typography.Text>
       {form.error && <Typography.Text type="danger">无法生成参数表单：{form.error}</Typography.Text>}
-      <JsonObjectEditor
+      <JsonEditor
         key={toolName}
         content={content}
         rootField={form.field}

@@ -70,7 +70,7 @@ try {
   }
   assert.equal(manifest.dependencies['@tanstack/react-query'], undefined);
   assert.equal(manifest.peerDependencies['@tanstack/react-query'], '^5.108.4');
-  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.11.3');
+  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.12.0');
   assert.ok(!readdirSync(packageDir).includes('server'), 'SDK tarball must not include the sample server');
   const packageRequire = createRequire(resolve(packageDir, manifest.exports['.'].import));
   const uikitRequire = createRequire(require.resolve('@axclogo/uikit/chat'));
@@ -78,7 +78,7 @@ try {
     pathToFileURL(uikitRequire.resolve('@axclogo/uikit/json-editor/core')).href
   );
   assert.equal(
-    jsonSchemaToField({ type: 'object', properties: { ok: { type: 'boolean' } } }).fields?.[0]?.type,
+    jsonSchemaToField({ type: 'object', properties: { ok: { type: 'boolean' } } }).fields?.[0]?.dataType,
     'boolean',
   );
   if (process.env.AXC_UIKIT_PACKAGE) {
@@ -89,7 +89,7 @@ try {
       required: ['score'],
       additionalProperties: false,
     });
-    assert.equal(field.fields?.[0]?.type, 'number');
+    assert.equal(field.fields?.[0]?.dataType, 'number');
     assert.equal(field.fields?.[0]?.minimum, 0);
     assert.equal(field.fields?.[0]?.maximum, 1);
   }
@@ -154,7 +154,7 @@ export const surfaces=[AgentManager,ProviderManager,SkillManager,KnowledgeManage
     root: cwd,
     configFile: false,
     logLevel: 'error',
-    server: { host: '127.0.0.1', port: 0 },
+    server: { host: '127.0.0.1', port: 5199 },
   });
   await server.listen();
   browser = await chromium.launch({ headless: true, executablePath: process.env.AXC_BROWSER_PATH });

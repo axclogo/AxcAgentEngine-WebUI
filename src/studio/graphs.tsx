@@ -18,10 +18,11 @@ import { Form, Upload } from '@douyinfe/semi-ui';
 import { IconArrowLeft, IconBranch, IconDelete, IconEdit, IconPlus, IconUpload } from '@douyinfe/semi-icons';
 import { RelationGraph } from '@axclogo/uikit/graph/relation';
 import type { RelationGraphRecord, RelationGraphSelection } from '@axclogo/uikit/graph/core';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/graph/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
@@ -75,7 +76,7 @@ export function GraphManager({ initialId }: { initialId?: string }) {
   const opened = openId && q.data?.find((g) => g.id === openId);
   if (opened) return <GraphView graph={opened} onBack={() => setOpenId(undefined)} />;
   const rows = (q.data ?? []).filter((g) => matches(keyword, g.name, g.description));
-  const columns: DataColumn<Graph>[] = [
+  const columns: TableColumn<Graph>[] = [
     {
       key: 'name',
       title: '名称',
@@ -150,7 +151,7 @@ export function GraphManager({ initialId }: { initialId?: string }) {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
-            primaryActions={
+            toolbarStart={
               <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
                 新建图谱
               </Button>
@@ -165,7 +166,7 @@ export function GraphManager({ initialId }: { initialId?: string }) {
         onDone={() => setEditing(undefined)}
       />
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除图谱「${deleting?.name}」？`}
         okType="danger"
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
@@ -203,7 +204,7 @@ function GraphEditor({ open, graph, onDone }: { open: boolean; graph: Graph | nu
   };
   return (
     <Dialog
-      visible={open}
+      open={open}
       title={graph ? '编辑图谱' : '新建图谱'}
       okText="保存"
       onOk={submit}
@@ -349,6 +350,10 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
         {data.data && (
           <RelationGraph
             className="axc-graphs-graph"
+            title={graph.name}
+            searchPlaceholder="搜索实体"
+            selectionMode="node"
+            visual={{ animationDuration: 180 }}
             data={records}
             selected={selection}
             onSelectionChange={(s) => setSelected(s?.type === 'node' ? s.id : undefined)}
@@ -543,7 +548,7 @@ function EntityDialog({
   };
   return (
     <Dialog
-      visible={open}
+      open={open}
       title={entity ? '编辑实体' : '添加实体'}
       okText="保存"
       onOk={submit}
@@ -622,7 +627,7 @@ function RelationDialog({
     }
   }, [open, from, graph]);
   return (
-    <Dialog visible={open} title="添加关系" width="medium" okText="保存" onOk={submit} onClose={onDone}>
+    <Dialog open={open} title="添加关系" width="medium" okText="保存" onOk={submit} onClose={onDone}>
       <Form labelPosition="top">
         <div className="axc-graphs-relation">
           <FieldRow label="起点" htmlFor="r-src" required error={errors.source}>

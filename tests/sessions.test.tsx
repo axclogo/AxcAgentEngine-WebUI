@@ -201,7 +201,8 @@ it('editing a user message previews the impact, confirms and resends', async () 
   fireEvent.change(await screen.findByLabelText('编辑消息'), { target: { value: '改过的第一轮' } });
   fireEvent.click(screen.getByRole('button', { name: '重新发送' }));
   expect(await screen.findByText('将删除 4 条消息，归档 1 个分支和 2 个派生会话')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'confirm' }));
+  const confirmation = screen.getByRole('dialog', { name: '确认重新发送' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: '重新发送' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),

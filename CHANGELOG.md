@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- UIKit 升级到 `0.12.0`：表格、JSON 编辑器、Chat、Dialog/Drawer 与关系图全部迁移到新接口，删除旧名与内部样式覆盖。
+- ChatComposer 只保留 `send` / `queue`，宿主显式映射引擎的即时插话与优先排队；运行中无直接发送能力时仍可排队。
+- 增加 ESLint 严格检查、375px 亮暗浏览器矩阵、JSON 模式往返、队列拖动排序、图谱选择/缩放与浮层焦点验收。
+- 修复 QA 富文本入口被 tree shaking 的问题；夹具模型新增 `#hold`，用于真实运行中队列拖动验收。
+
 ## 0.2.1 (2026-12-09)
 
 - UIKit 对齐 `0.11.3`；Drawer 进入与退出动画不再随系统 `prefers-reduced-motion` 设置关闭。

@@ -162,7 +162,7 @@ export function ArchiveManager({
         />
       )}
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         okType="danger"
         okText="永久删除"
         title={`永久删除「${deleting?.title}」？`}
@@ -436,7 +436,7 @@ function SummaryExtract({
   };
   return (
     <Dialog
-      visible={!!meta}
+      open={!!meta}
       width="large"
       title={`提取摘要：${meta?.title ?? ''}`}
       closeOnly
@@ -493,7 +493,7 @@ function SummaryView({ meta, onClose }: { meta?: Meta; onClose: () => void }) {
   const providers = useProviders();
   const summary = meta?.summary;
   return (
-    <Dialog visible={!!meta} width="large" title={`摘要：${meta?.title ?? ''}`} closeOnly onClose={onClose}>
+    <Dialog open={!!meta} width="large" title={`摘要：${meta?.title ?? ''}`} closeOnly onClose={onClose}>
       {summary && (
         <div className="axc-archive-summary">
           <Typography.Text type="tertiary">

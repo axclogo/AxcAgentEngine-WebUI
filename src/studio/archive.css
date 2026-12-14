@@ -116,9 +116,3 @@ button.axc-archive-toggle:hover {
   top: 6px;
   right: 6px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .axc-archive-toggle svg {
-    transition: none;
-  }
-}

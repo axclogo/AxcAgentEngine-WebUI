@@ -253,9 +253,9 @@ it('the approval menu shows the mode and switches it', async () => {
     },
   }));
   await openA(host);
-  expect(
-    screen.getByRole('button', { name: '审批方式：自动审批' }).closest('.axc-chat-composer-tools'),
-  ).toBeTruthy();
+  const approvalButton = screen.getByRole('button', { name: '审批方式：自动审批' });
+  const messageInput = screen.getByRole('textbox', { name: '消息' });
+  expect(messageInput.compareDocumentPosition(approvalButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   act(() => fireEvent.click(screen.getByRole('button', { name: '审批方式：自动审批' })));
   expect(await screen.findByText('只在可能不安全的操作前问你')).toBeTruthy();
   expect(screen.getByLabelText('当前')).toBeTruthy();

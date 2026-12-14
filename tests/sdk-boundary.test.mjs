@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -12,9 +12,9 @@ test('package version and lockfile stay in sync with dependency ownership', () =
   assert.equal(manifest.dependencies['@tanstack/react-query'], undefined);
   assert.equal(manifest.peerDependencies['@tanstack/react-query'], '^5.108.4');
   assert.equal(manifest.devDependencies['@tanstack/react-query'], '^5.108.4');
-  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.11.3');
-  assert.equal(manifest.devDependencies['@axclogo/uikit'], '0.11.3');
-  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, '0.11.3');
+  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.12.0');
+  assert.equal(manifest.devDependencies['@axclogo/uikit'], '0.12.0');
+  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, '0.12.0');
 });
 
 test('SDK tarball excludes the sample server and its configuration', () => {
@@ -96,6 +96,23 @@ test('management pages depend on focused client contracts instead of the full ma
     assert.match(source, new RegExp(`useStudio<${client}>`));
     assert.doesNotMatch(source, /useStudio<ManagementClient>/);
   }
+});
+
+test('UIKit 0.12 host contract has no removed APIs or internal style overrides', () => {
+  assert.equal(manifest.engines.node, '>=22.18.0');
+  assert.equal(manifest.peerDependencies['@douyinfe/semi-ui'], '2.79.0');
+  assert.equal(manifest.peerDependencies['@douyinfe/semi-icons'], '2.79.0');
+  assert.equal(manifest.peerDependencies['@antv/g6'], '^5.1.1');
+  const sourceFiles = readdirSync(new URL('../src', import.meta.url), { recursive: true, encoding: 'utf8' })
+    .filter((path) => /\.(?:ts|tsx|css)$/.test(path))
+    .map((path) => read(`src/${path}`));
+  const source = sourceFiles.join('\n');
+  assert.doesNotMatch(source, /@axclogo\/uikit\/testing/);
+  assert.doesNotMatch(
+    source,
+    /\b(?:DataTable|DataColumn|CellFormatting|JsonObjectEditor|ParamObjectEditor|JsonPath|ChatParseResult|registerDecisionPlugins|GraphWorkbenchMode|ControlConditionNodeEditor)\b/,
+  );
+  assert.doesNotMatch(source, /\.semi-|!important|prefers-reduced-motion|forced-colors/);
 });
 
 test('provider leaves document.body theme state to the host', () => {

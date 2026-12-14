@@ -30,9 +30,10 @@ import {
   IconStar,
   IconTick,
 } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
@@ -118,7 +119,7 @@ export function AgentManager() {
   const rows = (q.data ?? []).filter(
     (a) => matches(keyword, a.name, a.description) && (!status || (status === 'on' ? a.enabled : !a.enabled)),
   );
-  const columns: DataColumn<Agent>[] = [
+  const columns: TableColumn<Agent>[] = [
     {
       key: 'name',
       title: '名称',
@@ -280,7 +281,12 @@ export function AgentManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
-            toolbarRight={
+            toolbarStart={
+              <Button theme="solid" icon={<IconPlus />} onClick={() => edit(undefined, blankAgent)}>
+                新建 Agent
+              </Button>
+            }
+            toolbarEnd={
               <Combobox
                 aria-label="启用状态"
                 className="axc-agents-status"
@@ -291,17 +297,13 @@ export function AgentManager() {
                   {
                     label: '启用状态',
                     options: [
+                      { value: '', label: '全部状态' },
                       { value: 'on', label: '已启用' },
                       { value: 'off', label: '已停用' },
                     ],
                   },
                 ]}
               />
-            }
-            primaryActions={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => edit(undefined, blankAgent)}>
-                新建 Agent
-              </Button>
             }
             empty={
               <Empty
@@ -319,7 +321,7 @@ export function AgentManager() {
         onDone={() => setEditing(undefined)}
       />
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除 Agent「${deleting?.name}」？`}
         okType="danger"
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
@@ -332,6 +334,7 @@ export function AgentManager() {
 }
 
 const AVATARS = ['🤖', '🧭', '🧠', '📊', '🔍', '🛠️', '📝', '🧪', '💡', '🛡️', '📚', '🌐'];
+const EMPTY_ENABLED_PLUGINS: string[] = [];
 
 type SetAgent = React.Dispatch<React.SetStateAction<AgentInput>>;
 interface FormPart {
@@ -525,7 +528,7 @@ export function AgentEditor({
           <TabPane itemKey="plugins" tab="插件">
             <PluginFields
               {...part}
-              enabledPlugins={agent?.enabledPlugins ?? []}
+              enabledPlugins={agent?.enabledPlugins ?? EMPTY_ENABLED_PLUGINS}
               confirm={confirm}
               setConfirm={setConfirm}
             />
@@ -534,7 +537,7 @@ export function AgentEditor({
       </Form>
       <Dialog
         closeOnly
-        visible={!!validation}
+        open={!!validation}
         width="large"
         title={validation?.ok ? '校验通过' : '校验未通过'}
         onClose={() => setValidation(undefined)}
@@ -1041,22 +1044,24 @@ function PluginFields({
 }) {
   const { value, setValue } = part;
   const plugins = usePlugins();
-  const catalog = plugins.data ?? [];
-  const list = catalog.filter(
-    (p) => p.category === 'capability' && p.name !== 'human_in_the_loop' && p.name !== 'sessions',
+  const catalog = React.useMemo(() => plugins.data ?? [], [plugins.data]);
+  const list = React.useMemo(
+    () => catalog.filter((p) => p.category === 'capability' && p.name !== 'human_in_the_loop' && p.name !== 'sessions'),
+    [catalog],
   );
-  const editableNames = new Set(list.map((plugin) => plugin.name));
-  const enabled = new Set([
-    ...enabledPlugins.filter((name) => !editableNames.has(name)),
-    ...list.filter((plugin) => value.plugins[plugin.name]?.enabled).map((plugin) => plugin.name),
-  ]);
-  const byName = new Map(catalog.map((p) => [p.name, p]));
+  const enabled = React.useMemo(() => {
+    const editableNames = new Set(list.map((plugin) => plugin.name));
+    return new Set([
+      ...enabledPlugins.filter((name) => !editableNames.has(name)),
+      ...list.filter((plugin) => value.plugins[plugin.name]?.enabled).map((plugin) => plugin.name),
+    ]);
+  }, [enabledPlugins, list, value.plugins]);
+  const byName = React.useMemo(() => new Map(catalog.map((p) => [p.name, p])), [catalog]);
   const label = (name: string) => byName.get(name)?.displayName ?? name;
 
   // A plugin turning on pre-checks its moderate capabilities; dangerous ones stay off until the user grants them.
   // 插件开启时预先勾选中风险能力；高风险能力保持关闭，由用户授予。
   const seen = React.useRef<Set<string> | null>(null);
-  const key = [...enabled].sort().join(',');
   React.useEffect(() => {
     if (!catalog.length) return;
     const before = seen.current;
@@ -1074,7 +1079,7 @@ function PluginFields({
       }
       return { ...p, capabilityGrants: grants };
     });
-  }, [key, catalog.length]);
+  }, [enabled, byName, setValue, catalog.length]);
   const setEnabled = (names: string[], on: boolean) =>
     setValue((p) => {
       const next = { ...p.plugins };
@@ -1134,7 +1139,7 @@ function PluginFields({
         </PluginRow>
       ))}
       <Dialog
-        visible={!!confirm}
+        open={!!confirm}
         title={confirm?.on ? '需要前置插件' : '有插件依赖它'}
         okType={confirm?.on ? 'primary' : 'danger'}
         okText={confirm?.on ? '一起打开' : '一起关闭'}

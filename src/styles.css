@@ -23,7 +23,3 @@
 .axc-root *::after {
   box-sizing: border-box;
 }
-.axc-root :focus-visible:not(:where(.axc-chat-composer textarea)) {
-  outline: 2px solid var(--semi-color-primary);
-  outline-offset: 2px;
-}

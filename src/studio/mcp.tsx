@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { Button, Form, Input, Select, Space, Switch, Tag, TagInput, Typography } from '@douyinfe/semi-ui';
 import { IconDelete, IconEdit, IconLink, IconPlus } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { EditorModal, FieldRow, validate } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
-import { ParamObjectEditor, type JsonFieldDefinition, type JsonValue } from '@axclogo/uikit/json-editor';
+import { JsonTreeEditor, type JsonFieldDefinition, type JsonValue } from '@axclogo/uikit/json-editor';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/json-editor/styles.css';
 import { useStudio } from '../provider';
@@ -41,7 +42,7 @@ const toInput = (m: McpServer): McpInput => ({
   headers: Object.fromEntries(m.headerKeys.map((k) => [k, ''])),
 });
 /** Every value of an env/header map is a string. / 环境变量与请求头的值均为字符串。 */
-const stringMap: JsonFieldDefinition = { type: 'object', additionalProperties: { type: 'string' } };
+const stringMap: JsonFieldDefinition = { dataType: 'object', additionalProperties: { dataType: 'string' } };
 /** Mutation that refreshes MCP data and reports through UIKit toasts. / 刷新 MCP 数据并以 UIKit 提示反馈。 */
 export function McpManager() {
   const { client } = useStudio<McpClient>();
@@ -63,7 +64,7 @@ export function McpManager() {
     success: '已删除',
   });
   const rows = (q.data ?? []).filter((m) => matches(keyword, m.name, m.description, m.command, m.url));
-  const columns: DataColumn<McpServer>[] = [
+  const columns: TableColumn<McpServer>[] = [
     {
       key: 'name',
       title: '名称',
@@ -150,7 +151,7 @@ export function McpManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称、命令或地址"
-            primaryActions={
+            toolbarStart={
               <Button theme="solid" icon={<IconPlus aria-hidden="true" />} onClick={() => edit(null)}>
                 添加 MCP 服务
               </Button>
@@ -170,7 +171,7 @@ export function McpManager() {
       />
       <Dialog
         closeOnly
-        visible={!!tested}
+        open={!!tested}
         title={
           tested && (tested.result.ok ? `${tested.server.name} 连接成功` : `${tested.server.name} 连接失败`)
         }
@@ -201,7 +202,7 @@ export function McpManager() {
         )}
       </Dialog>
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除 MCP 服务「${deleting?.name}」？`}
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
         onClose={() => setDeleting(undefined)}
@@ -245,7 +246,7 @@ function McpEditor({
   const mapField = (name: 'env' | 'headers', label: string, stored: string[]) => (
     <FieldRow label={label} hint={secretHint(stored)}>
       <div role="group" aria-label={label}>
-        <ParamObjectEditor
+        <JsonTreeEditor
           value={v[name]}
           onChange={(next: JsonValue) => set(name, next as Record<string, string>)}
           rootField={stringMap}

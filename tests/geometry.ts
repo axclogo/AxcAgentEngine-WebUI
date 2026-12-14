@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-/** Geometry for the UIKit virtual list (ChatThread) in jsdom, where every element has zero size. UIKit 0.8.0 does not export testing helpers. / jsdom 下 VirtualList 的尺寸桩。 */
+/** Geometry for the UIKit virtual list (ChatThread) in jsdom, where every element has zero size. UIKit 0.12.0 does not export testing helpers. / jsdom 下 VirtualList 的尺寸桩。 */
 export interface Geometry {
   /** Height of one item by index. */
   itemHeight: (index: number) => number;

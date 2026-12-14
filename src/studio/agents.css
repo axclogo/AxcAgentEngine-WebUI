@@ -271,9 +271,3 @@
     width: 100%;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .axc-agents-chevron {
-    transition: none;
-  }
-}

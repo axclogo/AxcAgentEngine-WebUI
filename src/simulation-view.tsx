@@ -29,9 +29,10 @@ import {
   IconRefresh,
   IconStop,
 } from '@douyinfe/semi-icons';
-import { DataTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { BaseTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import {
@@ -119,12 +120,16 @@ function useAgentNames(scope: Scope) {
 }
 function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailProps) {
   const { client, Link, renderMessage } = useStudio<SimulationClient>();
+  const resource = React.useMemo(
+    () => ({ kind: 'simulation' as const, scope, id: taskId }),
+    [scope, taskId],
+  );
   const {
     snapshot: s,
     error,
     busy,
     command,
-  } = useResource(client, { kind: 'simulation', scope, id: taskId });
+  } = useResource(client, resource);
   const name = useAgentNames(scope);
   const [target, setTarget] = React.useState('all');
   const [question, setQuestion] = React.useState('');
@@ -678,7 +683,7 @@ function Manager({ scope }: SimulationManagerProps) {
         }}
       />
     );
-  const columns: DataColumn<Meta>[] = [
+  const columns: TableColumn<Meta>[] = [
     {
       key: 'title',
       title: '任务',
@@ -808,7 +813,7 @@ function Manager({ scope }: SimulationManagerProps) {
           />
         )}
         {!!list.data?.length && (
-          <DataTable<Meta>
+          <BaseTable<Meta>
             rows={list.data}
             rowKey="id"
             columns={columns}
@@ -843,7 +848,7 @@ function Manager({ scope }: SimulationManagerProps) {
         )}
       </Modal>
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除推演「${deleting?.title}」？`}
         okText="删除"
         okType="danger"

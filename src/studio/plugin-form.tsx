@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { Collapse, Typography } from '@douyinfe/semi-ui';
 import {
-  ParamObjectEditor,
+  JsonTreeEditor,
   type JsonField,
   type JsonFieldDefinition,
   type JsonObject,
@@ -18,7 +18,7 @@ function toDefinition(f: PluginField): JsonFieldDefinition {
   return {
     label: f.label ? `${f.label}（${f.key}）` : f.key,
     description: f.description || undefined,
-    type: f.type === 'integer' ? 'number' : f.type,
+    dataType: f.type === 'integer' ? 'number' : f.type,
     required: f.required,
     default: f.default === undefined ? undefined : (f.default as JsonValue),
     options: f.enum.length ? f.enum.map((value) => ({ value: value as JsonValue })) : undefined,
@@ -40,7 +40,7 @@ function Group({
   const meta = React.useMemo(() => fields.map(toField), [fields]);
   const own = Object.fromEntries(Object.entries(value).filter(([k]) => names.includes(k))) as JsonObject;
   return (
-    <ParamObjectEditor
+    <JsonTreeEditor
       value={own}
       fields={meta}
       allowExtraParams={false}

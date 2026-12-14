@@ -53,6 +53,7 @@ import '@axclogo/uikit/chat/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/code-editor/styles.css';
 import {
   type ConversationClient,
   type Scope,
@@ -330,7 +331,7 @@ function WorkbenchScope({
         )}
       </main>
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         onClose={() => setDeleting(undefined)}
         title={`永久删除「${deleting?.title}」？`}
         okType="danger"
@@ -542,7 +543,7 @@ const partStatus = (s: string | undefined): ChatPartStatus =>
   s === 'running'
     ? 'running'
     : s === 'failed'
-      ? 'error'
+      ? 'failed'
       : s === 'cancelled' || s === 'interrupted'
         ? 'aborted'
         : s === 'pending'
@@ -867,14 +868,16 @@ function Conversation({
       mounted.current = false;
     };
   }, []);
+  const meta = s?.meta;
   React.useEffect(() => {
-    if (s) onUpdated(s.meta);
-  }, [s?.meta, onUpdated]);
+    if (meta) onUpdated(meta);
+  }, [meta, onUpdated]);
   const [uploadError, setUploadError] = React.useState('');
   const [forkOpen, setForkOpen] = React.useState(false);
   const [infoOpen, setInfoOpen] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [queueMode, setQueueMode] = React.useState(false);
+  const [priorityQueue, setPriorityQueue] = React.useState(false);
   // One request id per edit, shared by preview and confirm. / 每次编辑一个请求 ID，预览与确认共用。
   const editReceipt = React.useRef('');
   const canUpload = React.useRef(false);
@@ -891,23 +894,32 @@ function Conversation({
   const c = s?.meta.capabilities;
   const running = s?.meta.status === 'running';
   canUpload.current = !!c?.upload && !blocked;
-  // Direct send uses the engine's live-input channel while running; queue mode waits for the next turn.
-  // 运行中的直接发送走即时输入通道；队列模式等待下一轮。
-  const directMode: ChatSendMode = running && c?.insert ? 'insert' : 'send';
+  // ChatComposer exposes direct send and queue; the engine's insert and priority variants remain host-owned.
+  // ChatComposer 只暴露直接发送与排队；引擎的 insert 与 priority 变体由宿主选择。
+  const directMode: ChatSendMode = 'send';
   const canDirect = !running || !!c?.insert;
-  const runModes = (['enqueue', 'priority'] as const).filter((m) => c?.[m]);
-  const canQueue = running && !!c?.enqueue;
-  const effectiveQueueMode = queueMode && canQueue && canDirect;
-  const sendModes: ChatSendMode[] = running && runModes.length
-    ? canDirect ? [directMode, ...runModes] : [...runModes]
+  const canEnqueue = !!c?.enqueue;
+  const canPriority = !!c?.priority;
+  const canQueue = running && (canEnqueue || canPriority);
+  const queuedCommandMode = priorityQueue && canPriority ? 'priority' : canEnqueue ? 'enqueue' : 'priority';
+  const effectiveQueueMode = canQueue && (!canDirect || queueMode);
+  const sendModes: ChatSendMode[] = running
+    ? canDirect
+      ? canQueue
+        ? ['send', 'queue']
+        : ['send']
+      : canQueue
+        ? ['queue']
+        : ['send']
     : ['send'];
   React.useEffect(() => {
-    if (!canQueue || !canDirect) setQueueMode(false);
-  }, [canQueue, canDirect]);
+    if (!canQueue) setQueueMode(false);
+    if (!canPriority) setPriorityQueue(false);
+  }, [canQueue, canPriority]);
   const disabledReason = blocked
     ? '回来源页继续对话'
     : running
-      ? runModes.length
+      ? canDirect || canQueue
         ? undefined
         : '运行中，暂不能发送'
       : c?.send
@@ -926,7 +938,8 @@ function Conversation({
   const send = async ({ requestId, text, attachments, mode }: ChatSendPayload) => {
     setUploadError('');
     const submitted = composer.current ? rememberDraft(composer.current) : undefined;
-    await command({ type: 'send', requestId, text, attachments, mode });
+    const engineMode = mode === 'queue' ? queuedCommandMode : running && c?.insert ? 'insert' : 'send';
+    await command({ type: 'send', requestId, text, attachments, mode: engineMode });
     if (!mounted.current && submitted && drafts.get(threadId) === submitted) {
       if (submitted.handle) {
         if (submitted.handle.setDraft({ text: '', attachments: [] }, submitted.snapshot))
@@ -1282,57 +1295,34 @@ function Conversation({
         <ChatThread
           className="axc-wb-thread"
           threadId={resourceKey(resource)}
-          composerRef={bindComposer}
           messages={messages}
           actors={actors}
           prompts={prompts}
-          queue={queue}
-          queueActions={queueActions}
-          running={running}
-          sendModes={sendModes}
-          defaultSendMode={effectiveQueueMode && sendModes.includes('enqueue') ? 'enqueue' : directMode}
-          disabledReason={disabledReason}
-          onSend={send}
-          onStop={c?.stop ? () => act({ type: 'stop' }) : undefined}
-          upload={c?.upload && client.upload && !blocked ? upload : undefined}
-          Link={Link}
-          toolLabel={tools.label}
-          inputLabel="消息"
-          placeholder="输入消息"
-          slots={{
-            header,
-            composerTop,
-            composerTools: (
-              <Space spacing={8}>
-                <Tooltip content={canQueue && canDirect ? '切换直接发送与队列模式' : '运行中可切换队列模式'}>
-                  <Button
-                    size="small"
-                    theme={effectiveQueueMode ? 'solid' : 'borderless'}
-                    type={effectiveQueueMode ? 'primary' : 'tertiary'}
-                    aria-label={effectiveQueueMode ? '切换为直接发送' : '切换为队列模式'}
-                    disabled={!canQueue || !canDirect}
-                    onClick={() => setQueueMode((current) => !current)}
-                  >
-                    {effectiveQueueMode ? '队列模式' : '直接发送'}
-                  </Button>
-                </Tooltip>
-                {c?.approvalMode && s.meta.approvalMode && (
-                  <ApprovalMenu
-                    mode={s.meta.approvalMode}
-                    set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
-                  />
-                )}
-              </Space>
-            ),
+          queue={{ items: queue, actions: queueActions }}
+          composer={{
+            handleRef: bindComposer,
+            running,
+            sendModes,
+            defaultSendMode: effectiveQueueMode ? 'queue' : directMode,
+            disabledReason,
+            onSend: send,
+            onStop: c?.stop ? () => act({ type: 'stop' }) : undefined,
+            upload: c?.upload && client.upload && !blocked ? upload : undefined,
+            inputLabel: '消息',
+            placeholder: '输入消息',
           }}
-          showActorName={(message, previous) => message.actorId !== previous?.actorId}
-          renderPromptDetail={(prompt) => {
-            const source = s.prompts.find((p) => p.id === prompt.id)!;
-            return source.kind === 'session_access' ? <SessionAccessDetail prompt={source} /> : null;
+          renderers={{
+            Link,
+            toolLabel: tools.label,
+            showActorName: (message, previous) => message.actorId !== previous?.actorId,
+            renderPromptDetail: (prompt) => {
+              const source = s.prompts.find((p) => p.id === prompt.id)!;
+              return source.kind === 'session_access' ? <SessionAccessDetail prompt={source} /> : null;
+            },
+            renderPart: (part) => renderCustom(part, onSelect),
           }}
-          renderPart={(part) => renderCustom(part, onSelect)}
-          onRespond={
-            c?.respond
+          actions={{
+            onRespond: c?.respond
               ? (promptId, answer) => {
                   const source = s.prompts.find((p) => p.id === promptId)!;
                   if (source.kind === 'session_access') {
@@ -1354,12 +1344,10 @@ function Conversation({
                     ...('answer' in answer ? { answer: answer.answer } : { approved: answer.approved }),
                   });
                 }
-              : undefined
-          }
-          onCopy={(m) => navigator.clipboard.writeText(hostMessage(m).text)}
-          onFork={canFork ? (m) => act({ type: 'fork', checkpointId: forkAt.get(m.id)! }) : undefined}
-          onPreviewEdit={
-            canEdit
+              : undefined,
+            onCopy: (m) => navigator.clipboard.writeText(hostMessage(m).text),
+            onFork: canFork ? (m) => act({ type: 'fork', checkpointId: forkAt.get(m.id)! }) : undefined,
+            onPreviewEdit: canEdit
               ? async (m) => {
                   editReceipt.current = crypto.randomUUID();
                   const r = await command({ type: 'editPreview', messageId: m.id });
@@ -1368,10 +1356,8 @@ function Conversation({
                     ? `将删除 ${p.messages} 条消息，归档 ${p.branches} 个分支和 ${p.sessions} 个派生会话`
                     : '修改后重新发送，这条消息之后的回复会被删除。';
                 }
-              : undefined
-          }
-          onEdit={
-            canEdit
+              : undefined,
+            onEdit: canEdit
               ? (m, text) =>
                   command({
                     type: 'editMessage',
@@ -1380,12 +1366,49 @@ function Conversation({
                     text: text.trim(),
                     attachments: hostMessage(m).attachments ?? [],
                   })
-              : undefined
-          }
+              : undefined,
+          }}
+          slots={{
+            header,
+            composerTop,
+            composerTools: (
+              <Space spacing={8}>
+                <Tooltip content={canQueue && canDirect ? '切换直接发送与队列模式' : '运行中可切换队列模式'}>
+                  <Button
+                    size="small"
+                    theme={effectiveQueueMode ? 'solid' : 'borderless'}
+                    type={effectiveQueueMode ? 'primary' : 'tertiary'}
+                    aria-label={effectiveQueueMode ? '切换为直接发送' : '切换为队列模式'}
+                    disabled={!canQueue || !canDirect}
+                    onClick={() => setQueueMode((current) => !current)}
+                  >
+                    {effectiveQueueMode ? '队列模式' : '直接发送'}
+                  </Button>
+                </Tooltip>
+                {canPriority && (
+                  <Button
+                    size="small"
+                    theme={priorityQueue ? 'solid' : 'borderless'}
+                    aria-pressed={priorityQueue}
+                    disabled={!effectiveQueueMode}
+                    onClick={() => setPriorityQueue((current) => !current)}
+                  >
+                    优先排队
+                  </Button>
+                )}
+                {c?.approvalMode && s.meta.approvalMode && (
+                  <ApprovalMenu
+                    mode={s.meta.approvalMode}
+                    set={(mode) => act({ type: 'setApprovalMode', approvalMode: mode })}
+                  />
+                )}
+              </Space>
+            ),
+          }}
         />
       </div>
       <Dialog
-        visible={!!recall}
+        open={!!recall}
         title="取回排队消息"
         okText="取回编辑"
         onClose={() => {
@@ -1397,7 +1420,7 @@ function Conversation({
           ? '将替换输入框中现有的文字和附件。取回的消息会退出发送队列，编辑后需重新发送。'
           : '这条消息和附件将回到输入框并退出发送队列，编辑后需重新发送。'}
       </Dialog>
-      <Dialog closeOnly visible={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息">
+      <Dialog closeOnly open={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息">
         <Descriptions
           size="small"
           data={[
@@ -1431,7 +1454,7 @@ function Conversation({
         />
         {c?.grants && infoOpen && <GrantList command={command} />}
       </Dialog>
-      <Dialog closeOnly visible={forkOpen} onClose={() => setForkOpen(false)} title="开分支" width="medium">
+      <Dialog closeOnly open={forkOpen} onClose={() => setForkOpen(false)} title="开分支" width="medium">
         {forkOpen && (
           <ForkPicker
             messages={s.messages}
@@ -1444,7 +1467,7 @@ function Conversation({
         )}
       </Dialog>
       <Dialog
-        visible={confirmDelete}
+        open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
         title="删除这个会话？"
         okType="danger"

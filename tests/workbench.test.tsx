@@ -15,11 +15,6 @@ URL.createObjectURL ??= () => 'blob:preview';
 URL.revokeObjectURL ??= () => {};
 const input = () => screen.getByPlaceholderText('输入消息') as HTMLTextAreaElement;
 const openMenu = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-/** Send through a mode of the split send button's menu. / 通过发送按钮的更多菜单选择发送方式。 */
-async function sendVia(mode: string) {
-  fireEvent.click(screen.getByRole('button', { name: '更多发送方式' }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: mode }));
-}
 async function open(host: ReturnType<typeof fixtureHost>['host']) {
   const view = render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host) });
   fireEvent.click(await screen.findByText('a'));
@@ -68,7 +63,7 @@ it('live insertion submits immediately without an optimistic duplicate or local 
   }));
   await open(host);
   fireEvent.change(input(), { target: { value: '插话一' } });
-  fireEvent.click(screen.getByRole('button', { name: '直接发送' }));
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(
       expect.anything(),
@@ -244,7 +239,7 @@ it('recalling a queued message restores its attachments without uploading them a
   fireEvent.click(await screen.findByRole('button', { name: '取回' }));
   await screen.findByText(/将替换输入框中现有/);
   expect(host.command).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回编辑' }));
   await waitFor(() => expect(input().value).toBe('排队草稿'));
   await screen.findByText('proof.txt');
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -273,7 +268,7 @@ it('failed recall preserves the queue and the existing draft', async () => {
   fireEvent.change(input(), { target: { value: '保留现有草稿' } });
   fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
   fireEvent.click(await screen.findByRole('button', { name: '取回' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回编辑' }));
   await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
   await screen.findAllByText('取回被拒绝');
   expect(input().value).toBe('保留现有草稿');
@@ -293,7 +288,7 @@ it('ambiguous recall failure keeps the recalled content instead of losing it', a
   fireEvent.change(input(), { target: { value: '保留现有草稿' } });
   fireEvent.click(screen.getByRole('button', { name: '展开队列' }));
   fireEvent.click(await screen.findByRole('button', { name: '取回' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取回编辑' }));
   await waitFor(() => expect(host.command).toHaveBeenCalledTimes(1));
   await screen.findAllByText('响应丢失');
   expect(input().value).toBe('排队草稿');
@@ -432,7 +427,7 @@ it('progress and stable message parts update; fork navigates to host ID, stop/re
   host.command = vi.fn(async () => ({}));
   openMenu('会话操作');
   fireEvent.click(await screen.findByRole('menuitem', { name: /删除会话/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: '删除会话' }));
   await screen.findByText('从一个问题开始');
 });
 it('source navigation and custom domain rendering stay in host', async () => {
@@ -468,7 +463,7 @@ it('toggles direct send and queue mode while running', async () => {
   await open(host);
 
   fireEvent.change(input(), { target: { value: '直接消息' } });
-  fireEvent.click(screen.getByRole('button', { name: '直接发送' }));
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
   await waitFor(() =>
     expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'insert', text: '直接消息' })),
   );
@@ -505,7 +500,13 @@ it('enqueue and priority are host commands, and a pending fork cannot navigate a
     if (mode === 'enqueue') {
       fireEvent.click(screen.getByRole('button', { name: '切换为队列模式' }));
       fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
-    } else await sendVia('排到队首');
+    } else {
+      const priority = screen.getByRole('button', { name: '优先排队' });
+      expect(priority.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.click(priority);
+      expect(priority.getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+    }
     await waitFor(() =>
       expect(host.command).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode })),
     );
@@ -521,6 +522,116 @@ it('enqueue and priority are host commands, and a pending fork cannot navigate a
     pending.resolve({ resource: { kind: 'conversation' as const, scope: { key: 'x' }, id: 'old-child' } }),
   );
   expect(screen.queryByRole('heading', { name: 'old-child' })).toBeNull();
+});
+
+it.each([
+  { capability: 'enqueue only', enqueue: true, priority: false, engineMode: 'enqueue' },
+  { capability: 'priority only', enqueue: false, priority: true, engineMode: 'priority' },
+])(
+  'running with $capability keeps queue sending available without insert',
+  async ({ capability, enqueue, priority, engineMode }) => {
+    const { host } = fixtureHost();
+    host.snapshot = vi.fn(async (r) => ({
+      ...snapshot(r.id),
+      meta: {
+        ...snapshot(r.id).meta,
+        status: 'running',
+        capabilities: {
+          ...snapshot().meta.capabilities,
+          insert: false,
+          enqueue,
+          priority,
+        },
+      },
+    }));
+    await open(host);
+
+    expect(input().disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
+    if (priority) {
+      expect(screen.getByRole('button', { name: '优先排队' }).hasAttribute('disabled')).toBe(false);
+    } else {
+      expect(screen.queryByRole('button', { name: '优先排队' })).toBeNull();
+    }
+    fireEvent.change(input(), { target: { value: `${capability} 消息` } });
+    fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+    await waitFor(() =>
+      expect(host.command).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ mode: engineMode, text: `${capability} 消息` }),
+      ),
+    );
+  },
+);
+
+it('running with enqueue and priority defaults to enqueue and toggles priority without insert', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: {
+      ...snapshot(r.id).meta,
+      status: 'running',
+      capabilities: {
+        ...snapshot().meta.capabilities,
+        insert: false,
+        enqueue: true,
+        priority: true,
+      },
+    },
+  }));
+  await open(host);
+
+  const priority = screen.getByRole('button', { name: '优先排队' });
+  const sendQueued = async (text: string, mode: 'enqueue' | 'priority') => {
+    fireEvent.change(input(), { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: '排队到下一轮' }));
+    await waitFor(() => {
+      expect(host.command).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ mode, text }),
+      );
+      expect(input().value).toBe('');
+    });
+  };
+
+  expect(priority.getAttribute('aria-pressed')).toBe('false');
+  await sendQueued('普通排队', 'enqueue');
+  fireEvent.click(priority);
+  expect(priority.getAttribute('aria-pressed')).toBe('true');
+  await sendQueued('优先消息', 'priority');
+  fireEvent.click(priority);
+  expect(priority.getAttribute('aria-pressed')).toBe('false');
+  await sendQueued('恢复普通排队', 'enqueue');
+  expect(host.command).toHaveBeenCalledTimes(3);
+});
+
+it('running without insert or queue capabilities disables sending with an accessible reason', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    meta: {
+      ...snapshot(r.id).meta,
+      status: 'running',
+      capabilities: {
+        ...snapshot().meta.capabilities,
+        insert: false,
+        enqueue: false,
+        priority: false,
+      },
+    },
+  }));
+  await open(host);
+
+  const box = input();
+  const send = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+  const reason = screen.getByText('运行中，暂不能发送');
+  expect(box.disabled).toBe(true);
+  expect(send.disabled).toBe(true);
+  expect(box.getAttribute('aria-describedby')).toContain(reason.id);
+  expect(screen.queryByRole('button', { name: '排队到下一轮' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '优先排队' })).toBeNull();
+  fireEvent.click(send);
+  expect(host.command).not.toHaveBeenCalled();
 });
 
 it('sending by click restores the message input focus after the request completes', async () => {

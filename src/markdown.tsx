@@ -3,6 +3,10 @@ import { Typography } from '@douyinfe/semi-ui';
 import { ChatMarkdown } from '@axclogo/uikit/chat/markdown';
 import { safeHref } from '@axclogo/uikit/chat/core';
 import '@axclogo/uikit/chat/styles.css';
+import '@axclogo/uikit/list/styles.css';
+import '@axclogo/uikit/feedback/styles.css';
+import '@axclogo/uikit/drawer/styles.css';
+import '@axclogo/uikit/code-editor/styles.css';
 import './markdown.css';
 
 export interface LinkProps {

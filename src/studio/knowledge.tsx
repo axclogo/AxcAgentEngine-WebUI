@@ -13,11 +13,12 @@ import {
   withField,
 } from '@douyinfe/semi-ui';
 import { IconDelete, IconDownload, IconEdit, IconFile, IconPlus, IconUpload } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { Drawer } from '@axclogo/uikit/drawer';
 import { Dialog, FormDialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/drawer/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
@@ -95,7 +96,7 @@ export function KnowledgeManager() {
   });
   const rows = (q.data ?? []).filter((k) => matches(keyword, k.name, k.description));
   const current = open && q.data?.find((k) => k.id === open.id);
-  const columns: DataColumn<KnowledgeBase>[] = [
+  const columns: TableColumn<KnowledgeBase>[] = [
     {
       key: 'name',
       title: '名称',
@@ -180,7 +181,7 @@ export function KnowledgeManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
-            primaryActions={
+            toolbarStart={
               <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
                 新建知识库
               </Button>
@@ -198,7 +199,7 @@ export function KnowledgeManager() {
         {current && <DocumentsSheet base={current} />}
       </Drawer>
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         okType="danger"
         title={`删除知识库「${deleting?.name}」？`}
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}
@@ -231,7 +232,7 @@ function KnowledgeEditor({
   );
   return (
     <FormDialog<KnowledgeInput>
-      visible={open}
+      open={open}
       title={base ? '编辑知识库' : '新建知识库'}
       initValues={base ? toInput(base) : blank}
       onClose={onDone}
@@ -411,7 +412,7 @@ function TextDocument({ baseId, open, onDone }: { baseId: string; open: boolean;
   });
   return (
     <Dialog
-      visible={open}
+      open={open}
       width="large"
       title="粘贴文本文档"
       okText="添加"

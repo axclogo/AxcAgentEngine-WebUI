@@ -11,11 +11,12 @@ import {
   IconPlus,
   IconServer,
 } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { EditorModal } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import type { ProviderClient } from '../client';
@@ -67,7 +68,7 @@ export function ProviderManager() {
   const rows = (q.data ?? []).filter((p) =>
     matches(keyword, p.name, p.baseUrl, ...p.models.map((m) => m.id)),
   );
-  const columns: DataColumn<Provider>[] = [
+  const columns: TableColumn<Provider>[] = [
     {
       key: 'name',
       title: '名称',
@@ -174,7 +175,7 @@ export function ProviderManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索提供商、地址或模型"
-            primaryActions={
+            toolbarStart={
               <Button theme="solid" icon={<IconPlus />} onClick={() => edit(null)}>
                 添加提供商
               </Button>
@@ -200,7 +201,7 @@ export function ProviderManager() {
         onClose={() => setEditor((e) => ({ ...e, open: false }))}
       />
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除提供商「${deleting?.name}」？`}
         okType="danger"
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}

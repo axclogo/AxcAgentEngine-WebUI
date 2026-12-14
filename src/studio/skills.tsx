@@ -14,11 +14,12 @@ import {
 } from '@douyinfe/semi-ui';
 import type { FormApi } from '@douyinfe/semi-ui/lib/es/form/interface';
 import { IconDelete, IconEdit, IconPlus, IconStar, IconUpload } from '@douyinfe/semi-icons';
-import { DataCrudTable, type DataColumn, type TableAction } from '@axclogo/uikit/table';
+import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
 import { EditorModal } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/list/styles.css';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import { useStudio } from '../provider';
 import type { SkillClient } from '../client';
@@ -63,7 +64,7 @@ export function SkillManager() {
     success: '已删除',
   });
   const rows = (q.data ?? []).filter((s) => matches(keyword, s.name, s.description, ...s.triggerKeywords));
-  const columns: DataColumn<Skill>[] = [
+  const columns: TableColumn<Skill>[] = [
     {
       key: 'name',
       title: '名称',
@@ -145,7 +146,7 @@ export function SkillManager() {
             keyword={keyword}
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称、描述或触发词"
-            primaryActions={
+            toolbarStart={
               <Space>
                 {/* Files are handed to the API ourselves; Semi never uploads. / 文件交给接口处理，Semi 不直接上传。 */}
                 <Upload
@@ -187,7 +188,7 @@ export function SkillManager() {
         onClose={() => setEditor((e) => ({ ...e, open: false }))}
       />
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title={`删除技能「${deleting?.name}」？`}
         okType="danger"
         onOk={() => remove.mutateAsync(deleting!).catch(() => false)}

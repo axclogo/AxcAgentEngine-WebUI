@@ -2,9 +2,10 @@ import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Empty, Select, Tag, Typography } from '@douyinfe/semi-ui';
 import { IconDelete } from '@douyinfe/semi-icons';
-import { DataTable, type DataColumn } from '@axclogo/uikit/table';
+import { BaseTable, type TableColumn } from '@axclogo/uikit/table';
 import { Dialog } from '@axclogo/uikit/feedback';
 import '@axclogo/uikit/table/styles.css';
+import '@axclogo/uikit/condition/styles.css';
 import '@axclogo/uikit/feedback/styles.css';
 import '@axclogo/uikit/list/styles.css';
 import { useStudio } from '../provider';
@@ -45,7 +46,7 @@ export function MemoryManager() {
   const withMemory = agents.data?.filter((a) => a.plugins.memory?.enabled) ?? [];
   const rows = (q.data ?? []).filter((m) => matches(keyword, m.content, m.factType));
   const agentLabel = React.useId();
-  const columns: DataColumn<Memory>[] = [
+  const columns: TableColumn<Memory>[] = [
     {
       key: 'content',
       title: '内容',
@@ -136,10 +137,10 @@ export function MemoryManager() {
             }
           />
         )}
-        {rows.length > 0 && <DataTable<Memory> rows={rows} rowKey="id" columns={columns} />}
+        {rows.length > 0 && <BaseTable<Memory> rows={rows} rowKey="id" columns={columns} />}
       </PageBody>
       <Dialog
-        visible={!!deleting}
+        open={!!deleting}
         title="删除这条记忆？"
         okText="删除"
         okType="danger"

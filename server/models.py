@@ -87,6 +87,9 @@ class FixtureModel:
 
     async def stream(self, messages, tools=None, *, context=None, **options):
         prompt = str(messages[-1]['content'])
+        if '#hold' in prompt:
+            # Keep browser queue acceptance inside a real running turn. / 浏览器队列验收保持真实运行中。
+            await asyncio.sleep(10)
         if '结构化仿真场景' in prompt:
             text = json.dumps({'type': 'communicate', 'intent': '已核对场景约束',
                               'parameters': {}, 'rationale': '确定性验收'}, ensure_ascii=False)

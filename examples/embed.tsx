@@ -1,6 +1,6 @@
 // A business host page embedding SDK surfaces: a topic drawer (Workbench) and a standalone simulation panel.
 // 宿主业务页嵌入示例：专题抽屉（Workbench）与独立推演详情。
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StudioProvider } from '../src/provider';
 import { Workbench } from '../src/workbench';
 import { SimulationDetail } from '../src/simulation-view';
@@ -22,7 +22,8 @@ const s = {
     padding: 24,
     maxWidth: 960,
     margin: '0 auto',
-    color: '#1f2a2e',
+    color: 'var(--semi-color-text-0)',
+    background: 'var(--semi-color-bg-0)',
   },
   row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const, margin: '12px 0' },
   drawer: (width: number) => ({
@@ -33,7 +34,7 @@ const s = {
     width: `min(${width}px, 100vw)`,
     display: 'flex',
     flexDirection: 'column' as const,
-    background: '#fff',
+    background: 'var(--semi-color-bg-0)',
     boxShadow: '0 0 0 100vmax rgba(0,0,0,.3)',
     zIndex: 10,
   }),
@@ -43,7 +44,7 @@ const s = {
     gap: 8,
     height: 44,
     padding: '0 8px 0 16px',
-    borderBottom: '1px solid #e3e7e4',
+    borderBottom: '1px solid var(--semi-color-border)',
     fontWeight: 600,
     fontSize: 14,
   },
@@ -53,8 +54,14 @@ export function EmbedExamples({ client }: { client: ConversationClient & Simulat
   const [topic, setTopic] = useState(1);
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(720);
+  const [dark, setDark] = useState(false);
   const [taskId, setTaskId] = useState('');
   const [readOnly, setReadOnly] = useState(true);
+  useEffect(() => {
+    if (dark) document.body.setAttribute('theme-mode', 'dark');
+    else document.body.removeAttribute('theme-mode');
+    return () => document.body.removeAttribute('theme-mode');
+  }, [dark]);
   const current = topics.find((t) => t.id === topic)!;
   return (
     <div style={s.page}>
@@ -62,7 +69,7 @@ export function EmbedExamples({ client }: { client: ConversationClient & Simulat
         <a href="/">← 返回 Agent Studio</a>
       </p>
       <h1 style={{ fontSize: 22 }}>宿主业务页</h1>
-      <p style={{ color: '#5d6b6d' }}>
+      <p style={{ color: 'var(--semi-color-text-2)' }}>
         同一个安装包：整页工坊、嵌在业务页里的专题抽屉，以及其他服务里的推演详情。SDK 基于 Semi UI
         主题变量渲染。
       </p>
@@ -76,13 +83,14 @@ export function EmbedExamples({ client }: { client: ConversationClient & Simulat
           ))}
         </select>
         <select aria-label="抽屉宽度" value={width} onChange={(e) => setWidth(Number(e.target.value))}>
-          {[390, 720, 960].map((w) => (
+          {[375, 390, 720, 960].map((w) => (
             <option key={w} value={w}>
               抽屉 {w}px
             </option>
           ))}
         </select>
         <button onClick={() => setOpen(true)}>AI 分析</button>
+        <button onClick={() => setDark((value) => !value)}>{dark ? '浅色' : '深色'}</button>
       </div>
       {open && (
         <section
