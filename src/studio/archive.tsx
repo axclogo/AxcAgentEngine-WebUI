@@ -20,7 +20,7 @@ import { scopeKey, type ConversationClient, type Meta, type Scope, type Snapshot
 import { Combobox } from '../select';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, formatTime, matches } from './page';
 import { keys } from '../query-keys';
-import { Markdown } from '../markdown';
+import { HostMarkdown } from '../host-markdown';
 import { statusLabel } from '../labels';
 import { errorText } from '../state';
 import { modelGroups, modelLabel, useNavigate } from './nav';
@@ -317,7 +317,7 @@ function ArchivePreview({
   onRestore: () => void;
   onDelete: () => void;
 }) {
-  const { client, Link } = useStudio<ConversationClient>();
+  const { client } = useStudio<ConversationClient>();
   const snap = useQuery<Snapshot>({
     queryKey: keys.archivePreview(scopeKey(scope), meta.id),
     queryFn: ({ signal }) => client.snapshot({ kind: 'conversation', scope, id: meta.id }, signal),
@@ -355,14 +355,14 @@ function ArchivePreview({
         {snap.data?.messages.map((m) =>
           m.role === 'user' ? (
             <div key={m.id} className="axc-archive-user">
-              <Markdown text={m.text} Link={Link} />
+              <HostMarkdown text={m.text} />
             </div>
           ) : (
             <div key={m.id}>
               <Typography.Text type="tertiary" size="small">
                 {m.actor}
               </Typography.Text>
-              <Markdown text={m.text} Link={Link} />
+              <HostMarkdown text={m.text} />
             </div>
           ),
         )}
@@ -479,7 +479,7 @@ function SummaryExtract({
               <div className="axc-archive-copy">
                 <CopyButton text={text} label="复制摘要" />
               </div>
-              <Markdown text={text} streaming={running} />
+              <HostMarkdown text={text} streaming={running} />
             </section>
           )}
         </div>
@@ -503,7 +503,7 @@ function SummaryView({ meta, onClose }: { meta?: Meta; onClose: () => void }) {
             <div className="axc-archive-copy">
               <CopyButton text={summary.text} label="复制摘要" />
             </div>
-            <Markdown text={summary.text} />
+            <HostMarkdown text={summary.text} />
           </section>
         </div>
       )}

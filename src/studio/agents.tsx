@@ -44,7 +44,7 @@ import { keys } from '../query-keys';
 import { modelGroups, modelLabel, useNavigate, type ModelSlot } from './nav';
 import { PluginConfigForm } from './plugin-form';
 import { useAgents, useMcpServers, usePlugins, useProviders } from './queries';
-import { EditorModal, FieldRow, validate } from './form';
+import { EditorModal, FieldRow, labelId, validate } from './form';
 import { Combobox, MultiCombobox } from '../select';
 import { errorText } from '../state';
 import './agents.css';
@@ -505,6 +505,7 @@ export function AgentEditor({
               >
                 <Select
                   id="a-strategy"
+                  aria-labelledby={labelId('a-strategy')}
                   className="axc-agents-fill"
                   value={value.strategy}
                   onSelect={(v) => set('strategy', String(v))}
@@ -725,6 +726,7 @@ function RuntimeFields(part: FormPart) {
           <FieldRow label="思考模式" htmlFor="r-thinking" hint="模型支持时开启推理过程">
             <Select
               id="r-thinking"
+              aria-labelledby={labelId('r-thinking')}
               className="axc-agents-fill"
               value={rt.thinking}
               onSelect={(v) => set({ thinking: v as Runtime['thinking'] })}

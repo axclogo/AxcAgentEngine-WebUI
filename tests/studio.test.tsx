@@ -191,6 +191,7 @@ it('agent model slots cascade provider → model and filter by capability', asyn
   const done = vi.fn();
   render(<AgentEditor open initial={blankAgent} onDone={done} />, { wrapper: studio(c) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '分析助手' } });
+  expect(screen.getByRole('combobox', { name: '推理策略' })).toBeTruthy();
   fireEvent.click(screen.getByRole('tab', { name: '模型' }));
   // Each select owns the listbox named by its aria-controls. / 每个下拉框的列表由 aria-controls 指定。
   const listOf = async (name: string) => {
@@ -503,6 +504,7 @@ it('MCP secrets are write-only: stored keys come back blank and blank keeps the 
   await waitFor(() => expect(screen.queryByText('files 连接失败')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'files —' }));
   const env = await screen.findByRole('group', { name: '环境变量' });
+  expect(screen.getByRole('combobox', { name: '接入方式' })).toBeTruthy();
   // The stored key comes back with an empty value. / 已保存的键回传为空值。
   const inputs = [...env.querySelectorAll('input')].map((i) => i.value);
   expect(inputs).toContain('TOKEN');

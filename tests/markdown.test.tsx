@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { Markdown, SafeLink } from '../src/markdown';
+import { Markdown, SafeLink, type LinkProps } from '../src/markdown';
 it('supports Chinese, tables, inline links and authorized business links', async () => {
   render(
     <Markdown
@@ -14,6 +14,28 @@ it('supports Chinese, tables, inline links and authorized business links', async
   expect(screen.getByRole('grid')).toBeTruthy();
   expect((await screen.findByText('引用')).getAttribute('data-href')).toMatch(/^https:\/\/example\.com\/?$/);
   expect(screen.getByText('业务').getAttribute('data-href')).toContain('https://example.com/entities/');
+});
+it('custom protocol links reach protocolLinks with the raw href and never the URL Link', async () => {
+  const urls: string[] = [];
+  const Link = ({ href, children }: LinkProps) => (urls.push(href), (<a href={href}>{children}</a>));
+  const protocolLinks = {
+    'raven-ref': ({ href, children }: LinkProps) => <button data-href={href}>{children}</button>,
+  };
+  const view = render(
+    <Markdown
+      text={'[实体](raven-ref:entity/42) [网页](https://example.com)'}
+      Link={Link}
+      protocolLinks={protocolLinks}
+    />,
+  );
+  expect((await screen.findByRole('button', { name: '实体' })).getAttribute('data-href')).toBe(
+    'raven-ref:entity/42',
+  );
+  expect(urls.every((href) => href.startsWith('https://'))).toBe(true);
+  view.unmount();
+  // Without a registered component the protocol stays plain text. / 未注册时协议链接只显示文字。
+  render(<Markdown text={'[实体](raven-ref:entity/42)'} Link={Link} />);
+  expect((await screen.findByText('实体')).closest('a, button')).toBeNull();
 });
 it('unsafe links retain text and unopened fences retain source', () => {
   const view = render(

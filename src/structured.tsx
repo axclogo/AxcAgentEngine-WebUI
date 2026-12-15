@@ -1,6 +1,5 @@
-import type { ComponentType } from 'react';
 import { Descriptions, Typography } from '@douyinfe/semi-ui';
-import { Markdown, type LinkProps } from './markdown';
+import { HostMarkdown } from './host-markdown';
 // Only used for payloads the host marks as tool/artifact/activity output; plain speech is never parsed.
 // 仅用于宿主标记为工具、产物或进度的载荷；普通发言不做解析。
 export function parseStructured(text: string): Record<string, unknown> | unknown[] | undefined {
@@ -20,17 +19,9 @@ const brief = (v: unknown): string => {
   if (Array.isArray(v)) return `${v.length} 项`;
   return `${Object.keys(v).length} 个字段`;
 };
-export function StructuredResult({
-  text,
-  streaming,
-  Link,
-}: {
-  text: string;
-  streaming?: boolean;
-  Link?: ComponentType<LinkProps>;
-}) {
+export function StructuredResult({ text, streaming }: { text: string; streaming?: boolean }) {
   const data = streaming ? undefined : parseStructured(text);
-  if (!data) return <Markdown text={text} streaming={streaming} Link={Link} />;
+  if (!data) return <HostMarkdown text={text} streaming={streaming} />;
   const entries = Array.isArray(data)
     ? data.slice(0, 8).map((v, i) => [String(i + 1), v] as const)
     : Object.entries(data)

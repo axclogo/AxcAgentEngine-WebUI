@@ -49,7 +49,7 @@ import {
   type Message,
 } from './core';
 import { useResource, errorText } from './state';
-import { Markdown } from './markdown';
+import { HostMarkdown } from './host-markdown';
 import { modeLabel, modeLabels, phaseLabel, statusLabel } from './labels';
 import { useStudio } from './provider';
 import { Page, PageBody, PageHeader, LoadState, SearchBox, formatTime } from './studio/page';
@@ -119,7 +119,7 @@ function useAgentNames(scope: Scope) {
   return (id: string) => catalog.data?.agents.find((a) => a.id === id)?.name ?? id;
 }
 function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailProps) {
-  const { client, Link, renderMessage } = useStudio<SimulationClient>();
+  const { client, renderMessage } = useStudio<SimulationClient>();
   const resource = React.useMemo(
     () => ({ kind: 'simulation' as const, scope, id: taskId }),
     [scope, taskId],
@@ -287,7 +287,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
                     description="推演结束后可生成报告，在这里完整阅读。"
                   />
                 ) : (
-                  <Markdown text={s.report} Link={Link} />
+                  <HostMarkdown text={s.report} />
                 )}
               </article>
             </div>
@@ -382,7 +382,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
           </Tag>
           {!label && (
             <span className="axc-sim-phase-text">
-              {renderMessage?.(m) ?? <Markdown text={m.text} Link={Link} />}
+              {renderMessage?.(m) ?? <HostMarkdown text={m.text} />}
             </span>
           )}
         </div>
@@ -398,7 +398,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
             <strong>{m.target === 'all' ? '全体参与者' : name(m.target ?? '')}</strong>
           </header>
           <p className="axc-sim-question">问：{m.question}</p>
-          {renderMessage?.(m) ?? <Markdown text={m.text} streaming={m.streaming} Link={Link} />}
+          {renderMessage?.(m) ?? <HostMarkdown text={m.text} streaming={m.streaming} />}
         </article>
       );
     const color = SPEAKER[(tone >= 0 ? tone : 0) % SPEAKER.length];
@@ -410,7 +410,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
           </span>
           <strong style={{ color }}>{m.actor}</strong>
         </header>
-        {renderMessage?.(m) ?? <Markdown text={m.text} streaming={m.streaming} Link={Link} />}
+        {renderMessage?.(m) ?? <HostMarkdown text={m.text} streaming={m.streaming} />}
       </article>
     );
   }

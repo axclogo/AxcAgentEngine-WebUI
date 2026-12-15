@@ -13,10 +13,17 @@ export interface LinkProps {
   href: string;
   children: ReactNode;
 }
+/**
+ * Custom-protocol link components keyed by lowercase protocol without the colon, e.g. `raven-ref`. `Link` only
+ * receives `safeHref` URLs; these receive the raw href, must validate it and return children to reject. Keep stable.
+ * 自定义协议链接组件，键为不含冒号的小写协议名；收到原始 href，须自行校验，拒绝时返回 children。请保持引用稳定。
+ */
+export type ProtocolLinks = Readonly<Record<string, ComponentType<LinkProps>>>;
 export interface MarkdownProps {
   text: string;
   streaming?: boolean;
   Link?: ComponentType<LinkProps>;
+  protocolLinks?: ProtocolLinks;
 }
 export function SafeLink({ href, children }: LinkProps) {
   return safeHref(href) !== undefined ? (
@@ -31,11 +38,11 @@ export function SafeLink({ href, children }: LinkProps) {
  * Markdown on UIKit ChatMarkdown (Semi MarkdownRender + CodeBlock, lazy Mermaid).
  * 基于 UIKit ChatMarkdown 的 Markdown 渲染。
  */
-export function Markdown({ text, streaming = false, Link = SafeLink }: MarkdownProps) {
+export function Markdown({ text, streaming = false, Link = SafeLink, protocolLinks }: MarkdownProps) {
   const code = /(```|~~~)/.test(text);
   return (
     <div className="axc-md">
-      <ChatMarkdown text={text} streaming={streaming} Link={Link} />
+      <ChatMarkdown text={text} streaming={streaming} Link={Link} protocolLinks={protocolLinks} />
       {code && (
         <details className="axc-md-source">
           <summary>

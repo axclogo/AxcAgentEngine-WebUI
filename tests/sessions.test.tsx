@@ -104,6 +104,8 @@ it('agent editor offers the session-operations switch and wake-up limit', async 
   render(<AgentEditor open initial={blankAgent} onDone={vi.fn()} />, { wrapper: studio(c as never) });
   fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '写周报' } });
   fireEvent.click(screen.getByRole('tab', { name: '运行参数' }));
+  // Semi Select ignores `<label for>`; FieldRow labels name it. / FieldRow 标签为 Semi 下拉命名。
+  expect(await screen.findByRole('combobox', { name: '思考模式' })).toBeTruthy();
   expect(screen.queryByLabelText('自动唤醒上限')).toBeNull();
   fireEvent.click(await screen.findByRole('switch', { name: '允许操作其他会话' }));
   fireEvent.change(await screen.findByLabelText('自动唤醒上限'), { target: { value: '3' } });

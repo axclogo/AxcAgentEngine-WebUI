@@ -753,7 +753,6 @@ function SessionToolCard({ part }: { part: MessagePart }) {
 
 /** Artifact and sub-agent parts: collapsed card with the structured result. / 产物与子 Agent 部件。 */
 function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean }) {
-  const { Link } = useStudio<ConversationClient>();
   const running = part.status === 'running';
   return (
     <div className="axc-wb-card axc-wb-part">
@@ -776,7 +775,7 @@ function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean
             </span>
           }
         >
-          <StructuredResult text={part.text} streaming={streaming} Link={Link} />
+          <StructuredResult text={part.text} streaming={streaming} />
         </Collapse.Panel>
       </Collapse>
     </div>
@@ -812,7 +811,7 @@ function Conversation({
   onDelete: () => void;
   onUpdated: (meta: Meta) => void;
 }) {
-  const { client, Link, renderMessage } = useStudio<ConversationClient>();
+  const { client, Link, protocolLinks, renderMessage } = useStudio<ConversationClient>();
   const resource = React.useMemo(() => ({ kind: 'conversation' as const, scope, id }), [scope, id]);
   const threadId = resourceKey(resource);
   const composer = React.useRef<ChatComposerHandle | null>(null);
@@ -1313,6 +1312,7 @@ function Conversation({
           }}
           renderers={{
             Link,
+            protocolLinks,
             toolLabel: tools.label,
             showActorName: (message, previous) => message.actorId !== previous?.actorId,
             renderPromptDetail: (prompt) => {

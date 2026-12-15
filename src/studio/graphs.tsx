@@ -41,7 +41,7 @@ import {
 } from './schema';
 import { Page, PageBody, PageHeader, SearchBox, LoadState, useAction, formatTime, matches } from './page';
 import { keys } from '../query-keys';
-import { FieldRow, validate } from './form';
+import { FieldRow, labelId, validate } from './form';
 import './graphs.css';
 
 const toInput = (g: Graph): GraphInput => ({
@@ -634,6 +634,7 @@ function RelationDialog({
             <Select
               style={{ width: '100%' }}
               id="r-src"
+              aria-labelledby={labelId('r-src')}
               placeholder="选择实体"
               filter
               optionList={options}
@@ -645,6 +646,7 @@ function RelationDialog({
             <AutoComplete
               style={{ width: '100%' }}
               id="r-type"
+              aria-labelledby={labelId('r-type')}
               data={graph.relationTypes}
               value={v.relationType}
               onChange={(x) => set('relationType', String(x ?? ''))}
@@ -654,6 +656,7 @@ function RelationDialog({
             <Select
               style={{ width: '100%' }}
               id="r-dst"
+              aria-labelledby={labelId('r-dst')}
               placeholder="选择实体"
               filter
               optionList={options}

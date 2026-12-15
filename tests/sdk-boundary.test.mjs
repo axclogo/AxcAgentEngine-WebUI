@@ -12,9 +12,9 @@ test('package version and lockfile stay in sync with dependency ownership', () =
   assert.equal(manifest.dependencies['@tanstack/react-query'], undefined);
   assert.equal(manifest.peerDependencies['@tanstack/react-query'], '^5.108.4');
   assert.equal(manifest.devDependencies['@tanstack/react-query'], '^5.108.4');
-  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.13.0');
-  assert.equal(manifest.devDependencies['@axclogo/uikit'], '0.13.0');
-  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, '0.13.0');
+  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.14.0');
+  assert.equal(manifest.devDependencies['@axclogo/uikit'], '0.14.0');
+  assert.equal(lock.packages['node_modules/@axclogo/uikit'].version, '0.14.0');
 });
 
 test('SDK tarball excludes the sample server and its configuration', () => {

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Button, Form, Input, Select, Space, Switch, Tag, TagInput, Typography } from '@douyinfe/semi-ui';
 import { IconDelete, IconEdit, IconLink, IconPlus } from '@douyinfe/semi-icons';
 import { DataCrudTable, type TableColumn, type TableAction } from '@axclogo/uikit/table';
-import { EditorModal, FieldRow, validate } from './form';
+import { EditorModal, FieldRow, labelId, validate } from './form';
 import { Dialog, notify } from '@axclogo/uikit/feedback';
 import { JsonTreeEditor, type JsonFieldDefinition, type JsonValue } from '@axclogo/uikit/json-editor';
 import '@axclogo/uikit/list/styles.css';
@@ -283,9 +283,10 @@ function McpEditor({
               validateStatus={errors.name ? 'error' : 'default'}
             />
           </FieldRow>
-          <FieldRow label="接入方式">
+          <FieldRow label="接入方式" htmlFor="m-transport">
             <Select
-              aria-label="接入方式"
+              id="m-transport"
+              aria-labelledby={labelId('m-transport')}
               value={v.transport}
               onSelect={(x) => set('transport', x as McpInput['transport'])}
               optionList={[

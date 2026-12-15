@@ -70,7 +70,7 @@ try {
   }
   assert.equal(manifest.dependencies['@tanstack/react-query'], undefined);
   assert.equal(manifest.peerDependencies['@tanstack/react-query'], '^5.108.4');
-  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.13.0');
+  assert.equal(manifest.peerDependencies['@axclogo/uikit'], '0.14.0');
   assert.ok(!readdirSync(packageDir).includes('server'), 'SDK tarball must not include the sample server');
   const packageRequire = createRequire(resolve(packageDir, manifest.exports['.'].import));
   const uikitRequire = createRequire(require.resolve('@axclogo/uikit/chat'));

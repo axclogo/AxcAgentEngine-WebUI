@@ -23,3 +23,14 @@
 .axc-root *::after {
   box-sizing: border-box;
 }
+/* Popup layer in the same viewport space as Semi Modal/SideSheet. The layer ignores the pointer; its popups take it.
+   浮层与 Semi 弹窗、抽屉同处视口坐标；层本身不接收鼠标，层内浮层接收。 */
+.axc-popup-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.axc-popup-layer > * {
+  pointer-events: auto;
+}

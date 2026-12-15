@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { LocaleConsumer } from '@douyinfe/semi-ui';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { LocaleConsumer, Select } from '@douyinfe/semi-ui';
 import zh_CN from '@douyinfe/semi-ui/lib/es/locale/source/zh_CN';
 import { StudioProvider } from '../src/provider';
 import { fixtureHost } from './fixtures';
@@ -34,6 +34,21 @@ it('keeps Semi theme ownership with the host and never mutates document.body', (
   expect(screen.queryByText('embedded surface')).toBeNull();
 });
 
+it('renders Semi popups in the viewport layer inside the root, beside fixed drawers and dialogs', async () => {
+  const { host } = fixtureHost();
+  const view = render(
+    <StudioProvider client={host} theme="dark">
+      <Select optionList={[{ value: 'pass', label: '通过' }]} />
+    </StudioProvider>,
+  );
+  fireEvent.click(screen.getByRole('combobox'));
+  // jsdom never positions the popup, so Semi keeps it hidden from role queries. / jsdom 不定位浮层，按选择器查找。
+  const option = await waitFor(() => document.querySelector('[role="option"]')!);
+  const layer = option.closest('.axc-popup-layer')!;
+  expect(layer).toBeTruthy();
+  // Inside the root, so local dark mode and SDK styles still reach popups. / 位于根节点内，局部暗色与 SDK 样式仍作用于浮层。
+  expect(layer.parentElement).toBe(view.container.querySelector('.axc-root.semi-always-dark'));
+});
 it('injects the host Semi locale without installing a global locale', () => {
   const { host } = fixtureHost();
   const locale = { ...zh_CN, code: 'en-US' };

@@ -38,6 +38,11 @@ export function EditorModal({
   );
 }
 
+/**
+ * Id of a FieldRow label. Semi Select and AutoComplete put `id` on a wrapper that `<label for>` cannot name, so they
+ * reference the label with `aria-labelledby`. / Semi 下拉与自动完成的 id 不在可关联元素上，需用 aria-labelledby 引用标签。
+ */
+export const labelId = (htmlFor: string) => `${htmlFor}-label`;
 export function FieldRow({
   label,
   htmlFor,
@@ -58,7 +63,7 @@ export function FieldRow({
   return (
     <Form.Slot
       className={className}
-      label={{ text: label, required, name: htmlFor }}
+      label={{ text: label, required, name: htmlFor, id: htmlFor ? labelId(htmlFor) : undefined }}
       error={{
         error,
         helpText: hint ? (

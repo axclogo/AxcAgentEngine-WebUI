@@ -42,6 +42,22 @@ it('keeps early live messages across late snapshot; dedupes interview response a
     expect.objectContaining({ type: 'interview', target: 'all', question: '问题' }),
   );
 });
+it('simulation messages route raven-ref links to host protocolLinks', async () => {
+  const { host } = fixtureHost();
+  host.snapshot = vi.fn(async () => ({
+    ...snapshot(),
+    messages: [message('1', '[实体](raven-ref:entity/9)', 'A')],
+  }));
+  const protocolLinks = {
+    'raven-ref': ({ href, children }: { href: string; children: React.ReactNode }) => (
+      <button data-href={href}>{children}</button>
+    ),
+  };
+  render(<SimulationDetail scope={{ key: 'x' }} taskId="a" />, { wrapper: studio(host, { protocolLinks }) });
+  expect((await screen.findByRole('button', { name: '实体' })).getAttribute('data-href')).toBe(
+    'raven-ref:entity/9',
+  );
+});
 it('task switch and unmount only detach; rejected command preserves state', async () => {
   const { host, subscriptions, off } = fixtureHost();
   const pending = deferred<ReturnType<typeof snapshot>>();

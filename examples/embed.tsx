@@ -4,14 +4,15 @@ import { useEffect, useState } from 'react';
 import { StudioProvider } from '../src/provider';
 import { Workbench } from '../src/workbench';
 import { SimulationDetail } from '../src/simulation-view';
-import { SafeLink, type LinkProps } from '../src/markdown';
+import { SafeLink, type LinkProps, type ProtocolLinks } from '../src/markdown';
 import type { ConversationClient, SimulationClient } from '../src/core';
 
-// The host owns entity links, permissions and in-app drawers. / 实体链接、权限与站内抽屉由宿主负责。
-function BusinessLink({ href, children }: LinkProps) {
-  if (href.startsWith('raven-ref:')) return <span title="示例宿主未授予实体详情权限">{children}</span>;
-  return <SafeLink href={href}>{children}</SafeLink>;
+// The host owns entity links, permissions and in-app drawers. Custom protocols never reach `Link`.
+// 实体链接、权限与站内抽屉由宿主负责；自定义协议不会交给 `Link`。
+function EntityRef({ children }: LinkProps) {
+  return <span title="示例宿主未授予实体详情权限">{children}</span>;
 }
+const protocolLinks: ProtocolLinks = { 'raven-ref': EntityRef };
 const topics = [
   { id: 1, name: '专题 A · 新品发布舆情' },
   { id: 2, name: '专题 B · 竞品价格监测' },
@@ -113,7 +114,7 @@ export function EmbedExamples({ client }: { client: ConversationClient & Simulat
             </button>
           </header>
           <div style={{ flex: 1, minHeight: 0 }}>
-            <StudioProvider client={client} Link={BusinessLink}>
+            <StudioProvider client={client} Link={SafeLink} protocolLinks={protocolLinks}>
               <Workbench
                 scope={{
                   key: `topic:${topic}`,
@@ -136,7 +137,7 @@ export function EmbedExamples({ client }: { client: ConversationClient & Simulat
       </div>
       {taskId && (
         <div style={{ height: 640, border: '1px solid #e3e7e4', borderRadius: 12, overflow: 'hidden' }}>
-          <StudioProvider client={client} Link={BusinessLink}>
+          <StudioProvider client={client} Link={SafeLink} protocolLinks={protocolLinks}>
             <SimulationDetail scope={{ key: 'local' }} taskId={taskId} readOnly={readOnly} />
           </StudioProvider>
         </div>

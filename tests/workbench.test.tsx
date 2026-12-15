@@ -367,6 +367,35 @@ it('agent picker switches agents; failed creation stays actionable', async () =>
   await screen.findByRole('heading', { name: 'new' });
   expect(host.create).toHaveBeenCalledWith({ key: 'x' }, 'reviewer');
 });
+it('host protocolLinks make raven-ref entity links clickable in messages and part cards', async () => {
+  const { host } = fixtureHost();
+  const opened: string[] = [];
+  const protocolLinks = {
+    'raven-ref': ({ href, children }: { href: string; children: React.ReactNode }) => (
+      <button type="button" onClick={() => opened.push(href)}>
+        {children}
+      </button>
+    ),
+  };
+  host.snapshot = vi.fn(async (r) => ({
+    ...snapshot(r.id),
+    messages: [
+      message('1', '见 [实体甲](raven-ref:entity/1)'),
+      {
+        ...message('2'),
+        parts: [
+          { id: 'art', kind: 'artifact' as const, title: '产物', text: '来源 [实体乙](raven-ref:entity/2)' },
+        ],
+      },
+    ],
+  }));
+  render(<Workbench scope={{ key: 'x' }} />, { wrapper: studio(host, { protocolLinks }) });
+  fireEvent.click(await screen.findByText('a'));
+  fireEvent.click(await screen.findByRole('button', { name: '实体甲' }));
+  fireEvent.click(screen.getByText('产物'));
+  fireEvent.click(await screen.findByRole('button', { name: '实体乙' }));
+  expect(opened).toEqual(['raven-ref:entity/1', 'raven-ref:entity/2']);
+});
 it('progress and stable message parts update; fork navigates to host ID, stop/resume/delete are distinct', async () => {
   const { host, subscriptions } = fixtureHost();
   const state = {

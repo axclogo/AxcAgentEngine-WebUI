@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-15)
+
+- UIKit 升级到 `0.14.0`：Chat Markdown 不再触发 `remarkPlugins` 属性类型告警，UIKit 内的 Semi 图标改为 `aria-hidden`，表格切换虚拟行时不再多渲染一帧；公开接口无变化。本项目未使用 JSON 编辑器的文件字段，不受其 `getFileName` 移除影响。
+- `StudioProvider` 新增 `protocolLinks`，转给对话（ChatThread 与部件卡片）、归档和推演的 Markdown，修复 `raven-ref:` 实体链接无法点击；新增 `ProtocolLinks` 类型。
+- 修复宿主容器裁剪时，SDK 抽屉与弹窗里的下拉框被截断、鼠标点不到选项（例如评估详情的“人工判定”）：浮层改放在根节点内的视口层。
+- 归档摘要与工作台进度详情也使用宿主 `Link` / `protocolLinks`，不再绕过宿主的链接权限处理。
+- 补全无障碍名称：Agent 推理策略、思考模式，MCP 接入方式，图谱关系的起点、关系、终点。
+
 ## 0.3.1 (2026-12-14)
 
 - UIKit 升级到 `0.13.0`：DataCrudTable 的组合属性不再透传到表格 DOM，消除 React 未知属性告警；公开接口无变化，宿主代码无需迁移。

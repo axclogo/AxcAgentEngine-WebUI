@@ -15,7 +15,7 @@
 - **`core.ts`**：会话 / 推演的快照 + 事件协议。快照覆盖到自身水位，之后的事件按 `seq` 重放，旧快照不回退。不依赖 React。
 - **`state.ts`**：单个资源的订阅生命周期与命令提交锁。
 - **管理分区**用 TanStack Query 缓存列表与详情，变更后按 key 失效；界面用 Semi UI 与 `@axclogo/uikit`（表格、抽屉、弹窗、通知、参数编辑器、关系图、对话）；表单用 Semi Form，提交时按 zod 校验（`studio/schema.ts` 同时是 HTTP 协议的类型定义）。
-- **`provider.tsx`**：Semi `ConfigProvider`（浮层渲染在根节点内）、可注入 `locale` 的 `LocaleProvider`、QueryClient。主题由宿主控制；Provider 只标记自身 `data-theme`，不修改 `document.body`。可选的 `toolCatalog` / `modelCatalog` 让对话与归档页面按需消费引擎声明或模型目录，不强迫实现完整管理 API。通知用 UIKit `notify`。
+- **`provider.tsx`**：Semi `ConfigProvider`（浮层渲染在根节点内的视口层 `.axc-popup-layer`，与按视口固定的 Semi 弹窗、抽屉同一坐标系，宿主容器的 `overflow` 不会裁剪抽屉或弹窗里的下拉框）、可注入 `locale` 的 `LocaleProvider`、QueryClient。主题由宿主控制；Provider 只标记自身 `data-theme`，不修改 `document.body`。可选的 `toolCatalog` / `modelCatalog` 让对话与归档页面按需消费引擎声明或模型目录，不强迫实现完整管理 API。通知用 UIKit `notify`。
 - **包入口**：根入口仅导出完整工坊及公共契约；Workbench、推演和每个管理页都有独立 tsup entry 与 package export。共享查询集中在 `studio/queries.ts`，单页入口不会因 barrel export 或跨页 hook 静态加载全部管理器。
 - **React Query**：所有 SDK 键与失效前缀统一位于 `axc-studio` 命名空间，避免复用宿主 QueryClient 时与业务缓存互相覆盖。
 

@@ -391,6 +391,31 @@ try {
   await page.getByRole('button', { name: '运行评估' }).click();
   await page.getByText(/平均 \d/).waitFor({ timeout: 40000 });
   await shot('evals');
+  // An embedding host whose container ends below the trigger must not clip the drawer's dropdown. The mouse clicks
+  // the option's on-screen centre without scrolling, as a user would. / 宿主容器截断时，按用户方式在选项中心点击，不滚动。
+  const evalDrawer = page.getByRole('dialog', { name: '冒烟评估' });
+  await evalDrawer.getByRole('tab', { name: /^结果/ }).click();
+  await evalDrawer.locator('.semi-collapse-header').first().click();
+  const verdict = evalDrawer.getByRole('combobox', { name: '人工判定' });
+  const verdictBottom = await verdict.evaluate((el) => Math.ceil(el.getBoundingClientRect().bottom));
+  const hostClip = await page.addStyleTag({
+    content: `#root { height: ${verdictBottom + 4}px; overflow: hidden; }`,
+  });
+  await verdict.click();
+  const failVerdict = page.locator('[role="option"]', { hasText: /^不通过$/ });
+  await failVerdict.waitFor();
+  await failVerdict.evaluate((el) =>
+    Promise.all(
+      el
+        .closest('.semi-portal')
+        .getAnimations({ subtree: true })
+        .map((a) => a.finished),
+    ),
+  );
+  const optionBox = await failVerdict.boundingBox();
+  await page.mouse.click(optionBox.x + optionBox.width / 2, optionBox.y + optionBox.height / 2);
+  await expect(verdict).toHaveText('不通过');
+  await hostClip.evaluate((node) => node.remove());
   await page.keyboard.press('Escape');
 
   // ---- Skills / 知识库 / 图谱 / 工具目录 ----
@@ -455,6 +480,12 @@ try {
   await graphRegion.getByRole('button', { name: '缩小', exact: true }).click();
   await graphRegion.getByRole('button', { name: '适配视图', exact: true }).click();
   await shot('graph-selection-zoom');
+  // Relation fields are named by their FieldRow labels. / 关系字段由 FieldRow 标签命名。
+  await page.getByRole('button', { name: '添加关系' }).click();
+  for (const name of [/^起点/, /^终点/]) await dlg().getByRole('combobox', { name }).waitFor();
+  await dlg().getByRole('textbox', { name: /^关系/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await dlg().waitFor({ state: 'hidden' });
   await nav('工具目录');
   await page.getByText('plugins.graph').waitFor();
   await shot('tools');
@@ -1078,7 +1109,7 @@ try {
   await shot('chat-touch-actions');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    'Browser: all 13 sections at light/dark and 375px, dialogs (success + injected failure), form validation, table search/filter, JSON params/source roundtrip, chat send + queue drag reorder, graph selection/zoom, Drawer animation/Esc/focus, QA Markdown/Mermaid, 720/390/375 embedded layout passed',
+    'Browser: all 13 sections at light/dark and 375px, dialogs (success + injected failure), form validation, clipped-host drawer select, table search/filter, JSON params/source roundtrip, chat send + queue drag reorder, graph selection/zoom, Drawer animation/Esc/focus, QA Markdown/Mermaid, 720/390/375 embedded layout passed',
   );
 } catch (error) {
   await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
