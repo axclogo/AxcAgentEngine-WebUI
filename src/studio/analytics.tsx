@@ -139,7 +139,7 @@ export function AnalyticsManager() {
             itemKey="failures"
             tab={
               <Space spacing={4}>
-                <IconAlertTriangle size="small" />
+                <IconAlertTriangle aria-hidden size="small" />
                 失败分析
               </Space>
             }
@@ -150,7 +150,7 @@ export function AnalyticsManager() {
             itemKey="distill"
             tab={
               <Space spacing={4}>
-                <IconBulb size="small" />
+                <IconBulb aria-hidden size="small" />
                 经验蒸馏
               </Space>
             }
@@ -161,7 +161,7 @@ export function AnalyticsManager() {
             itemKey="cost"
             tab={
               <Space spacing={4}>
-                <IconCoinMoneyStroked size="small" />
+                <IconCoinMoneyStroked aria-hidden size="small" />
                 成本
               </Space>
             }
@@ -197,7 +197,10 @@ function Failures({ query, agentName }: { query: AnalyticsQuery; agentName: (id:
   const r = q.data;
   if (!r.records)
     return (
-      <Empty image={<IconAlertTriangle size="extra-large" />} title="这段时间没有失败的运行或工具调用" />
+      <Empty
+        image={<IconAlertTriangle aria-hidden size="extra-large" />}
+        title="这段时间没有失败的运行或工具调用"
+      />
     );
   return (
     <div className="axc-analytics-stack">
@@ -251,7 +254,8 @@ function Distill({ query }: { query: AnalyticsQuery }) {
   });
   if (!q.data) return <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
-  if (!r.traces) return <Empty image={<IconBulb size="extra-large" />} title="这段时间还没有运行记录" />;
+  if (!r.traces)
+    return <Empty image={<IconBulb aria-hidden size="extra-large" />} title="这段时间还没有运行记录" />;
   const rules = (title: string, list: typeof r.rules, tone: 'blue' | 'red') =>
     list.length > 0 && (
       <section>
@@ -333,7 +337,9 @@ function Cost({ query, agentName }: { query: AnalyticsQuery; agentName: (id: str
   if (!q.data) return <LoadState loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   if (!r.samples)
-    return <Empty image={<IconCoinMoneyStroked size="extra-large" />} title="这段时间还没有运行记录" />;
+    return (
+      <Empty image={<IconCoinMoneyStroked aria-hidden size="extra-large" />} title="这段时间还没有运行记录" />
+    );
   const money = (n: number) => n.toFixed(4);
   const breakdown = (title: string, data: Record<string, number>, label: (k: string) => string) => {
     const rows = Object.entries(data)

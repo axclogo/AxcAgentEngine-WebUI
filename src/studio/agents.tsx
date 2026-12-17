@@ -165,24 +165,24 @@ export function AgentManager() {
         <span className="axc-agents-bindings">
           {a.bindings.skills.length > 0 && (
             <span title="技能">
-              <IconStar size="small" />
+              <IconStar size="small" aria-label="技能" />
               {a.bindings.skills.length}
             </span>
           )}
           {a.bindings.knowledge.length > 0 && (
             <span title="知识库">
-              <IconBookStroked size="small" />
+              <IconBookStroked size="small" aria-label="知识库" />
               {a.bindings.knowledge.length}
             </span>
           )}
           {a.bindings.graph && (
             <span title="图谱">
-              <IconShareStroked size="small" />1
+              <IconShareStroked size="small" aria-label="图谱" />1
             </span>
           )}
           {a.bindings.mcp.length > 0 && (
             <span title="MCP 服务">
-              <IconServer size="small" />
+              <IconServer size="small" aria-label="MCP 服务" />
               {a.bindings.mcp.length}
             </span>
           )}
@@ -240,26 +240,26 @@ export function AgentManager() {
           {
             key: 'chat',
             label: '对话',
-            icon: <IconComment />,
+            icon: <IconComment aria-hidden />,
             disabled: (a: Agent) => !a.enabled,
             onClick: (a: Agent) => navigate({ section: 'chat', id: a.id }),
           },
         ]
       : []),
-    { key: 'edit', label: '编辑', icon: <IconEdit />, onClick: (a) => edit(a, agentToInput(a)) },
+    { key: 'edit', label: '编辑', icon: <IconEdit aria-hidden />, onClick: (a) => edit(a, agentToInput(a)) },
     {
       key: 'copy',
       label: '复制为新 Agent',
-      icon: <IconCopy />,
+      icon: <IconCopy aria-hidden />,
       onClick: (a) => edit(undefined, { ...agentToInput(a), name: `${a.name} 副本` }),
     },
     {
       key: 'export',
       label: '导出 YAML',
-      icon: <IconDownload />,
+      icon: <IconDownload aria-hidden />,
       onClick: (a) => download(client.agents.exportUrl(a.id)),
     },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (a) => setDeleting(a) },
+    { key: 'delete', label: '删除', icon: <IconDelete aria-hidden />, type: 'danger', onClick: (a) => setDeleting(a) },
   ];
   return (
     <Page>
@@ -282,7 +282,7 @@ export function AgentManager() {
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
             toolbarStart={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => edit(undefined, blankAgent)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => edit(undefined, blankAgent)}>
                 新建 Agent
               </Button>
             }
@@ -905,7 +905,7 @@ function SessionOperationsFields({ value: form, setValue }: FormPart) {
               <Button
                 theme="borderless"
                 type="tertiary"
-                icon={<IconDelete />}
+                icon={<IconDelete aria-hidden />}
                 aria-label={`删除授权 ${i + 1}`}
                 onClick={() => setGrants(grants.filter((_, j) => j !== i))}
               />
@@ -915,7 +915,7 @@ function SessionOperationsFields({ value: form, setValue }: FormPart) {
         <Button
           size="small"
           aria-label="添加授权"
-          icon={<IconPlus />}
+          icon={<IconPlus aria-hidden />}
           onClick={() => setGrants([...grants, { target: '*', level: 'read' }])}
         >
           添加授权
@@ -1186,6 +1186,7 @@ function PluginRow({
           onClick={() => setOpen((o) => !o)}
         >
           <IconChevronRight
+            aria-hidden
             className={
               expandable
                 ? expanded

@@ -142,18 +142,24 @@ export function ProviderManager() {
     },
   ];
   const actions: TableAction<Provider>[] = [
-    { key: 'edit', label: '编辑', icon: <IconEdit />, onClick: (p) => edit(p) },
+    { key: 'edit', label: '编辑', icon: <IconEdit aria-hidden />, onClick: (p) => edit(p) },
     {
       key: 'test',
       label: '测试连接',
-      icon: <IconBolt />,
+      icon: <IconBolt aria-hidden />,
       onClick: (p) =>
         client.providers
           .test({ id: p.id, baseUrl: p.baseUrl })
           .then((r) => (r.ok ? notify.success(r.message) : notify.error(r.message)))
           .catch((e) => notify.error(errorText(e))),
     },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (p) => setDeleting(p) },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete aria-hidden />,
+      type: 'danger',
+      onClick: (p) => setDeleting(p),
+    },
   ];
   return (
     <Page>
@@ -176,13 +182,13 @@ export function ProviderManager() {
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索提供商、地址或模型"
             toolbarStart={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => edit(null)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => edit(null)}>
                 添加提供商
               </Button>
             }
             empty={
               <Empty
-                image={<IconServer size="extra-large" />}
+                image={<IconServer aria-hidden size="extra-large" />}
                 title={q.data.length ? '没有匹配的提供商' : '还没有模型提供商'}
                 description={
                   q.data.length
@@ -342,7 +348,7 @@ function ProviderEditor({
             placeholder="sk-…"
             label={
               <Space spacing={4}>
-                <IconKey size="small" />
+                <IconKey aria-hidden size="small" />
                 API Key
               </Space>
             }
@@ -352,7 +358,12 @@ function ProviderEditor({
                 : '加密保存在服务端，不会回传到浏览器'
             }
           />
-          <Button icon={<IconBolt />} loading={testing} onClick={test} className="axc-providers-test">
+          <Button
+            icon={<IconBolt aria-hidden />}
+            loading={testing}
+            onClick={test}
+            className="axc-providers-test"
+          >
             测试并获取模型
           </Button>
         </div>
@@ -387,7 +398,7 @@ function ProviderEditor({
       <div className="axc-providers-models">
         <div className="axc-providers-row">
           <Typography.Title heading={6}>模型列表</Typography.Title>
-          <Button size="small" icon={<IconPlus />} onClick={() => append(blankModel())}>
+          <Button size="small" icon={<IconPlus aria-hidden />} onClick={() => append(blankModel())}>
             添加模型
           </Button>
         </div>
@@ -467,7 +478,7 @@ function ProviderEditor({
                 <Button
                   theme="borderless"
                   size="small"
-                  icon={<IconDelete />}
+                  icon={<IconDelete aria-hidden />}
                   aria-label={`删除模型 ${i + 1}`}
                   onClick={() => setModels((ms) => ms.filter((_, j) => j !== i))}
                 />

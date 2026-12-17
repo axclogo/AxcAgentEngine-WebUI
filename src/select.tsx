@@ -8,12 +8,15 @@ export interface ComboGroup {
   label: string;
   options: { value: string; label: string; hint?: string; keywords?: string[] }[];
 }
-/** Semi Select ignores aria-label and only forwards aria-labelledby. / Semi Select 只透传 aria-labelledby。 */
+/**
+ * Semi Select ignores aria-label and only forwards aria-labelledby; its search input is a separate control and is named
+ * through `inputProps`. / Semi Select 只透传 aria-labelledby；搜索输入框是独立控件，经 inputProps 命名。
+ */
 function useSelectLabel(label?: string) {
   const id = React.useId();
   return label
     ? {
-        props: { 'aria-labelledby': id },
+        props: { 'aria-labelledby': id, inputProps: { 'aria-labelledby': id } },
         node: (
           <span id={id} hidden>
             {label}

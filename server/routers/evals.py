@@ -54,6 +54,9 @@ async def run_eval(request: Request, ident: str):
     return host.evals.start(ident, host)
 
 
+@router.post('/{ident}/stop')
+async def stop_eval(request: Request, ident: str):
+    return await host_of(request).evals.stop(ident)
 @router.get('/{ident}/results')
 async def eval_results(request: Request, ident: str):
     return host_of(request).evals.results(ident)

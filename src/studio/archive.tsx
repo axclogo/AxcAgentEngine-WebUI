@@ -101,7 +101,7 @@ export function ArchiveManager({
         <LoadState loading={list.isLoading} error={list.error} />
         {list.data && groups.length === 0 && (
           <Empty
-            image={<IconArchive size="extra-large" />}
+            image={<IconArchive aria-hidden size="extra-large" />}
             title={archived.length ? '没有匹配的会话' : '还没有归档的会话'}
             description={!archived.length && '在对话页的会话列表中，选择会话的归档操作。'}
           />
@@ -231,11 +231,15 @@ function ArchiveTree({
               }
               className="axc-archive-toggle"
             >
-              <IconChevronRight size="small" className={open ? 'axc-archive-chevron-open' : undefined} />
+              <IconChevronRight
+                aria-hidden
+                size="small"
+                className={open ? 'axc-archive-chevron-open' : undefined}
+              />
             </button>
           ) : (
             <span className="axc-archive-toggle">
-              {depth > 0 && <IconBranch size="small" className="axc-archive-branch" />}
+              {depth > 0 && <IconBranch aria-hidden size="small" className="axc-archive-branch" />}
             </span>
           )}
           <button type="button" onClick={() => onOpen(m)} className="axc-archive-open">
@@ -250,7 +254,7 @@ function ArchiveTree({
           <Button
             theme="borderless"
             size="small"
-            icon={<IconBolt />}
+            icon={<IconBolt aria-hidden />}
             aria-label={`提取摘要 ${m.title}`}
             disabled={!m.capabilities.summarize}
             onClick={() => onExtract(m)}
@@ -260,7 +264,7 @@ function ArchiveTree({
           <Button
             theme="borderless"
             size="small"
-            icon={<IconArticle />}
+            icon={<IconArticle aria-hidden />}
             aria-label={`摘要 ${m.title}`}
             disabled={!m.summary}
             onClick={() => onRead(m)}
@@ -270,7 +274,7 @@ function ArchiveTree({
           <Button
             theme="borderless"
             size="small"
-            icon={<IconUndo />}
+            icon={<IconUndo aria-hidden />}
             aria-label={`恢复 ${m.title}`}
             onClick={() => onRestore(m)}
           >
@@ -280,7 +284,7 @@ function ArchiveTree({
             theme="borderless"
             type="tertiary"
             size="small"
-            icon={<IconDelete />}
+            icon={<IconDelete aria-hidden />}
             aria-label={`删除 ${m.title}`}
             className="axc-archive-delete"
             disabled={!m.capabilities.delete}
@@ -334,14 +338,14 @@ function ArchivePreview({
           <Button
             type="danger"
             theme="borderless"
-            icon={<IconDelete />}
+            icon={<IconDelete aria-hidden />}
             disabled={!meta.capabilities.delete}
             onClick={onDelete}
           >
             永久删除
           </Button>
           <span className="axc-archive-spacer" />
-          <Button theme="solid" icon={<IconUndo />} onClick={onRestore}>
+          <Button theme="solid" icon={<IconUndo aria-hidden />} onClick={onRestore}>
             恢复到对话列表
           </Button>
         </div>
@@ -350,7 +354,7 @@ function ArchivePreview({
       <div className="axc-archive-messages">
         <LoadState loading={snap.isLoading} error={snap.error} />
         {snap.data?.messages.length === 0 && (
-          <Empty image={<IconComment size="extra-large" />} title="这个会话没有消息" />
+          <Empty image={<IconComment aria-hidden size="extra-large" />} title="这个会话没有消息" />
         )}
         {snap.data?.messages.map((m) =>
           m.role === 'user' ? (
@@ -462,7 +466,7 @@ function SummaryExtract({
             </Button>
             <Button
               theme="solid"
-              icon={<IconBolt />}
+              icon={<IconBolt aria-hidden />}
               disabled={running || !model || !prompt.trim()}
               onClick={() => void extract()}
             >

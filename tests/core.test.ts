@@ -138,6 +138,33 @@ it('the HTTP client sends host headers on SSE and stops the fetch stream', async
   expect(errors).toEqual([]);
 });
 
+it('event stream reconnects with capped exponential backoff and resets after a connection', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5); // No jitter: delays are exact. / 去掉抖动，间隔精确。
+  try {
+    const { createHttpClient } = await import('../src/client');
+    const r = { kind: 'conversation' as const, scope: { key: 'local' }, id: 'c' };
+    const at: number[] = [];
+    // Fail 7 times, connect once (the stream then ends), then fail again. / 失败 7 次、连接一次后结束、再失败。
+    const client = createHttpClient({
+      fetch: async () => {
+        at.push(Date.now());
+        if (at.length !== 8) return new Response('down', { status: 503 });
+        return new Response(new ReadableStream({ start: (c) => c.close() }), { status: 200 });
+      },
+    });
+    const close = client.subscribe(r, () => {}, () => {}, () => {});
+    await vi.advanceTimersByTimeAsync(200_000);
+    close();
+    const gaps = at.slice(1, 10).map((t, i) => t - at[i]);
+    // Doubling from 1 s, capped at 30 s; after the connection the next wait starts at 1 s again.
+    // 从 1 秒翻倍、封顶 30 秒；连接成功后下一次等待重新从 1 秒开始。
+    expect(gaps).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000, 1000, 2000]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
 it('the HTTP client streams a summary and reports errors', async () => {
   const { createHttpClient } = await import('../src/client');
   const r = { kind: 'conversation' as const, scope: { key: 'local' }, id: 'c 1' };

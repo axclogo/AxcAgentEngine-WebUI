@@ -155,12 +155,12 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
   const controls = (['start', 'pause', 'resume', 'stop'] as const).filter(
     (a) => !readOnly && s.meta.capabilities[a],
   );
-  const icon = { start: <IconPlay />, pause: <IconPause />, resume: <IconPlay />, stop: <IconStop /> };
+  const icon = { start: <IconPlay aria-hidden />, pause: <IconPause aria-hidden />, resume: <IconPlay aria-hidden />, stop: <IconStop aria-hidden /> };
   return (
     <section className="axc-sim-detail" aria-label="推演详情">
       <header className="axc-sim-header">
         {onBack && (
-          <Button theme="borderless" size="small" icon={<IconArrowLeft />} onClick={onBack}>
+          <Button theme="borderless" size="small" icon={<IconArrowLeft aria-hidden />} onClick={onBack}>
             返回
           </Button>
         )}
@@ -213,7 +213,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
               <Button
                 theme="borderless"
                 size="small"
-                icon={s.report === null ? <IconFile /> : <IconRefresh />}
+                icon={s.report === null ? <IconFile aria-hidden /> : <IconRefresh aria-hidden />}
                 disabled={busy}
                 onClick={() =>
                   void command({ type: 'generateReport' })
@@ -231,7 +231,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
             itemKey="process"
             tab={
               <span className="axc-sim-tab">
-                <IconOrderedList size="small" />
+                <IconOrderedList aria-hidden size="small" />
                 过程
               </span>
             }
@@ -240,7 +240,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
               <div className="axc-sim-column">
                 {s.messages.length === 0 && (
                   <Empty
-                    image={<IconComment size="extra-large" />}
+                    image={<IconComment aria-hidden size="extra-large" />}
                     title={s.meta.status === 'idle' ? '尚未开始' : '暂无事件'}
                     description={
                       s.meta.status === 'idle'
@@ -272,7 +272,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
             itemKey="report"
             tab={
               <span className="axc-sim-tab">
-                <IconFile size="small" />
+                <IconFile aria-hidden size="small" />
                 报告
                 {s.report !== null && <span className="axc-sim-dot" aria-label="已生成" />}
               </span>
@@ -282,7 +282,7 @@ function Detail({ scope, taskId, readOnly = false, onBack }: SimulationDetailPro
               <article className="axc-sim-column">
                 {s.report === null ? (
                   <Empty
-                    image={<IconFile size="extra-large" />}
+                    image={<IconFile aria-hidden size="extra-large" />}
                     title="尚未生成"
                     description="推演结束后可生成报告，在这里完整阅读。"
                   />
@@ -728,18 +728,18 @@ function Manager({ scope }: SimulationManagerProps) {
     },
   ];
   const actions: TableAction<Meta>[] = [
-    { key: 'open', label: '打开', icon: <IconComment />, onClick: (m) => setSelected(m.id) },
+    { key: 'open', label: '打开', icon: <IconComment aria-hidden />, onClick: (m) => setSelected(m.id) },
     {
       key: 'edit',
       label: '编辑',
-      icon: <IconEdit />,
+      icon: <IconEdit aria-hidden />,
       visible: (m) => m.capabilities.edit,
       onClick: (m) => setEditing(m),
     },
     {
       key: 'delete',
       label: '删除',
-      icon: <IconDelete />,
+      icon: <IconDelete aria-hidden />,
       type: 'danger',
       visible: (m) => m.capabilities.delete,
       onClick: (m) => setDeleting(m),
@@ -753,7 +753,7 @@ function Manager({ scope }: SimulationManagerProps) {
         description="让多个 Agent 围绕一个目标讨论、对抗或模拟，观察过程、随时采访并生成报告。"
         actions={
           catalog.data?.createSimulation && (
-            <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+            <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => setEditing(null)}>
               新建推演
             </Button>
           )
@@ -799,7 +799,7 @@ function Manager({ scope }: SimulationManagerProps) {
         />
         {!list.isLoading && !list.error && list.data?.length === 0 && (
           <Empty
-            image={<IconComment size="extra-large" />}
+            image={<IconComment aria-hidden size="extra-large" />}
             title={filter.keyword || filter.mode || filter.status ? '没有符合条件的推演' : '还没有推演任务'}
             description={
               filter.keyword || filter.mode || filter.status ? (

@@ -293,7 +293,7 @@ await step('评估：真实模型裁判', async () => {
   await dlg().getByLabel('输入').fill('1+1 等于几？');
   await dlg().getByLabel('期望输出').fill('2');
   await page.getByRole('button', { name: '保存并继续' }).click();
-  await page.getByRole('button', { name: '完成' }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByRole('button', { name: '运行评估' }).click();
   await page.getByText(/平均 \d/).waitFor({ timeout: LONG });
   return await page.getByText(/平均 \d/).innerText();

@@ -22,6 +22,10 @@ it('single select refreshes options inside an existing source after async data c
   expect(onChange).toHaveBeenCalledWith('new');
 });
 
+it('the search input inside a filterable select is named after the select', () => {
+  render(<MultiCombobox aria-label="知识库" value={[]} onChange={vi.fn()} options={[{ value: 'kb', label: '库' }]} />);
+  expect(screen.getByRole('textbox', { name: '知识库' })).toBeTruthy();
+});
 it('multi select refreshes labels when option ids stay the same', async () => {
   const view = (label: string) => (
     <MultiCombobox aria-label="知识库" value={[]} onChange={vi.fn()} options={[{ value: 'kb', label }]} />

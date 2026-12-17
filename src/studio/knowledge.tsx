@@ -157,9 +157,15 @@ export function KnowledgeManager() {
     },
   ];
   const actions: TableAction<KnowledgeBase>[] = [
-    { key: 'docs', label: '文档', icon: <IconFile />, onClick: (k) => setOpen(k) },
-    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (k) => setEditing(k) },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (k) => setDeleting(k) },
+    { key: 'docs', label: '文档', icon: <IconFile aria-hidden />, onClick: (k) => setOpen(k) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit aria-hidden />, onClick: (k) => setEditing(k) },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete aria-hidden />,
+      type: 'danger',
+      onClick: (k) => setDeleting(k),
+    },
   ];
   return (
     <Page>
@@ -182,7 +188,7 @@ export function KnowledgeManager() {
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
             toolbarStart={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => setEditing(null)}>
                 新建知识库
               </Button>
             }
@@ -334,14 +340,14 @@ function DocumentsSheet({ base }: { base: KnowledgeBase }) {
           uploadTrigger="custom"
           showUploadList={false}
           onFileChange={(files) => void onFiles(files)}
-          dragIcon={<IconUpload size="extra-large" />}
+          dragIcon={<IconUpload aria-hidden size="extra-large" />}
           dragMainText={upload.isPending ? '正在上传…' : '拖入文件，或点击选择'}
           dragSubText="支持 md、txt、pdf、json、yaml 等，单个不超过 20 MB"
         />
       </div>
       <div className="axc-knowledge-docs-head">
         <Typography.Title heading={6}>文档（{docs.data?.length ?? 0}）</Typography.Title>
-        <Button icon={<IconPlus />} size="small" onClick={() => setWriting(true)}>
+        <Button icon={<IconPlus aria-hidden />} size="small" onClick={() => setWriting(true)}>
           粘贴文本
         </Button>
       </div>
@@ -358,7 +364,7 @@ function DocumentsSheet({ base }: { base: KnowledgeBase }) {
           renderItem={(d) => (
             <List.Item
               key={d.id}
-              header={<IconFile />}
+              header={<IconFile aria-hidden />}
               main={
                 <div className="axc-knowledge-doc">
                   <Typography.Text ellipsis>{d.title}</Typography.Text>
@@ -375,13 +381,13 @@ function DocumentsSheet({ base }: { base: KnowledgeBase }) {
                     download
                     aria-label={`下载 ${d.title}`}
                   >
-                    <IconDownload />
+                    <IconDownload aria-hidden />
                   </a>
                   <Button
                     theme="borderless"
                     type="tertiary"
                     size="small"
-                    icon={<IconDelete />}
+                    icon={<IconDelete aria-hidden />}
                     aria-label={`删除 ${d.title}`}
                     onClick={() => remove.mutate(d.id)}
                   />

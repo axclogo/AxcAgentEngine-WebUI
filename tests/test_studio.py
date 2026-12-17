@@ -345,6 +345,24 @@ def test_eval_run_end_to_end(client):
     assert results[0]['inputTokens'] > 0 and results[0]['manualPassed'] is None and results[0]['note'] == ''
 
 
+def test_eval_stop_cancels_the_run_and_allows_a_rerun(client):
+    task = client.post('/api/evals', json={'name': '停止', 'agentId': GENERAL_ID}).json()
+    base = f"/api/evals/{task['id']}"
+    assert client.post(f'{base}/stop').status_code == 400  # Nothing is running yet. / 尚未运行。
+    client.post(f'{base}/cases', json={'input': '#hold 长时间等待'})
+    assert client.post(f'{base}/run').json()['status'] == 'running'
+    stopped = client.post(f'{base}/stop')
+    assert stopped.status_code == 200
+    assert stopped.json()['status'] == 'failed' and stopped.json()['error'] == '评估被中断'
+    assert client.get(base).json()['status'] == 'failed'
+    assert client.get(f'{base}/results').json() == []
+    assert client.post(f'{base}/stop').status_code == 400  # Already stopped. / 已停止。
+    # The stopped task is editable, deletable and runnable again. / 停止后可再次运行。
+    client.post(f'{base}/cases', json={'input': '你好'})
+    assert client.delete(f"{base}/cases/{client.get(f'{base}/cases').json()[0]['id']}").status_code == 204
+    assert client.post(f'{base}/run').json()['status'] == 'running'
+    done = wait(lambda: client.get(base).json(), lambda t: t['status'] != 'running')
+    assert done['status'] == 'completed', done
 def test_chat_with_text_attachment(client, model):
     conv = client.post('/api/conversation', json={'scope': {'key': 'local'}, 'agentId': GENERAL_ID}).json()
     assert conv['parentId'] is None and conv['createdAt']
@@ -375,6 +393,15 @@ def test_fork_records_parent_and_checkpoint_message(client):
     assert meta['meta']['parentId'] == conv and meta['messages'] == state['messages']
     listed = {m['id']: m['parentId'] for m in client.get('/api/conversation', params={'scope': SCOPE}).json()}
     assert listed[child] == conv and listed[conv] is None
+    # A new branch is 'forked', not 'cancelled': it can resume from the cut or take a new message.
+    # 新分支状态为 forked 而不是 cancelled：可从切点恢复，也可直接发消息。
+    caps = meta['meta']['capabilities']
+    assert meta['meta']['status'] == 'forked' and caps['resume'] and caps['send']
+    path = f'/api/conversation/{child}'
+    assert client.post(path, params={'scope': SCOPE}, json={'type': 'resume'}).status_code == 200
+    done = wait(lambda: client.get(path, params={'scope': SCOPE}).json()['meta'],
+                lambda m: m['status'] not in ('forked', 'running'))
+    assert done['status'] == 'completed', done
 
 
 @pytest.mark.asyncio

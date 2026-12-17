@@ -13,10 +13,10 @@ export function useResource(host: ResourceClient, resource: Resource) {
   const [, render] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // Command locks belong to one store, so replacing the host also releases the old lock.
-  // 命令锁属于一个存储，更换宿主时同时释放旧锁。
+  // Commands run one at a time in submission order; the queue belongs to one store, so replacing the host starts a
+  // new one. / 命令按提交顺序逐条执行；队列属于一个存储，更换宿主时重新开始。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const lifecycle = useMemo(() => ({ active: true, locked: false }), [store]);
+  const lifecycle = useMemo(() => ({ active: true, tail: Promise.resolve(), pending: 0 }), [store]);
   useEffect(() => {
     const lifecycleState = lifecycle;
     lifecycleState.active = true;
@@ -64,25 +64,33 @@ export function useResource(host: ResourceClient, resource: Resource) {
     };
   }, [host, stableResource, store, lifecycle]);
   const command = useCallback(
-    async (c: Command) => {
-      if (lifecycle.locked) throw new Error('上一条命令仍在提交');
-      lifecycle.locked = true;
+    (c: Command) => {
+      lifecycle.pending += 1;
       setBusy(true);
       setError('');
-      try {
-        const result = await host.command(stableResource, c);
-        if (lifecycle.active) {
-          result.events?.forEach((e) => store.event(e));
-          render((n) => n + 1);
+      const run = async () => {
+        try {
+          const result = await host.command(stableResource, c);
+          if (lifecycle.active) {
+            result.events?.forEach((e) => store.event(e));
+            render((n) => n + 1);
+          }
+          return result;
+        } catch (e) {
+          if (lifecycle.active) setError(errorText(e));
+          throw e;
+        } finally {
+          lifecycle.pending -= 1;
+          if (lifecycle.active && lifecycle.pending === 0) setBusy(false);
         }
-        return result;
-      } catch (e) {
-        if (lifecycle.active) setError(errorText(e));
-        throw e;
-      } finally {
-        lifecycle.locked = false;
-        if (lifecycle.active) setBusy(false);
-      }
+      };
+      // A failed command does not block the ones queued after it. / 前一条失败不阻塞后续命令。
+      const next = lifecycle.tail.then(run);
+      lifecycle.tail = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     },
     [host, stableResource, store, lifecycle],
   );

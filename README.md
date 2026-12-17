@@ -22,10 +22,11 @@
 
 ## 发布与安装包
 
-`@axclogo/agent-workbench` 发布到 npm，安装使用 `npm install @axclogo/agent-workbench@0.4.0`。源码仓库不创建 GitHub Release；发布前完成构建、测试和打包检查。
+`@axclogo/agent-workbench` 发布到 npm，安装使用 `npm install @axclogo/agent-workbench@0.5.0`。源码仓库不创建 GitHub Release；发布前完成构建、测试和打包检查。
 
 ## 目录
 
+以下是[源码仓库](https://github.com/axclogo/AxcAgentEngine-WebUI)的目录。npm 包只含 `dist`、文档与嵌入示例；`server/` 参考宿主实现只在源码仓库中。
 ```
 app/        独立应用入口（工坊、嵌入示例、富文本回归页）
 src/        SDK 源码
@@ -72,7 +73,7 @@ npm run dev        # http://127.0.0.1:5173 ，嵌入示例 /embed.html
 
 ## 宿主界面设计
 
-UIKit 固定使用 `0.14.0`，继续使用 Semi 2.79.0；完整草稿和队列取回使用新版公开接口；队列编辑保留原项 ID、顺序与附件，跨会话保留当前工作台内的文字和附件草稿。宿主负责业务字段、数据状态和页面组合，通用控件、浮层、表格与聊天交互由 Semi / UIKit 提供；样式不覆盖组件库内部类名。
+UIKit 以 `0.14.0` 开发与验收，宿主可使用任意 0.14.x 补丁版本；继续使用 Semi 2.79.0；完整草稿和队列取回使用新版公开接口；队列编辑保留原项 ID、顺序与附件，跨会话保留当前工作台内的文字和附件草稿。宿主负责业务字段、数据状态和页面组合，通用控件、浮层、表格与聊天交互由 Semi / UIKit 提供；样式不覆盖组件库内部类名。
 
 - 管理页以标题 → 用途说明 → 操作与筛选 → 数据为阅读顺序，标题与正文统一对齐；同一任务区域优先突出一个主操作。
 - 使用现有 Semi 字体、颜色和圆角变量；页面标题 20px、正文 14px、辅助信息 12px。保留用户选择的 Agent 头像，不把头像当成功能图标。
@@ -117,9 +118,9 @@ const protocolLinks: ProtocolLinks = { 'raven-ref': EntityLink }; // ProtocolLin
 
 - 宿主按页面实现最小契约即可：`ConversationClient`（Workbench / Archive）、`SimulationClient`（推演），或 `ProviderClient`、`SkillClient`、`KnowledgeManagerClient`、`GraphClient`、`EvalManagerClient`、`McpClient`、`MemoryManagerClient`、`AnalyticsManagerClient`、`AgentManagerClient`、`ToolCatalogClient` 等聚焦管理接口；完整工坊使用组合后的 `StudioClient`。类型分别从 `core` 与 `client` 子路径导入，zod schema 从 `schema` 子路径导入，协议见 [docs/API.zh-CN.md](docs/API.zh-CN.md)。
 - Workbench 不导入 AgentEditor，也不要求插件目录。需要 Agent 管理时由宿主通过 `renderAgentActions` 注入；需要引擎工具显示名与会话工具声明时，通过 `StudioProvider` 的可选 `toolCatalog` 注入；归档摘要需要模型选择时注入 `modelCatalog`。完整工坊会组合这些能力，独立对话页可以完全不实现管理 API。
-- 运行环境为 Node ≥ 22.18、React 18.3 与 React DOM 18，不支持 React 19。Semi UI / Semi Icons 固定 `2.79.0`；`@axclogo/uikit@0.14.0`、`@tanstack/react-query` 及关系图依赖 `@antv/g6 ^5.1.1` 是 peer 依赖，由宿主安装一份，与宿主共用；`mermaid ^12.4.1` 可选，用于对话中的 Mermaid 图。
+- 运行环境为 Node ≥ 22.18、React 18.3 与 React DOM 18，不支持 React 19。Semi UI / Semi Icons 固定 `2.79.0`；`@axclogo/uikit ^0.14.0`（兼容 0.14.x 补丁版本）、`@tanstack/react-query` 及关系图依赖 `@antv/g6 ^5.1.1` 是 peer 依赖，由宿主安装一份，与宿主共用；`mermaid ^12.4.1` 可选，用于对话中的 Mermaid 图。
 - 关系图从 `@axclogo/uikit/graph/relation` 导入，本项目不使用 GraphWorkbench，无需安装 `@xyflow/react 12.11.1`、`@dagrejs/dagre 3.1.4` 或 `@axclogo/eval`。条件模拟函数由宿主按需注入。
-- 界面基于 Semi UI 2.79.0 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`；各 SDK 入口自行引入所使用包的样式。主题由宿主控制：宿主负责设置或移除 `body[theme-mode="dark"]`，Provider 只设置自身 `data-theme`，绝不修改 `document.body`；`locale` 属性可注入 Semi Locale，默认中文，同样不安装全局语言。宿主不覆盖 `.axc-*` / `.semi-*` 内部类，只使用 README 公布的样式变量和组件 props。
+- 界面基于 Semi UI 2.79.0 与 `@axclogo/uikit`。宿主引入一次 `@douyinfe/semi-ui/dist/css/semi.min.css` 和 `@axclogo/agent-workbench/styles.css`；各 SDK 入口自行引入所使用包的样式。主题由宿主控制：宿主负责设置或移除 `body[theme-mode="dark"]`，Provider 只设置自身 `data-theme`，绝不修改 `document.body`；`locale` 属性可注入 Semi Locale，默认中文，同样不安装全局语言。SDK 不提供自己的样式变量，外观通过 Semi 主题与组件 props 调整；宿主不覆盖 `.axc-*` / `.semi-*` 内部类。
 - React Query 缓存统一位于 `axc-studio` 命名空间；宿主复用 QueryClient 时不会与业务键或旧版 SDK 键互相失效。
 - `exportUrl`、`documentUrl`、`reportUrl` 返回普通 URL，不携带 `HttpClientOptions.headers`；仅使用 Cookie 鉴权的宿主可直接打开，Bearer 鉴权宿主应通过自己的受控下载入口转发。
 - SDK tarball 只包含 `dist`、文档与嵌入示例，不包含 `server/` Python 宿主、依赖清单或环境配置。

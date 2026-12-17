@@ -127,9 +127,9 @@ export function GraphManager({ initialId }: { initialId?: string }) {
     },
   ];
   const actions: TableAction<Graph>[] = [
-    { key: 'view', label: '查看', icon: <IconBranch />, onClick: (g) => setOpenId(g.id) },
-    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (g) => setEditing(g) },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (g) => setDeleting(g) },
+    { key: 'view', label: '查看', icon: <IconBranch aria-hidden />, onClick: (g) => setOpenId(g.id) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit aria-hidden />, onClick: (g) => setEditing(g) },
+    { key: 'delete', label: '删除', icon: <IconDelete aria-hidden />, type: 'danger', onClick: (g) => setDeleting(g) },
   ];
   return (
     <Page>
@@ -152,7 +152,7 @@ export function GraphManager({ initialId }: { initialId?: string }) {
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
             toolbarStart={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => setEditing(null)}>
                 新建图谱
               </Button>
             }
@@ -287,7 +287,7 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
       theme="borderless"
       type="tertiary"
       size="small"
-      icon={<IconDelete />}
+      icon={<IconDelete aria-hidden />}
       aria-label={`删除关系 ${r.sourceName} ${r.relationType} ${r.targetName}`}
       className="axc-graphs-row-action"
       onClick={() => removeRelation.mutate(r.id)}
@@ -296,7 +296,7 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
   return (
     <Page>
       <header className="axc-graphs-header">
-        <Button theme="borderless" icon={<IconArrowLeft />} onClick={onBack}>
+        <Button theme="borderless" icon={<IconArrowLeft aria-hidden />} onClick={onBack}>
           图谱
         </Button>
         <div className="axc-graphs-title">
@@ -326,12 +326,12 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
             )
           }
         >
-          <Button icon={<IconUpload />} loading={importer.isPending} aria-label="导入图谱文件">
+          <Button icon={<IconUpload aria-hidden />} loading={importer.isPending} aria-label="导入图谱文件">
             导入 JSONL / JSON
           </Button>
         </Upload>
         <Button
-          icon={<IconBranch />}
+          icon={<IconBranch aria-hidden />}
           onClick={() => setDialog('relation')}
           disabled={(data.data?.entities.length ?? 0) < 2}
         >
@@ -339,7 +339,7 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
         </Button>
         <Button
           theme="solid"
-          icon={<IconPlus />}
+          icon={<IconPlus aria-hidden />}
           onClick={() => (setEntityDraft(undefined), setDialog('entity'))}
         >
           添加实体
@@ -392,14 +392,14 @@ function GraphView({ graph, onBack }: { graph: Graph; onBack: () => void }) {
                       <Button
                         theme="borderless"
                         type="tertiary"
-                        icon={<IconEdit />}
+                        icon={<IconEdit aria-hidden />}
                         aria-label="编辑实体"
                         onClick={() => (setEntityDraft(entity), setDialog('entity'))}
                       />
                       <Button
                         theme="borderless"
                         type="tertiary"
-                        icon={<IconDelete />}
+                        icon={<IconDelete aria-hidden />}
                         aria-label="删除实体"
                         onClick={() => removeEntity.mutateAsync(entity.id).then(() => setSelected(undefined))}
                       />

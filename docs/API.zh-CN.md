@@ -1,4 +1,4 @@
-# 宿主 HTTP 协议（0.2）
+# 宿主 HTTP 协议
 
 SDK 默认的 `createHttpClient(base = '/api')` 按本协议访问宿主；自定义宿主不必走 HTTP。完整工坊实现 `StudioClient`，它由 `ConversationClient`、`SimulationClient`、`ManagementClient` 组合而成；独立页面只需实现对应接口。
 
@@ -125,9 +125,12 @@ skill、knowledge、graph 与 MCP 资源仍被任意 Agent 绑定时，更新为
 | GET/POST       | `/api/evals/{id}/cases`          | `EvalCase[]` / 新增 `EvalCaseInput`             |
 | DELETE         | `/api/evals/{id}/cases/{caseId}` |                                                 |
 | POST           | `/api/evals/{id}/run`            | 异步执行，立即返回 `EvalTask`（status=running） |
+| POST           | `/api/evals/{id}/stop`           | 停止运行，返回 `EvalTask`（status=failed）      |
 | GET            | `/api/evals/{id}/results`        | `EvalResult[]`（最近一次运行）                  |
 
 使用引擎 `EvalRunner`；裁判模型为该 Agent 的 utility 模型（未配置时用 main），通过线为 6 分（0–10）。
+
+`stop` 取消运行中的任务：`error` 为“评估被中断”，不保存本次结果，之后可重新运行；任务未在运行时返回 400。客户端的 `evals.stop` 是可选方法，未实现时页面不显示停止。
 
 ## 会话与推演
 
@@ -149,7 +152,7 @@ skill、knowledge、graph 与 MCP 资源仍被任意 Agent 绑定时，更新为
 - `Meta.parentId: string | null`：分叉来源会话；侧栏据此渲染不限深度的分支树。`Meta.createdAt`。
 - `Meta.checkpoints[].messageId?: string`：该切点时最后一条消息 ID，UI 在对应消息下提供「从这里分叉」。
 - `Message.attachments?: Attachment[]`：用户消息携带的附件。图片以多模态 `image_base64` 传给引擎；文本类文件抽取为文本片段；其他文件以 `file_ref` 传递。
-- `Meta.archived`、`Meta.archivedAt`；命令 `archive` / `unarchive` 连同全部分叉后代一起归档或恢复。会话的 `capabilities.delete` 仅在已归档时为 true，未归档会话的 `delete` 命令返回 400。
+- `Meta.archived`、`Meta.archivedAt`；命令 `archive` / `unarchive` 连同全部分叉后代一起归档或恢复。示例宿主的 `capabilities.delete` 仅在会话已归档时为 true，未归档会话的 `delete` 命令返回 400。SDK 只按 `capabilities.delete` 显示删除入口，不要求先归档；没有归档流程的宿主可以直接对未归档会话返回 `delete: true`。
 - `Meta.capabilities.archive`：任何未运行的可见会话都可归档。
 - `fork` 命令：`checkpointId` 必须来自该会话的 `meta.checkpoints`；可以是任意一次运行的切点。引擎（3.3.0）把切点的完整历史（含工具调用与结果）写入分支会话；分支 meta 记录 `forkCheckpointId`，并继承父会话的 `provenance`。
 - `Message.parts`：宿主把 `thinking_*`、`tool_call/tool_result`、`sub_agent_*` 事件归并到助手消息的分段中（kind=thinking/tool/agent），工具结果为 JSON 时原样放在 text。

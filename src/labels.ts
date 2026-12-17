@@ -6,6 +6,8 @@ const statuses: Record<string, string> = {
   paused: '已暂停',
   completed: '已完成',
   cancelled: '已取消',
+  /** A new branch waiting to continue from its cut. / 新分支，等待从切点继续。 */
+  forked: '待继续',
   failed: '失败',
   interrupted: '已中断',
   pending: '等待中',

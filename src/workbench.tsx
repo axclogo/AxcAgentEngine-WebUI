@@ -102,7 +102,13 @@ export interface WorkbenchAgentActions {
 
 type TagColor = 'red' | 'blue' | 'grey' | 'orange';
 const tone = (s: string): TagColor =>
-  s === 'failed' ? 'red' : s === 'running' || s === 'completed' ? 'blue' : s === 'idle' ? 'grey' : 'orange';
+  s === 'failed'
+    ? 'red'
+    : s === 'running' || s === 'completed'
+      ? 'blue'
+      : s === 'idle' || s === 'forked'
+        ? 'grey'
+        : 'orange';
 const DOTS = new Set(['running', 'completed', 'failed', 'interrupted', 'cancelled', 'idle']);
 
 /**
@@ -162,8 +168,8 @@ function WorkbenchScope({
   const chosen = rows?.find((m) => m.id === selected);
   const active = rows?.filter((m) => !m.archived);
   const [deleting, setDeleting] = React.useState<Meta>();
-  // Quick actions from the list: archive / restore; delete only for archived (confirmed).
-  // 列表快捷操作：归档、恢复；仅已归档会话可删除，且需确认。
+  // Quick actions from the list: archive / restore, and a confirmed delete when the host allows it.
+  // 列表快捷操作：归档、恢复；宿主允许时可删除，且需确认。
   const rowAction = (m: Meta, type: 'archive' | 'unarchive' | 'delete') => {
     if (type === 'delete') return setDeleting(m);
     setError('');
@@ -191,7 +197,7 @@ function WorkbenchScope({
       type="tertiary"
       size="small"
       className="axc-wb-compact-only"
-      icon={<IconSidebar />}
+      icon={<IconSidebar aria-hidden />}
       aria-expanded={listOpen}
       aria-controls="axc-conversation-list"
       onClick={() => setListOpen((v) => !v)}
@@ -238,7 +244,7 @@ function WorkbenchScope({
               theme="borderless"
               type="tertiary"
               className="axc-wb-compact-only"
-              icon={<IconClose />}
+              icon={<IconClose aria-hidden />}
               aria-label="收起会话列表"
               onClick={() => setListOpen(false)}
             />
@@ -247,7 +253,7 @@ function WorkbenchScope({
             <Button
               block
               theme={selected ? 'solid' : 'light'}
-              icon={<IconPlus />}
+              icon={<IconPlus aria-hidden />}
               loading={creating}
               disabled={!agent}
               onClick={create}
@@ -343,7 +349,7 @@ function WorkbenchScope({
           })
         }
       >
-        已归档会话的消息与附件会被删除，无法恢复；它的分支会保留。
+        会话的消息与附件会被删除，无法恢复；它的分支会保留。
       </Dialog>
     </section>
   );
@@ -413,7 +419,7 @@ function ConversationTree({
               theme="borderless"
               type="tertiary"
               aria-label={expanded ? `收起 ${m.title} 的分支` : `展开 ${m.title} 的 ${kids.length} 个分支`}
-              icon={<IconChevronRight className={expanded ? 'axc-wb-caret is-open' : 'axc-wb-caret'} />}
+              icon={<IconChevronRight aria-hidden className={expanded ? 'axc-wb-caret is-open' : 'axc-wb-caret'} />}
               onClick={() =>
                 setOpen((prev) => {
                   const next = new Set(prev);
@@ -424,7 +430,7 @@ function ConversationTree({
               }
             />
           ) : (
-            <span className="axc-wb-node-gap">{depth > 0 && <IconBranch size="small" />}</span>
+            <span className="axc-wb-node-gap">{depth > 0 && <IconBranch aria-hidden size="small" />}</span>
           )}
           <button
             type="button"
@@ -450,7 +456,7 @@ function ConversationTree({
                     size="small"
                     theme="borderless"
                     type="tertiary"
-                    icon={<IconUndo />}
+                    icon={<IconUndo aria-hidden />}
                     aria-label={`恢复 ${m.title}`}
                     onClick={() => onAction(m, 'unarchive')}
                   />
@@ -460,28 +466,44 @@ function ConversationTree({
                     size="small"
                     theme="borderless"
                     type="danger"
-                    icon={<IconDelete />}
+                    icon={<IconDelete aria-hidden />}
                     aria-label={`删除 ${m.title}`}
+                    disabled={!m.capabilities.delete}
                     onClick={() => onAction(m, 'delete')}
                   />
                 </Tooltip>
               </>
             ) : (
-              <Tooltip
-                content={
-                  m.capabilities.archive ? (kids.length ? '归档（含分支）' : '归档') : '运行中，结束后可归档'
-                }
-              >
-                <Button
-                  size="small"
-                  theme="borderless"
-                  type="tertiary"
-                  icon={<IconArchive />}
-                  aria-label={`归档 ${m.title}`}
-                  disabled={!m.capabilities.archive}
-                  onClick={() => onAction(m, 'archive')}
-                />
-              </Tooltip>
+              <>
+                <Tooltip
+                  content={
+                    m.capabilities.archive ? (kids.length ? '归档（含分支）' : '归档') : '运行中，结束后可归档'
+                  }
+                >
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    type="tertiary"
+                    icon={<IconArchive aria-hidden />}
+                    aria-label={`归档 ${m.title}`}
+                    disabled={!m.capabilities.archive}
+                    onClick={() => onAction(m, 'archive')}
+                  />
+                </Tooltip>
+                {/* Hosts without an archive step allow deleting live conversations. / 无归档流程的宿主可直接删除。 */}
+                {m.capabilities.delete && (
+                  <Tooltip content="永久删除">
+                    <Button
+                      size="small"
+                      theme="borderless"
+                      type="danger"
+                      icon={<IconDelete aria-hidden />}
+                      aria-label={`删除 ${m.title}`}
+                      onClick={() => onAction(m, 'delete')}
+                    />
+                  </Tooltip>
+                )}
+              </>
             )}
           </span>
         </div>
@@ -640,7 +662,7 @@ function NoticeCard({ message: m, open }: { message: Message; open: (id: string)
       className="axc-wb-notice"
     >
       <header className="axc-wb-row">
-        <IconBell size="small" />
+        <IconBell aria-hidden size="small" />
         <Typography.Text strong className="axc-wb-grow">
           {head}
         </Typography.Text>
@@ -654,7 +676,7 @@ function NoticeCard({ message: m, open }: { message: Message; open: (id: string)
           <Button
             size="small"
             theme="borderless"
-            icon={<IconExternalOpen />}
+            icon={<IconExternalOpen aria-hidden />}
             onClick={() => open(m.sourceSessionId!)}
           >
             打开会话
@@ -721,7 +743,7 @@ function SessionToolCard({ part }: { part: MessagePart }) {
                     : '';
   return (
     <div data-session-tool={part.title} className="axc-wb-card axc-wb-row">
-      <IconUserGroup size="small" />
+      <IconUserGroup aria-hidden size="small" />
       <Typography.Text type="tertiary">{p.tools.label(part.title!)}</Typography.Text>
       {target && (
         <Typography.Text strong ellipsis className="axc-wb-session-target">
@@ -742,7 +764,7 @@ function SessionToolCard({ part }: { part: MessagePart }) {
         </Tag>
       ) : (
         target && (
-          <Button size="small" theme="borderless" icon={<IconExternalOpen />} onClick={() => p.open(target)}>
+          <Button size="small" theme="borderless" icon={<IconExternalOpen aria-hidden />} onClick={() => p.open(target)}>
             打开
           </Button>
         )
@@ -761,7 +783,7 @@ function PartBlock({ part, streaming }: { part: MessagePart; streaming?: boolean
           itemKey="body"
           header={
             <span className="axc-wb-row axc-wb-grow">
-              <IconFile size="small" />
+              <IconFile aria-hidden size="small" />
               <Typography.Text type="tertiary">{partLabel(part.kind)}</Typography.Text>
               {part.title && part.title !== partLabel(part.kind) && (
                 <Typography.Text code>{part.title}</Typography.Text>
@@ -1135,7 +1157,7 @@ function Conversation({
           </Tag>
         </span>
         {s.meta.archived && (
-          <Tag size="small" type="ghost" prefixIcon={<IconArchive />}>
+          <Tag size="small" type="ghost" prefixIcon={<IconArchive aria-hidden />}>
             已归档
           </Tag>
         )}
@@ -1152,12 +1174,12 @@ function Conversation({
         <span className="axc-wb-grow" />
         <Space spacing={4}>
           {c?.stop && !running && (
-            <Button size="small" icon={<IconStop />} disabled={busy} onClick={() => act({ type: 'stop' })}>
+            <Button size="small" icon={<IconStop aria-hidden />} disabled={busy} onClick={() => act({ type: 'stop' })}>
               停止运行
             </Button>
           )}
           {c?.resume && (
-            <Button size="small" icon={<IconPlay />} disabled={busy} onClick={() => act({ type: 'resume' })}>
+            <Button size="small" icon={<IconPlay aria-hidden />} disabled={busy} onClick={() => act({ type: 'resume' })}>
               恢复运行
             </Button>
           )}
@@ -1169,7 +1191,7 @@ function Conversation({
                 <Dropdown.Item onClick={() => setInfoOpen(true)}>会话信息</Dropdown.Item>
                 {c?.fork && (
                   <Dropdown.Item
-                    icon={<IconBranch />}
+                    icon={<IconBranch aria-hidden />}
                     disabled={busy || !s.meta.checkpoints.length}
                     onClick={() => setForkOpen(true)}
                   >
@@ -1179,17 +1201,17 @@ function Conversation({
                 {(c?.archive || c?.delete) && <Dropdown.Divider />}
                 {c?.archive && (
                   <Dropdown.Item
-                    icon={s.meta.archived ? <IconUndo /> : <IconArchive />}
+                    icon={s.meta.archived ? <IconUndo aria-hidden /> : <IconArchive aria-hidden />}
                     disabled={busy}
                     onClick={() => act({ type: s.meta.archived ? 'unarchive' : 'archive' })}
                   >
                     {s.meta.archived ? '取消归档' : '归档会话'}
                   </Dropdown.Item>
                 )}
-                {c?.delete && s.meta.archived && (
+                {c?.delete && (
                   <Dropdown.Item
                     type="danger"
-                    icon={<IconDelete />}
+                    icon={<IconDelete aria-hidden />}
                     disabled={busy}
                     onClick={() => setConfirmDelete(true)}
                   >
@@ -1199,7 +1221,7 @@ function Conversation({
               </Dropdown.Menu>
             }
           >
-            <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="会话操作" />
+            <Button theme="borderless" type="tertiary" icon={<IconMore aria-hidden />} aria-label="会话操作" />
           </Dropdown>
         </Space>
       </div>
@@ -1266,7 +1288,7 @@ function Conversation({
       )}
       {c?.wake && (
         <section aria-label="自动唤醒已达上限" className="axc-wb-card axc-wb-row">
-          <IconBell size="small" />
+          <IconBell aria-hidden size="small" />
           <span className="axc-wb-grow">
             自动唤醒已达上限（{s.meta.autoWakeups ?? 0}/{s.meta.maxWakeups ?? '—'}
             ），后台会话的通知已暂存
@@ -1474,7 +1496,7 @@ function Conversation({
         okText="删除会话"
         onOk={() => act({ type: 'delete' })}
       >
-        已归档会话的消息与附件会被永久删除，无法恢复；它的分支会保留，并提升到上一级。
+        会话的消息与附件会被永久删除，无法恢复；它的分支会保留，并提升到上一级。
       </Dialog>
     </Presentation.Provider>
   );
@@ -1533,7 +1555,7 @@ function ForkPicker({
         {points.map(({ m, i, cp }, k) => (
           <li key={cp}>
             <button type="button" onClick={() => onPick(cp)} className="axc-wb-fork-item">
-              <Typography.Text type="tertiary" size="small" icon={<IconBranch />}>
+              <Typography.Text type="tertiary" size="small" icon={<IconBranch aria-hidden />}>
                 第 {points.length - k} 轮回复之后{k === 0 && ' · 最新'}
               </Typography.Text>
               {question(i) && (

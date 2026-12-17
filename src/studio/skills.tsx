@@ -123,8 +123,14 @@ export function SkillManager() {
     },
   ];
   const actions: TableAction<Skill>[] = [
-    { key: 'edit', label: '编辑', icon: <IconEdit />, onClick: (s) => edit(s) },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (s) => setDeleting(s) },
+    { key: 'edit', label: '编辑', icon: <IconEdit aria-hidden />, onClick: (s) => edit(s) },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete aria-hidden />,
+      type: 'danger',
+      onClick: (s) => setDeleting(s),
+    },
   ];
   return (
     <Page>
@@ -160,18 +166,18 @@ export function SkillManager() {
                     return false;
                   }}
                 >
-                  <Button icon={<IconUpload />} loading={importer.isPending}>
+                  <Button icon={<IconUpload aria-hidden />} loading={importer.isPending}>
                     导入 SKILL.md / zip
                   </Button>
                 </Upload>
-                <Button theme="solid" icon={<IconPlus />} onClick={() => edit(null)}>
+                <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => edit(null)}>
                   新建技能
                 </Button>
               </Space>
             }
             empty={
               <Empty
-                image={<IconStar size="extra-large" />}
+                image={<IconStar aria-hidden size="extra-large" />}
                 title={q.data.length ? '没有匹配的技能' : '还没有技能'}
                 description={
                   q.data.length ? undefined : '新建技能，或导入一个 SKILL.md（YAML frontmatter + 指令正文）。'

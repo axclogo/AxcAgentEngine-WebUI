@@ -8,9 +8,10 @@ import { ProviderManager } from '../src/studio/providers';
 import { AgentEditor, blankAgent } from '../src/studio/agents';
 import { GraphManager } from '../src/studio/graphs';
 import { KnowledgeManager } from '../src/studio/knowledge';
+import { EvalManager } from '../src/studio/evals';
 import { Workbench } from '../src/workbench';
 import type { StudioClient } from '../src/client';
-import type { Provider, Agent } from '../src/studio/schema';
+import type { Provider, Agent, EvalTask } from '../src/studio/schema';
 import type { Prompt } from '../src/core';
 import { fixtureHost, snapshot, message, studio, pluginCatalog } from './fixtures';
 
@@ -170,6 +171,54 @@ it('graph management renders its table actions and opens the create dialog', asy
   expect(within(screen.getByRole('dialog')).getByLabelText('名称')).toBeTruthy();
 });
 
+const evalTask = (status: EvalTask['status']): EvalTask => ({
+  id: 'e1',
+  name: '回归',
+  agentId: 'a1',
+  description: '',
+  status,
+  caseCount: 1,
+  avgScore: null,
+  passRate: null,
+  error: '',
+  createdAt: now,
+  updatedAt: now,
+});
+it('a running evaluation can be stopped from the row and the drawer after confirmation', async () => {
+  const c = client();
+  c.evals.list = vi.fn(async () => [evalTask('running')]);
+  c.evals.stop = vi.fn(async () => evalTask('failed'));
+  c.evals.cases = vi.fn(async () => []);
+  c.evals.results = vi.fn(async () => []);
+  render(<EvalManager />, { wrapper: studio(c) });
+  fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+  const confirm = await screen.findByRole('dialog', { name: /停止评估/ });
+  fireEvent.click(within(confirm).getByRole('button', { name: '停止' }));
+  await waitFor(() => expect(c.evals.stop).toHaveBeenCalledWith('e1'));
+  fireEvent.click(screen.getByRole('button', { name: /^回归/ }));
+  const drawer = await screen.findByRole('dialog', { name: '回归' });
+  expect(await within(drawer).findByRole('button', { name: '停止运行' })).toBeTruthy();
+});
+it('without a host stop the running evaluation offers no stop action', async () => {
+  const c = client();
+  c.evals.list = vi.fn(async () => [evalTask('running')]);
+  render(<EvalManager />, { wrapper: studio(c) });
+  expect(await screen.findByText('回归')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '停止' })).toBeNull();
+});
+it('the add-case dialog names its discard button "关闭", never "完成"', async () => {
+  const c = client();
+  c.evals.list = vi.fn(async () => [evalTask('idle')]);
+  c.evals.cases = vi.fn(async () => []);
+  c.evals.results = vi.fn(async () => []);
+  render(<EvalManager />, { wrapper: studio(c) });
+  fireEvent.click(await screen.findByRole('button', { name: /^回归/ }));
+  const drawer = await screen.findByRole('dialog', { name: '回归' });
+  fireEvent.click(await within(drawer).findByRole('button', { name: '添加用例' }));
+  const dialog = await screen.findByRole('dialog', { name: '添加用例' });
+  expect(within(dialog).getByRole('button', { name: '关闭' })).toBeTruthy();
+  expect(within(dialog).queryByRole('button', { name: '完成' })).toBeNull();
+});
 it('providers show only masked keys and an empty key on edit keeps the stored one', async () => {
   const c = client();
   render(<ProviderManager />, { wrapper: studio(c) });
@@ -267,7 +316,8 @@ it('forks nest under their parent at any depth and selecting a deep branch revea
 
 it('list rows archive in one click; archived conversations leave the list', async () => {
   const c = client();
-  const caps = { ...snapshot().meta.capabilities, archive: true };
+  // Like the reference host, live rows can be archived but not deleted. / 与示例宿主一致：未归档行可归档、不可删除。
+  const caps = { ...snapshot().meta.capabilities, archive: true, delete: false };
   c.list = vi.fn(async () => [
     { ...snapshot('a').meta, title: '活跃会话', capabilities: caps, archived: false },
     {

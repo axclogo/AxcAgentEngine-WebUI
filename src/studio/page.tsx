@@ -72,7 +72,7 @@ export function SearchBox({
       type="search"
       aria-label={placeholder}
       placeholder={placeholder}
-      prefix={<IconSearch />}
+      prefix={<IconSearch aria-hidden />}
       showClear
       value={value}
       onChange={(v) => onChange(v)}

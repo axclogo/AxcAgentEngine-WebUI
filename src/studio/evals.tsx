@@ -19,6 +19,7 @@ import {
   IconEdit,
   IconPlay,
   IconPlus,
+  IconStop,
   IconTickCircle,
   IconClear,
   IconList,
@@ -78,6 +79,13 @@ export function EvalManager() {
     invalidate: [keys.evals],
     success: '已删除',
   });
+  const [stopping, setStopping] = React.useState<EvalTask>();
+  const stopRun = client.evals.stop?.bind(client.evals);
+  const stop = useAction((e: EvalTask) => stopRun!(e.id), {
+    invalidate: [keys.evals],
+    success: '已停止运行',
+  });
+  const askStop = stopRun ? setStopping : undefined;
   const agentName = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id;
   const rows = (q.data ?? []).filter((e) => matches(keyword, e.name, e.description, agentName(e.agentId)));
   const current = q.data?.find((e) => e.id === open);
@@ -133,13 +141,32 @@ export function EvalManager() {
     {
       key: 'run',
       label: '运行',
-      icon: <IconPlay />,
+      icon: <IconPlay aria-hidden />,
+      visible: (e) => !askStop || e.status !== 'running',
       disabled: (e) => e.status === 'running' || e.caseCount === 0,
       onClick: (e) => run.mutate(e),
     },
-    { key: 'detail', label: '用例与结果', icon: <IconList />, onClick: (e) => setOpen(e.id) },
-    { key: 'edit', label: '编辑信息', icon: <IconEdit />, onClick: (e) => setEditing(e) },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (e) => setDeleting(e) },
+    ...(askStop
+      ? [
+          {
+            key: 'stop',
+            label: '停止',
+            icon: <IconStop aria-hidden />,
+            type: 'warning' as const,
+            visible: (e: EvalTask) => e.status === 'running',
+            onClick: askStop,
+          },
+        ]
+      : []),
+    { key: 'detail', label: '用例与结果', icon: <IconList aria-hidden />, onClick: (e) => setOpen(e.id) },
+    { key: 'edit', label: '编辑信息', icon: <IconEdit aria-hidden />, onClick: (e) => setEditing(e) },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete aria-hidden />,
+      type: 'danger',
+      onClick: (e) => setDeleting(e),
+    },
   ];
   return (
     <Page>
@@ -162,7 +189,7 @@ export function EvalManager() {
             onKeywordChange={setKeyword}
             searchPlaceholder="搜索名称或描述"
             toolbarStart={
-              <Button theme="solid" icon={<IconPlus />} onClick={() => setEditing(null)}>
+              <Button theme="solid" icon={<IconPlus aria-hidden />} onClick={() => setEditing(null)}>
                 新建评估
               </Button>
             }
@@ -172,8 +199,23 @@ export function EvalManager() {
       </PageBody>
       <EvalEditor open={editing !== undefined} task={editing ?? null} onDone={() => setEditing(undefined)} />
       {current ? (
-        <EvalDetail task={current} onRun={() => run.mutate(current)} onClose={() => setOpen(undefined)} />
+        <EvalDetail
+          task={current}
+          onRun={() => run.mutate(current)}
+          onStop={askStop && (() => askStop(current))}
+          onClose={() => setOpen(undefined)}
+        />
       ) : null}
+      <Dialog
+        open={!!stopping}
+        okType="danger"
+        okText="停止"
+        title={`停止评估「${stopping?.name}」？`}
+        onOk={() => stop.mutateAsync(stopping!).catch(() => false)}
+        onClose={() => setStopping(undefined)}
+      >
+        本次运行的结果不会保存，可以稍后重新运行。
+      </Dialog>
       <Dialog
         open={!!deleting}
         okType="danger"
@@ -222,7 +264,17 @@ function EvalEditor({ open, task, onDone }: { open: boolean; task: EvalTask | nu
   );
 }
 
-function EvalDetail({ task, onRun, onClose }: { task: EvalTask; onRun: () => void; onClose: () => void }) {
+function EvalDetail({
+  task,
+  onRun,
+  onStop,
+  onClose,
+}: {
+  task: EvalTask;
+  onRun: () => void;
+  onStop?: () => void;
+  onClose: () => void;
+}) {
   const { client } = useStudio<EvalManagerClient>();
   const cases = useQuery({
     queryKey: keys.evalCases(task.id),
@@ -246,29 +298,35 @@ function EvalDetail({ task, onRun, onClose }: { task: EvalTask; onRun: () => voi
       onClose={onClose}
       footer={
         <div className="axc-evals-footer">
-          <Button icon={<IconPlus />} onClick={() => setAdding(true)}>
+          <Button icon={<IconPlus aria-hidden />} onClick={() => setAdding(true)}>
             添加用例
           </Button>
           {hasResults ? (
             <a className="axc-evals-report" href={client.evals.reportUrl(task.id)} download>
-              <IconDownload />
+              <IconDownload aria-hidden />
               下载报告
             </a>
           ) : (
-            <Button theme="borderless" icon={<IconDownload />} disabled>
+            <Button theme="borderless" icon={<IconDownload aria-hidden />} disabled>
               下载报告
             </Button>
           )}
           <span className="axc-evals-spacer" />
-          <Button
-            theme="solid"
-            icon={<IconPlay />}
-            disabled={task.status === 'running' || !cases.data?.length}
-            loading={task.status === 'running'}
-            onClick={onRun}
-          >
-            {task.status === 'running' ? '运行中' : '运行评估'}
-          </Button>
+          {task.status === 'running' && onStop ? (
+            <Button type="danger" icon={<IconStop aria-hidden />} onClick={onStop}>
+              停止运行
+            </Button>
+          ) : (
+            <Button
+              theme="solid"
+              icon={<IconPlay aria-hidden />}
+              disabled={task.status === 'running' || !cases.data?.length}
+              loading={task.status === 'running'}
+              onClick={onRun}
+            >
+              {task.status === 'running' ? '运行中' : '运行评估'}
+            </Button>
+          )}
         </div>
       }
     >
@@ -304,7 +362,7 @@ function EvalDetail({ task, onRun, onClose }: { task: EvalTask; onRun: () => voi
                         theme="borderless"
                         type="tertiary"
                         size="small"
-                        icon={<IconDelete />}
+                        icon={<IconDelete aria-hidden />}
                         aria-label={`删除用例 ${i + 1}`}
                         className="axc-evals-case-delete"
                         onClick={() => remove.mutate(c.id)}
@@ -395,7 +453,10 @@ const verdict = (r: EvalResult) => r.manualPassed ?? r.passed;
 function Score({ result: r, judge }: { result: EvalResult; judge?: boolean }) {
   const pass = judge ? r.passed : verdict(r);
   return (
-    <Tag color={verdict(r) ? 'blue' : 'red'} prefixIcon={pass ? <IconTickCircle /> : <IconClear />}>
+    <Tag
+      color={verdict(r) ? 'blue' : 'red'}
+      prefixIcon={pass ? <IconTickCircle aria-label="通过" /> : <IconClear aria-label="未通过" />}
+    >
       {r.score.toFixed(1)}
     </Tag>
   );
@@ -452,7 +513,10 @@ function Review({ taskId, result: r }: { taskId: string; result: EvalResult }) {
 
 const blankCase: EvalCaseInput = { input: '', expectedOutput: '', expectedTools: [] };
 
-/** Plain Dialog + Form: "save and continue" keeps the dialog open and clears it. / 「保存并继续」需保持打开并清空表单。 */
+/**
+ * Plain Dialog + Form: "save and continue" keeps the dialog open and clears it; "close" saves nothing, so it must not
+ * read as "done". / 「保存并继续」保持打开并清空表单；「关闭」不保存，因此不能叫「完成」。
+ */
 function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; onDone: () => void }) {
   const { client } = useStudio<EvalManagerClient>();
   const api = React.useRef<FormApi<EvalCaseInput>>();
@@ -465,7 +529,7 @@ function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; o
       width="medium"
       title="添加用例"
       okText="保存并继续"
-      cancelText="完成"
+      cancelText="关闭"
       onClose={onDone}
       onOk={async () => {
         let values: EvalCaseInput;
@@ -509,6 +573,9 @@ function CaseEditor({ taskId, open, onDone }: { taskId: string; open: boolean; o
             aria-label="期望调用的工具"
             extraText="可选，例如 knowledge_search"
           />
+          <Typography.Text type="tertiary" size="small">
+            每条用例需点「保存并继续」才会保存；「关闭」会丢弃未保存的内容。
+          </Typography.Text>
         </Form>
       )}
     </Dialog>

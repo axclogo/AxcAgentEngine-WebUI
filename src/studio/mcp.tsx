@@ -121,15 +121,21 @@ export function McpManager() {
     {
       key: 'test',
       label: '测试',
-      icon: <IconLink />,
+      icon: <IconLink aria-hidden />,
       onClick: (m) =>
         client.mcp.test(m.id).then(
           (result) => setTested({ server: m, result }),
           (e) => notify.error(errorText(e)),
         ),
     },
-    { key: 'edit', label: '编辑', icon: <IconEdit />, onClick: (m) => edit(m) },
-    { key: 'delete', label: '删除', icon: <IconDelete />, type: 'danger', onClick: (m) => setDeleting(m) },
+    { key: 'edit', label: '编辑', icon: <IconEdit aria-hidden />, onClick: (m) => edit(m) },
+    {
+      key: 'delete',
+      label: '删除',
+      icon: <IconDelete aria-hidden />,
+      type: 'danger',
+      onClick: (m) => setDeleting(m),
+    },
   ];
   return (
     <Page>

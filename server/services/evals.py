@@ -134,6 +134,14 @@ class EvalService:
         self.tasks[ident] = asyncio.create_task(self._run(ident, row['agentId'], cases, host))
         return self.public(row)
 
+    async def stop(self, ident: str) -> dict:
+        """Cancel the live run and return the settled task, with no partial results. / 取消运行，不保留部分结果。"""
+        task = self.tasks.get(ident)
+        if self.items.get(ident)['status'] != 'running' or task is None or task.done():
+            raise ValueError('评估未在运行')
+        task.cancel()
+        await asyncio.wait({task})
+        return self.public(self.items.get(ident))
     async def _run(self, ident: str, agent_id: str, cases: list[dict], host) -> None:
         judge = None
         try:

@@ -93,6 +93,8 @@ export interface EvalClient {
     addCase(id: string, input: s.EvalCaseInput): Promise<s.EvalCase>;
     removeCase(id: string, caseId: string): Promise<void>;
     run(id: string): Promise<s.EvalTask>;
+    /** Cancels a running task. Optional: the page offers "stop" only when the host implements it. / 可选；宿主实现后页面才显示“停止”。 */
+    stop?(id: string): Promise<s.EvalTask>;
     results(id: string, signal?: AbortSignal): Promise<s.EvalResult[]>;
     review(id: string, caseId: string, review: s.EvalReview): Promise<s.EvalResult>;
     reportUrl(id: string): string;
@@ -215,6 +217,14 @@ async function consumeSse(
   }
 }
 
+/**
+ * Event-stream reconnect delay after `failures` consecutive failures: 1 s doubling to 30 s, with ±20% jitter so many
+ * open views do not retry in lockstep. It never gives up; a successful connection resets the count.
+ * 事件流连续失败后的重连间隔：从 1 秒翻倍至 30 秒，加 ±20% 抖动避免多个视图同步重试；不放弃，连接成功后重置。
+ */
+function reconnectDelay(failures: number, random = Math.random) {
+  return Math.min(1000 * 2 ** Math.min(failures, 5), 30_000) * (0.8 + random() * 0.4);
+}
 function retryDelay(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
@@ -346,6 +356,7 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     subscribe: (r, receive, reconnect, error) => {
       const controller = new AbortController();
       let stopped = false;
+      let failures = 0;
       const connect = async () => {
         while (!stopped) {
           try {
@@ -356,6 +367,7 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
             });
             if (!response.ok) throw new HttpError(response.status, await errorOf(response));
             if (!response.body) throw new Error('事件流响应没有 body');
+            failures = 0;
             reconnect();
             await consumeSse(
               response.body,
@@ -366,7 +378,7 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
           } catch (err) {
             if (stopped || controller.signal.aborted) return;
             error(err instanceof Error ? err : new Error(String(err)));
-            await retryDelay(1000, controller.signal);
+            await retryDelay(reconnectDelay(failures++), controller.signal);
           }
         }
       };
@@ -446,6 +458,7 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
       addCase: (id, input) => call('POST', `/evals/${enc(id)}/cases`, s.evalCaseSchema, input),
       removeCase: (id, caseId) => call('DELETE', `/evals/${enc(id)}/cases/${enc(caseId)}`, null),
       run: (id) => call('POST', `/evals/${enc(id)}/run`, s.evalSchema, {}),
+      stop: (id) => call('POST', `/evals/${enc(id)}/stop`, s.evalSchema, {}),
       results: (id, signal) =>
         call('GET', `/evals/${enc(id)}/results`, z.array(s.evalResultSchema), undefined, signal),
       review: (id, caseId, review) =>

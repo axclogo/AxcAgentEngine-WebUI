@@ -459,6 +459,30 @@ it('progress and stable message parts update; fork navigates to host ID, stop/re
   fireEvent.click(await screen.findByRole('button', { name: '删除会话' }));
   await screen.findByText('从一个问题开始');
 });
+it('delete follows capabilities.delete, not archiving', async () => {
+  // The fixture host allows deleting live conversations. / 夹具宿主允许直接删除未归档会话。
+  const { host } = fixtureHost();
+  const view = await open(host);
+  expect(screen.getByRole('button', { name: '删除 a' })).toBeTruthy();
+  openMenu('会话操作');
+  fireEvent.click(await screen.findByRole('menuitem', { name: /删除会话/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '删除会话' }));
+  await waitFor(() => expect(host.command).toHaveBeenCalledWith(expect.anything(), { type: 'delete' }));
+  view.unmount();
+  // Without the capability there is no delete entry. / 无删除能力时不提供删除入口。
+  const locked = fixtureHost().host;
+  const noDelete = (id: string) => {
+    const s = snapshot(id);
+    return { ...s, meta: { ...s.meta, capabilities: { ...s.meta.capabilities, delete: false } } };
+  };
+  locked.list = vi.fn(async () => [noDelete('a').meta, noDelete('b').meta]);
+  locked.snapshot = vi.fn(async (r) => noDelete(r.id));
+  await open(locked);
+  expect(screen.queryByRole('button', { name: '删除 a' })).toBeNull();
+  openMenu('会话操作');
+  await screen.findByRole('menuitem', { name: '会话信息' });
+  expect(screen.queryByRole('menuitem', { name: /删除会话/ })).toBeNull();
+});
 it('source navigation and custom domain rendering stay in host', async () => {
   const { host } = fixtureHost();
   host.snapshot = vi.fn(async () => ({

@@ -386,7 +386,7 @@ try {
     .click();
   await dlg()
     .getByRole('button')
-    .filter({ hasText: /^完成$/ })
+    .filter({ hasText: /^关闭$/ })
     .click();
   await page.getByRole('button', { name: '运行评估' }).click();
   await page.getByText(/平均 \d/).waitFor({ timeout: 40000 });
@@ -416,6 +416,25 @@ try {
   await page.mouse.click(optionBox.x + optionBox.width / 2, optionBox.y + optionBox.height / 2);
   await expect(verdict).toHaveText('不通过');
   await hostClip.evaluate((node) => node.remove());
+  // Stop a real running evaluation from the drawer; the task ends interrupted and can run again.
+  // 在抽屉里停止真实运行中的评估；任务以“被中断”结束，可再次运行。
+  await evalDrawer.getByRole('tab', { name: /^用例/ }).click();
+  await evalDrawer.getByRole('button', { name: '添加用例', exact: true }).click();
+  await dlg().getByLabel('输入').fill('#hold 长时间运行');
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^保存并继续$/ })
+    .click();
+  await dlg()
+    .getByRole('button')
+    .filter({ hasText: /^关闭$/ })
+    .click();
+  await evalDrawer.getByRole('button', { name: '运行评估', exact: true }).click();
+  await evalDrawer.getByRole('button', { name: '停止运行', exact: true }).click();
+  const stopConfirm = page.getByRole('dialog', { name: /停止评估/ });
+  await stopConfirm.getByRole('button', { name: '停止', exact: true }).click();
+  await evalDrawer.getByText('评估被中断').waitFor({ timeout: 15000 });
+  await expect(evalDrawer.getByRole('button', { name: '运行评估', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
 
   // ---- Skills / 知识库 / 图谱 / 工具目录 ----
@@ -1109,7 +1128,7 @@ try {
   await shot('chat-touch-actions');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    'Browser: all 13 sections at light/dark and 375px, dialogs (success + injected failure), form validation, clipped-host drawer select, table search/filter, JSON params/source roundtrip, chat send + queue drag reorder, graph selection/zoom, Drawer animation/Esc/focus, QA Markdown/Mermaid, 720/390/375 embedded layout passed',
+    'Browser: all 13 sections at light/dark and 375px, dialogs (success + injected failure), form validation, clipped-host drawer select, eval stop, table search/filter, JSON params/source roundtrip, chat send + queue drag reorder, graph selection/zoom, Drawer animation/Esc/focus, QA Markdown/Mermaid, 720/390/375 embedded layout passed',
   );
 } catch (error) {
   await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});

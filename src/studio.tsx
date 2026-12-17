@@ -188,7 +188,7 @@ export function AgentStudio({
                       aria-label={dark ? '浅色' : '深色'}
                       theme="borderless"
                       type="tertiary"
-                      icon={dark ? <IconSun /> : <IconMoon />}
+                      icon={dark ? <IconSun aria-hidden /> : <IconMoon aria-hidden />}
                       onClick={() => onThemeChange(dark ? 'light' : 'dark')}
                     />
                   </Tooltip>
@@ -232,11 +232,11 @@ function StudioWorkbench({
             position="bottomRight"
             render={
               <Dropdown.Menu>
-                <Dropdown.Item icon={<IconPlus />} onClick={() => setEditing({ initial: blankAgent })}>
+                <Dropdown.Item icon={<IconPlus aria-hidden />} onClick={() => setEditing({ initial: blankAgent })}>
                   新建 Agent
                 </Dropdown.Item>
                 <Dropdown.Item
-                  icon={<IconEdit />}
+                  icon={<IconEdit aria-hidden />}
                   disabled={!agentId}
                   onClick={() => void edit(agentId)}
                 >
@@ -245,7 +245,7 @@ function StudioWorkbench({
               </Dropdown.Menu>
             }
           >
-            <Button theme="borderless" type="tertiary" icon={<IconMore />} aria-label="Agent 管理" />
+            <Button theme="borderless" type="tertiary" icon={<IconMore aria-hidden />} aria-label="Agent 管理" />
           </Dropdown>
           <AgentEditor
             open={!!editing}

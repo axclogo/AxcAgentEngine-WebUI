@@ -502,7 +502,7 @@ class HostService:
                       summarize=chat and bool(m.get('archived')),
                       stop=status in ('running', 'paused'),
                       resume=(active_chat and resumable and not source_block and
-                              status in ('cancelled', 'interrupted')) or status == 'paused',
+                              status in ('cancelled', 'interrupted', 'forked')) or status == 'paused',
                       # Conversations are archived first and only archived ones can be deleted. / 会话须先归档才能删除。
                       delete=status not in ('running', 'paused') and (not chat or bool(m.get('archived'))),
                       # Archiving is list management, allowed for any visible conversation that is not running.
@@ -993,7 +993,9 @@ class HostService:
         child_row['snapshot']['seq'] = max((x['order'] for x in cut['messages']), default=0)
         self.db.put('resource', child_key, child_row)
         self.sessions.record_run(child.run_id, child.session_id, provenance)
-        self.meta(child_key, status='cancelled', runId=child.run_id, title=m['title']+' · 分支',
+        # The engine leaves the branch run stopped at the cut; 'forked' tells it apart from a run the user stopped.
+        # 引擎让分支运行停在切点；用 forked 与用户停止的运行区分。
+        self.meta(child_key, status='forked', runId=child.run_id, title=m['title']+' · 分支',
                   provenance=provenance, forkCheckpointId=checkpoint_id)
         return {'resource': {'kind': 'conversation', 'scope': row['scopeObject'], 'id': child.session_id}}
 
@@ -1632,7 +1634,8 @@ class _Reply:
             self.text_part = self.thinking_part = None
 
 
-STATUS_ZH = {'idle': '未开始', 'running': '运行中', 'paused': '已暂停', 'completed': '已完成', 'cancelled': '已取消', 'failed': '失败'}
+STATUS_ZH = {'idle': '未开始', 'running': '运行中', 'paused': '已暂停', 'completed': '已完成', 'cancelled': '已取消', 'failed': '失败',
+             'forked': '待继续'}
 
 
 def render_report(meta, messages, display):

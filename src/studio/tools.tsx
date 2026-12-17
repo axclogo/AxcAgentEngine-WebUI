@@ -58,7 +58,7 @@ export function ToolCatalog() {
                   {list.map((p) => (
                     <button key={p.name} type="button" onClick={() => setOpen(p)} className="axc-tools-card">
                       <span className="axc-tools-card-head">
-                        <IconPuzzle className="axc-tools-card-icon" />
+                        <IconPuzzle aria-hidden className="axc-tools-card-icon" />
                         <Typography.Text strong>{p.displayName || p.name}</Typography.Text>
                         <Typography.Text type="tertiary" size="small" className="axc-tools-card-version">
                           v{p.version}

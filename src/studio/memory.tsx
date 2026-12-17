@@ -92,7 +92,7 @@ export function MemoryManager() {
           theme="borderless"
           type="tertiary"
           size="small"
-          icon={<IconDelete />}
+          icon={<IconDelete aria-hidden />}
           aria-label="删除这条记忆"
           onClick={() => setDeleting(row)}
         />
